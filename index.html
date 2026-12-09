@@ -11,6 +11,9 @@
     #tl { top: 0; left: 0; }
     #tr { top: 0; right: 0; text-align: right; }
     #bl { bottom: 0; left: 0; color: #4aa; opacity: 0.7; }
+    #bombs { color: #ffe066; margin-top: 2px; }
+    #routes span { margin-right: 10px; }
+    #radar-label { position: absolute; right: 24px; bottom: 214px; color: #4aa; opacity: 0.7; }
     #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
     .bar { height: 4px; background: #0a2a2a; margin-top: 4px; }
     .bar > div { height: 100%; background: #8ff; width: 0; }
@@ -27,17 +30,20 @@
       <div id="body-info"></div>
       <div style="margin-top:8px">alt <span id="alt-val"></span></div>
       <div class="bar" style="width:140px"><div id="alt-bar"></div></div>
+      <div id="routes" style="margin-top:10px"></div>
     </div>
     <div class="panel" id="tr">
       <div class="big" id="score">0</div>
       <div id="hull"></div>
+      <div id="bombs"></div>
     </div>
     <div class="panel" id="bc">
       <div id="window"></div>
       <div class="bar" id="charge"><div id="charge-bar"></div></div>
     </div>
+    <div id="radar-label">RADAR</div>
     <div class="panel" id="bl">
-      A/D steer &middot; W/S climb/dive &middot; space fire &middot; shift boost &middot; hold E in launch window to burn
+      A/D steer &middot; W/S climb/dive &middot; space fire &middot; shift boost &middot; K bomb &middot; I invert &middot; hold E in launch window to burn
     </div>
     <div id="msg"></div>
   </div>

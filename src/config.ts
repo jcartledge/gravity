@@ -20,7 +20,7 @@ export const CFG = {
   band: { min: 1.5, base: 4, scale: 14 },
   transfer: {
     chargeTime: 1.1,
-    windowAngleDeg: 60, // launch window: angular radius around the point facing the target
+    windowAngleDeg: 35, // launch window: angular radius around the point facing each linked body
     railSpeed: 90,
     rampDist: 140, // distance over which speed ramps and the corridor opens/closes at each end
     strafeAccel: 10,
@@ -40,6 +40,16 @@ export const CFG = {
     bulletHitRadius: 0.85,
     mercyRadius: 16, // bullets cleared around you when you're hit
     maxBullets: 1500,
+  },
+  bomb: {
+    gravity: 12, // fall acceleration, × body gravity
+    dropSpeed: 3, // initial downward kick
+    radius: 7,
+    cooldown: 0.35,
+    start: 5,
+    max: 9,
+    perDepot: 2,
+    minOnArrival: 3, // topped up to this on capture so you can always crack at least one key
   },
   camera: { back: 10, up: 4.2, lookAhead: 14, lookDown: 2.5, lerp: 5, fov: 70, transitFov: 90 },
 };

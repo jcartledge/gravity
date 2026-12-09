@@ -45,7 +45,7 @@ interface Enemy {
   base: THREE.Color;
 }
 
-interface FireOpts {
+export interface FireOpts {
   speed: number;
   accel?: number; // units/s²
   curve?: number; // rad/s yaw while flying
@@ -411,6 +411,41 @@ export class EnemyField {
     this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, o);
   }
 
+  /** Fire on behalf of something that isn't an enemy (ground turrets). Owner ids < 0 by convention. */
+  fireFrom(owner: number, u: THREE.Vector3, dir: THREE.Vector3, alt: number, o: FireOpts) {
+    this.bullets.spawn(owner, u, dir, alt, this.player.alt, o);
+  }
+
+  /** Bullet cancel: an owner's bullets in flight turn into points. */
+  cancelBullets(owner: number, at: THREE.Vector3) {
+    let cancelled = 0;
+    const list = this.bullets.list;
+    for (let j = list.length - 1; j >= 0; j--) {
+      if (list[j].owner !== owner) continue;
+      this.particles.burst(list[j].pos, CANCEL_COLOR, 3, 4, 0.5);
+      this.bullets.removeAt(j);
+      cancelled++;
+    }
+    if (cancelled) this.events.score(cancelled * 10, at);
+  }
+
+  /** Bomb blast: kills enemies and cancels any bullets inside the radius. */
+  blast(pos: THREE.Vector3, r: number) {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      if (this.enemies[i].pos.distanceTo(pos) < r + this.enemies[i].kind.radius) this.kill(i, true);
+    }
+    let cancelled = 0;
+    const list = this.bullets.list;
+    for (let j = list.length - 1; j >= 0; j--) {
+      if (list[j].pos.distanceTo(pos) < r) {
+        this.particles.burst(list[j].pos, CANCEL_COLOR, 3, 4, 0.5);
+        this.bullets.removeAt(j);
+        cancelled++;
+      }
+    }
+    if (cancelled) this.events.score(cancelled * 10, pos);
+  }
+
   // ---- internals
 
   private kill(i: number, scored: boolean) {
@@ -420,16 +455,7 @@ export class EnemyField {
     this.enemies.splice(i, 1);
     if (!scored) return;
     this.events.score(e.kind.score, e.pos);
-    // Bullet cancel: a dead enemy's bullets turn into points.
-    let cancelled = 0;
-    const list = this.bullets.list;
-    for (let j = list.length - 1; j >= 0; j--) {
-      if (list[j].owner !== e.id) continue;
-      this.particles.burst(list[j].pos, CANCEL_COLOR, 3, 4, 0.5);
-      this.bullets.removeAt(j);
-      cancelled++;
-    }
-    if (cancelled) this.events.score(cancelled * 10, e.pos);
+    this.cancelBullets(e.id, e.pos);
   }
 
   private clearBulletsNear(pos: THREE.Vector3, r: number) {

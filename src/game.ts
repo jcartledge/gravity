@@ -1,12 +1,16 @@
 import * as THREE from 'three';
-import { Body } from './body';
+import type { Body } from './body';
+import { Bombs } from './bombs';
 import { CFG } from './config';
 import { Particles } from './fx';
 import { Hud } from './hud';
 import { Input } from './input';
 import { EnemyField } from './enemies';
 import { bulletMesh, ringMesh, rockMesh, shipMesh } from './meshes';
+import { Radar } from './radar';
 import { Rail, newFrame } from './rail';
+import { type Link, type Structure, StructureSystem, windowAxis } from './structures';
+import { createWorld } from './world';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
 type Mode = 'surface' | 'transit';
@@ -106,18 +110,21 @@ export class Game {
   private camUp = new THREE.Vector3(0, 1, 0);
   private frame = newFrame();
   private field: EnemyField;
+  private structs: StructureSystem;
+  private bombSys: Bombs;
+  readonly radar = new Radar();
+  private bombs: number = CFG.bomb.start;
+  private bombCd = 0;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
 
-    this.bodies = [
-      new Body({ name: 'Kettle', center: new THREE.Vector3(0, 0, 0), radius: 120, gravity: 1.0, color: 0x2affc0, detail: 18,
-        roster: { count: 7, weights: { drone: 4, lancer: 2, spinner: 1 } } }),
-      new Body({ name: 'Halo', center: new THREE.Vector3(511, 133, -378), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
-        roster: { count: 9, weights: { drone: 2, lancer: 2, spinner: 2, dasher: 3 } } }),
-    ];
+    const world = createWorld();
+    this.bodies = world.bodies;
     for (const b of this.bodies) this.scene.add(b.group);
-    this.current = this.bodies[0];
+    this.current = world.start;
+    this.u.copy(world.startU);
+    tangentToward(this.u, new THREE.Vector3(0, 0, -1), this.f);
     this.alt = (this.current.altMin + this.current.altMax) / 2;
 
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
@@ -127,6 +134,10 @@ export class Game {
       hurt: () => this.hurt(),
     });
     this.field.enter(this.current, this.current.roster, this.playerView);
+    this.structs = new StructureSystem(this.particles, { destroyed: (s, at) => this.onStructureDestroyed(s, at) });
+    this.bombSys = new Bombs(this.scene, this.particles);
+    this.radar.setBody(this.current);
+    this.input.onInvert = (v) => this.hud.message(v ? 'controls: inverted' : 'controls: normal', 1.2);
     this.hud.message(`orbit: ${this.current.name}`);
   }
 
@@ -147,7 +158,14 @@ export class Game {
     else this.updateTransit(dt);
 
     this.updateBullets(dt);
-    if (this.mode === 'surface') this.field.update(dt, this.invuln <= 0);
+    const body = this.mode === 'surface' ? this.current : null;
+    const inside = (p: THREE.Vector3) => !!body && !!this.structs.inside(body, p);
+    this.bombSys.update(dt, body, inside, (at) => this.explode(at));
+    if (this.mode === 'surface') {
+      this.field.update(dt, this.invuln <= 0);
+      this.structs.update(dt, this.current, this.field, this.playerView);
+    }
+    this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies);
     this.particles.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
@@ -165,9 +183,9 @@ export class Game {
     this.speed += ((inp.boost ? S.boostSpeed : S.speed) - this.speed) * damp(S.speedLerp, dt);
     moveAlong(this.u, this.f, this.speed * dt, b.radius + this.alt);
 
-    // Launch window: the cap of the body facing the target.
-    const target = this.targetBody();
-    const charging = inp.charge && this.launchState() === 'ready';
+    // Launch windows: the cap of the body facing each linked body. Open once its key is destroyed.
+    const win = this.launchState();
+    const charging = inp.charge && win.state === 'ready';
 
     // Altitude: thrust vs. gravity, clamped to the band.
     const climb = charging ? 1 : inp.climb;
@@ -188,10 +206,24 @@ export class Game {
       tmp2.copy(this.fwd).multiplyScalar(-20 - Math.random() * 20);
       this.particles.emit(this.pos, tmp2, COL.ring, 0.3, 4);
     }
-    if (this.charge >= 1) {
-      this.startTransit(target);
+    if (this.charge >= 1 && win.link) {
+      this.startTransit(win.link.to);
       return;
     }
+
+    // Flying into structures hurts (pylons are walls you go round or over).
+    if (this.invuln <= 0 && this.structs.inside(b, this.pos, 0.7)) this.hurt();
+
+    // Bombs: drop with K, impact predicted on the ground.
+    this.bombCd -= dt;
+    const bombVel = Bombs.launchVelocity(this.f, this.u, this.speed, tmp2);
+    if (inp.bomb && this.bombCd <= 0 && this.bombs > 0) {
+      this.bombCd = CFG.bomb.cooldown;
+      this.bombs -= 1;
+      this.bombSys.drop(this.pos, bombVel);
+    }
+    this.bombSys.showMarker(this.bombs > 0);
+    if (this.bombs > 0) this.bombSys.predict(b, this.pos, bombVel, (p) => !!this.structs.inside(b, p));
 
     if (inp.fire && this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
@@ -207,30 +239,40 @@ export class Game {
       }
     }
 
-    this.beacon.visible = true;
     const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.02;
     this.beacon.scale.setScalar(pulse);
   }
 
-  /** In the cap facing the target, and heading roughly toward it (so the rail leaves along our heading). */
-  private launchState(): 'none' | 'face' | 'ready' {
-    const toTarget = tmp.copy(this.targetBody().center).sub(this.current.center).normalize();
-    if (this.u.dot(toTarget) < Math.cos(THREE.MathUtils.degToRad(CFG.transfer.windowAngleDeg))) return 'none';
-    if (this.u.dot(toTarget) > 0.995) return 'ready'; // dead centre: any heading works
-    const along = tangentToward(this.u, toTarget, tmp2);
-    return this.f.dot(along) > 0.3 ? 'ready' : 'face';
+  /**
+   * Which launch window we're in (if any). Ready when its route is open and we're heading
+   * roughly toward the target, so the rail leaves along our heading.
+   */
+  private launchState(): { state: 'none' | 'locked' | 'face' | 'ready'; link: Link | null } {
+    const cosWin = Math.cos(THREE.MathUtils.degToRad(CFG.transfer.windowAngleDeg));
+    let best: Link | null = null;
+    let bestDot = cosWin;
+    for (const l of this.current.links) {
+      const d = this.u.dot(windowAxis(this.current, l.to, tmp));
+      if (d > bestDot) { bestDot = d; best = l; }
+    }
+    if (!best) return { state: 'none', link: null };
+    if (!best.open) return { state: 'locked', link: best };
+    if (bestDot > 0.995) return { state: 'ready', link: best }; // dead centre: any heading works
+    const along = tangentToward(this.u, windowAxis(this.current, best.to, tmp), tmp2);
+    return { state: this.f.dot(along) > 0.3 ? 'ready' : 'face', link: best };
   }
 
-  private targetBody() {
-    // Only two bodies in the slice: the other one. Later: pick by aim.
-    return this.bodies.find((b) => b !== this.current)!;
-  }
-
-  /** Visualise the launch window as a circle on the surface facing the target, plus a beam. */
+  /** Visualise each launch window as a circle on the surface in its destination's colour; open ones get a beam. */
   private buildBeacon() {
     this.beacon.clear();
+    for (const link of this.current.links) this.buildWindow(link);
+    this.beacon.position.copy(this.current.center);
+    this.beacon.visible = this.mode === 'surface';
+  }
+
+  private buildWindow(link: Link) {
     const b = this.current;
-    const axis = tmp.copy(this.targetBody().center).sub(b.center).normalize().clone();
+    const axis = windowAxis(b, link.to);
     const e1 = tangentToward(axis, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
     const e2 = new THREE.Vector3().crossVectors(axis, e1);
     const ang = THREE.MathUtils.degToRad(CFG.transfer.windowAngleDeg);
@@ -245,11 +287,43 @@ export class Game {
           .multiplyScalar(r),
       );
     }
-    const mat = new THREE.LineBasicMaterial({ color: COL.ring, transparent: true, opacity: 0.6 });
-    this.beacon.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), mat));
-    const beam = [axis.clone().multiplyScalar(b.radius), axis.clone().multiplyScalar(b.radius + b.altMax * 3)];
-    this.beacon.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(beam), mat));
-    this.beacon.position.copy(b.center);
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    if (link.open) {
+      const mat = new THREE.LineBasicMaterial({ color: link.to.color, transparent: true, opacity: 0.8 });
+      this.beacon.add(new THREE.LineLoop(geo, mat));
+      const beam = [axis.clone().multiplyScalar(b.radius), axis.clone().multiplyScalar(b.radius + b.altMax * 3)];
+      this.beacon.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(beam), mat));
+    } else {
+      const mat = new THREE.LineDashedMaterial({ color: link.to.color, transparent: true, opacity: 0.35, dashSize: 2, gapSize: 3 });
+      const line = new THREE.LineLoop(geo, mat);
+      line.computeLineDistances();
+      this.beacon.add(line);
+    }
+  }
+
+  // ---------------------------------------------------------------- structures & bombs
+
+  private explode(at: THREE.Vector3) {
+    const R = CFG.bomb.radius;
+    this.structs.blast(this.current, at, R);
+    this.field.blast(at, R * 1.4);
+  }
+
+  private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
+    if (s.kind === 'turret') this.field.cancelBullets(-s.id, at);
+    if (s.kind === 'pylon') return;
+    this.score += { turret: 150, depot: 100, key: 1000 }[s.kind];
+    if (s.kind === 'depot') {
+      const before = this.bombs;
+      this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
+      if (this.bombs > before) this.hud.message(`+${this.bombs - before} bombs`, 0.8);
+    }
+    if (s.kind === 'key' && s.link) {
+      s.link.open = true;
+      this.buildBeacon();
+      this.radar.setBody(this.current);
+      this.hud.message(`route open → ${s.link.to.name}`, 2);
+    }
   }
 
   // ---------------------------------------------------------------- transit
@@ -261,6 +335,8 @@ export class Game {
     this.beacon.visible = false;
     this.field.clear();
     this.clearBullets();
+    this.bombSys.clear();
+    this.radar.setBody(target);
 
     const p0 = this.pos.clone();
     const uA = this.u.clone();
@@ -429,6 +505,8 @@ export class Game {
     b.worldPos(this.u, this.alt, this.pos);
 
     this.buildBeacon();
+    this.radar.setBody(b);
+    this.bombs = Math.max(this.bombs, CFG.bomb.minOnArrival);
     this.field.enter(b, b.roster, this.playerView);
     this.particles.burst(this.pos, b.color, 40, 12);
     this.hud.message(`captured: ${b.name}`);
@@ -462,7 +540,7 @@ export class Game {
 
       let hit = false;
       if (b.kind === 'surface') {
-        hit = this.field.hitTest(b.mesh.position);
+        hit = this.field.hitTest(b.mesh.position) || this.structs.bulletHit(b.body, b.mesh.position);
       } else if (this.transit) {
         const rocks = this.transit.rocks;
         for (let j = rocks.length - 1; j >= 0; j--) {
@@ -526,18 +604,32 @@ export class Game {
     this.camera.updateProjectionMatrix();
   }
 
+  private hudCommon() {
+    return {
+      bombs: this.bombs,
+      bombsMax: CFG.bomb.max,
+      routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
+        .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open })),
+    };
+  }
+
   private updateHud(dt: number) {
     if (this.mode === 'surface') {
       const b = this.current;
-      const target = this.targetBody();
       const ls = this.launchState();
+      const to = ls.link?.to.name ?? '';
       this.hud.update(dt, {
         bodyName: b.name,
         bodyInfo: `g ${b.gravity.toFixed(1)} · band ${b.altMin.toFixed(0)}–${b.altMax.toFixed(0)}`,
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: this.charge,
-        windowText: ls === 'ready' ? `launch window → ${target.name} · hold E` : ls === 'face' ? `launch window · turn toward ${target.name}` : '',
+        windowText:
+          ls.state === 'ready' ? `launch window → ${to} · hold E`
+          : ls.state === 'face' ? `launch window · turn toward ${to}`
+          : ls.state === 'locked' ? `route to ${to} locked · bomb its key`
+          : '',
+        ...this.hudCommon(),
       });
     } else {
       const tr = this.transit!;
@@ -548,6 +640,7 @@ export class Game {
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: tr.dist / tr.rail.length,
         windowText: '',
+        ...this.hudCommon(),
       });
     }
   }

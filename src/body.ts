@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CFG } from './config';
 import { wire } from './meshes';
 import type { Roster } from './enemies';
+import type { Features, Link, Structure } from './structures';
 
 export interface BodyDef {
   name: string;
@@ -11,6 +12,7 @@ export interface BodyDef {
   color: number;
   detail: number;
   roster: Roster;
+  features: Features;
 }
 
 /** A spheroid with its own gravity well and altitude band. */
@@ -22,6 +24,9 @@ export class Body {
   readonly color: THREE.Color;
   readonly group = new THREE.Group();
   readonly roster: Roster;
+  readonly features: Features;
+  links: Link[] = [];
+  structures: Structure[] = [];
 
   constructor(def: BodyDef) {
     this.name = def.name;
@@ -29,6 +34,7 @@ export class Body {
     this.radius = def.radius;
     this.gravity = def.gravity;
     this.roster = def.roster;
+    this.features = def.features;
     this.color = new THREE.Color(def.color);
     this.group.position.copy(this.center);
 

@@ -35,6 +35,7 @@ renderer.setAnimationLoop(() => {
   game.update(dt);
   stars.position.copy(game.camera.position); // stars at infinity
   composer.render();
+  game.radar.render(renderer);
 });
 
 // handy for poking at things from the console
