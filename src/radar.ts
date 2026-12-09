@@ -4,7 +4,7 @@ import { CFG } from './config';
 import { windowAxis } from './structures';
 
 // Isometric radar: a small orthographic view of the current body as a wire globe, rotated so
-// you're always on top with your heading pointing up-screen. Everything stands on a stalk from
+// you're at the centre of its disc with your heading pointing up-screen. Everything stands on a stalk from
 // the surface to its altitude (exaggerated), Elite-style, and things on the far side are dimmed.
 
 export interface RadarBlip {
@@ -15,6 +15,10 @@ export interface RadarBlip {
 const SIZE = 210; // px
 const ALT_SCALE = 3; // altitude exaggeration, in body radii per body radius
 const VIEW = new THREE.Vector3(0, 1, 1.25).normalize(); // direction toward the camera, radar space
+// Radar-space basis matching the screen: right, up, toward camera.
+const SCREEN_UP = new THREE.Vector3(0, 1, 0).addScaledVector(VIEW, -VIEW.y).normalize();
+const SCREEN = new THREE.Matrix4().makeBasis(
+  new THREE.Vector3().crossVectors(SCREEN_UP, VIEW), SCREEN_UP, VIEW);
 
 const COL = {
   player: new THREE.Color(0x66ffff),
@@ -90,6 +94,7 @@ export class Radar {
   private q = new THREE.Quaternion();
   private qTarget = new THREE.Quaternion();
   private m = new THREE.Matrix4();
+  private m2 = new THREE.Matrix4();
   private v = new THREE.Vector3();
   private w = new THREE.Vector3();
   visible = true;
@@ -159,10 +164,11 @@ export class Radar {
     const altK = ALT_SCALE / body.radius;
 
     if (player) {
-      // Rotate so player.u → +Y and heading → -Z (up-screen).
+      // Rotate so the player's surface point faces the camera (centre of the globe's disc)
+      // and their heading points up-screen.
       const right = this.w.crossVectors(player.f, player.u).normalize();
-      this.m.makeBasis(right, player.u, this.v.copy(player.f).negate());
-      this.qTarget.setFromRotationMatrix(this.m).invert();
+      this.m.makeBasis(right, player.f, player.u).invert();
+      this.qTarget.setFromRotationMatrix(this.m2.multiplyMatrices(SCREEN, this.m));
       this.q.slerp(this.qTarget, 1 - Math.exp(-12 * dt));
     } else {
       // In transit: idle spin.
