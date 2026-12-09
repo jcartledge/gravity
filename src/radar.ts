@@ -13,6 +13,7 @@ export interface RadarBlip {
 }
 
 const SIZE = 210; // px
+const HALF = 1.95; // ortho half-extent; fits the whole globe even with the player centred
 const ALT_SCALE = 3; // altitude exaggeration, in body radii per body radius
 const VIEW = new THREE.Vector3(0, 1, 1.25).normalize(); // direction toward the camera, radar space
 
@@ -77,7 +78,9 @@ class Blips {
 
 export class Radar {
   private scene = new THREE.Scene();
-  private camera = new THREE.OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 20);
+  private camera = new THREE.OrthographicCamera(-HALF, HALF, HALF, -HALF, 0.1, 20);
+  private rig = new THREE.Group(); // translates so the player sits at the radar centre
+  private lift = 0;
   private globe = new THREE.Group();
   private shell = new THREE.Group();
   private windows = new THREE.Group();
@@ -99,8 +102,9 @@ export class Radar {
     this.camera.lookAt(0, 0, 0);
     this.globe.add(this.shell, this.windows);
     for (const b of [this.tiny, this.small, this.units, this.big, this.me]) this.globe.add(b.stalks, b.points);
-    this.scene.add(this.globe);
-    const backdrop = new THREE.Mesh(new THREE.CircleGeometry(1.5, 48),
+    this.rig.add(this.globe);
+    this.scene.add(this.rig);
+    const backdrop = new THREE.Mesh(new THREE.CircleGeometry(HALF, 48),
       new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.55, depthWrite: false }));
     backdrop.position.copy(VIEW).multiplyScalar(-3);
     backdrop.lookAt(this.camera.position);
@@ -112,7 +116,7 @@ export class Radar {
       const t = (i / 64) * Math.PI * 2;
       ring.push(new THREE.Vector3(Math.cos(t) * 1.3, -1.0, Math.sin(t) * 1.3));
     }
-    this.scene.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring),
+    this.rig.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring),
       new THREE.LineBasicMaterial({ color: 0x1a4a4a })));
   }
 
@@ -169,6 +173,10 @@ export class Radar {
       this.q.premultiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), dt * 0.4));
     }
     this.globe.quaternion.copy(this.q);
+    // Drop the globe so the player blip (on top, at 1 + alt) lands at the radar centre.
+    const liftTarget = player ? 1 + player.alt * altK : 0;
+    this.lift += (liftTarget - this.lift) * (1 - Math.exp(-6 * dt));
+    this.rig.position.y = -this.lift;
 
     this.big.begin(); this.small.begin(); this.tiny.begin(); this.units.begin(); this.me.begin();
     for (const s of body.structures) {
