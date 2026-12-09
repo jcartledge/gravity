@@ -4,7 +4,8 @@ import { CFG } from './config';
 import { Particles } from './fx';
 import { Hud } from './hud';
 import { Input } from './input';
-import { bulletMesh, enemyMesh, ringMesh, rockMesh, shipMesh } from './meshes';
+import { EnemyField } from './enemies';
+import { bulletMesh, ringMesh, rockMesh, shipMesh } from './meshes';
 import { Rail, newFrame } from './rail';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
@@ -28,15 +29,6 @@ interface FreeBullet {
   mesh: THREE.Mesh;
 }
 type Bullet = SurfaceBullet | FreeBullet;
-
-interface Enemy {
-  u: THREE.Vector3;
-  f: THREE.Vector3;
-  alt: number;
-  pos: THREE.Vector3;
-  age: number;
-  mesh: THREE.Group;
-}
 
 interface Rock {
   pos: THREE.Vector3;
@@ -70,7 +62,6 @@ interface Transit {
 
 const COL = {
   ship: new THREE.Color(0x66ffff),
-  enemy: new THREE.Color(0xff3cc8),
   rock: new THREE.Color(0xff6a3c),
   ring: new THREE.Color(0xffff66),
   bullet: new THREE.Color(0xfff6a0),
@@ -106,7 +97,6 @@ export class Game {
   private invuln = 0;
 
   private bullets: Bullet[] = [];
-  private enemies: Enemy[] = [];
   private fireCd = 0;
   private charge = 0;
   private score = 0;
@@ -115,13 +105,16 @@ export class Game {
   private camOffset = new THREE.Vector3(0, 3, 9);
   private camUp = new THREE.Vector3(0, 1, 0);
   private frame = newFrame();
+  private field: EnemyField;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
 
     this.bodies = [
-      new Body({ name: 'Kettle', center: new THREE.Vector3(0, 0, 0), radius: 120, gravity: 1.0, color: 0x2affc0, detail: 18 }),
-      new Body({ name: 'Halo', center: new THREE.Vector3(511, 133, -378), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7 }),
+      new Body({ name: 'Kettle', center: new THREE.Vector3(0, 0, 0), radius: 120, gravity: 1.0, color: 0x2affc0, detail: 18,
+        roster: { count: 7, weights: { drone: 4, lancer: 2, spinner: 1 } } }),
+      new Body({ name: 'Halo', center: new THREE.Vector3(511, 133, -378), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
+        roster: { count: 9, weights: { drone: 2, lancer: 2, spinner: 2, dasher: 3 } } }),
     ];
     for (const b of this.bodies) this.scene.add(b.group);
     this.current = this.bodies[0];
@@ -129,9 +122,20 @@ export class Game {
 
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
     this.buildBeacon();
-    this.spawnEnemiesToCount();
+    this.field = new EnemyField(this.scene, this.particles, {
+      score: (n) => { this.score += n; },
+      hurt: () => this.hurt(),
+    });
+    this.field.enter(this.current, this.current.roster, this.playerView);
     this.hud.message(`orbit: ${this.current.name}`);
   }
+
+  /** Live view of the ship for enemies (getters so altitude is never stale). */
+  private playerView = (() => {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const g = this;
+    return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; } };
+  })();
 
   // ---------------------------------------------------------------- loop
 
@@ -143,7 +147,7 @@ export class Game {
     else this.updateTransit(dt);
 
     this.updateBullets(dt);
-    if (this.mode === 'surface') this.updateEnemies(dt);
+    if (this.mode === 'surface') this.field.update(dt, this.invuln <= 0);
     this.particles.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
@@ -255,11 +259,7 @@ export class Game {
     this.charge = 0;
     this.mode = 'transit';
     this.beacon.visible = false;
-    for (const e of this.enemies) {
-      this.particles.burst(e.pos, COL.enemy, 12, 6);
-      this.scene.remove(e.mesh);
-    }
-    this.enemies = [];
+    this.field.clear();
     this.clearBullets();
 
     const p0 = this.pos.clone();
@@ -429,7 +429,7 @@ export class Game {
     b.worldPos(this.u, this.alt, this.pos);
 
     this.buildBeacon();
-    this.spawnEnemiesToCount();
+    this.field.enter(b, b.roster, this.playerView);
     this.particles.burst(this.pos, b.color, 40, 12);
     this.hud.message(`captured: ${b.name}`);
   }
@@ -462,14 +462,7 @@ export class Game {
 
       let hit = false;
       if (b.kind === 'surface') {
-        for (let j = this.enemies.length - 1; j >= 0; j--) {
-          const e = this.enemies[j];
-          if (e.age > 0.3 && b.mesh.position.distanceTo(e.pos) < CFG.enemies.hitRadius) {
-            this.killEnemy(j);
-            hit = true;
-            break;
-          }
-        }
+        hit = this.field.hitTest(b.mesh.position);
       } else if (this.transit) {
         const rocks = this.transit.rocks;
         for (let j = rocks.length - 1; j >= 0; j--) {
@@ -487,60 +480,6 @@ export class Game {
         this.bullets.splice(i, 1);
       }
     }
-  }
-
-  // ---------------------------------------------------------------- enemies
-
-  private spawnEnemiesToCount() {
-    const b = this.current;
-    const E = CFG.enemies;
-    while (this.enemies.length < E.count) {
-      // Spawn on a ring around the player, at an arc distance along the surface.
-      const dir = tangentToward(this.u, randomUnit(new THREE.Vector3()), new THREE.Vector3());
-      const axis = new THREE.Vector3().crossVectors(this.u, dir).normalize();
-      const arc = E.spawnMinDist + Math.random() * (E.spawnMaxDist - E.spawnMinDist);
-      const u = this.u.clone().applyAxisAngle(axis, arc / b.radius);
-      const f = tangentToward(u, randomUnit(new THREE.Vector3()), new THREE.Vector3());
-      const alt = b.altMin + Math.random() * (b.altMax - b.altMin);
-      const mesh = enemyMesh();
-      mesh.scale.setScalar(0.01);
-      this.scene.add(mesh);
-      this.enemies.push({ u, f, alt, pos: b.worldPos(u, alt, new THREE.Vector3()), age: 0, mesh });
-    }
-  }
-
-  private updateEnemies(dt: number) {
-    const b = this.current;
-    const E = CFG.enemies;
-    const dir = new THREE.Vector3();
-    for (let i = this.enemies.length - 1; i >= 0; i--) {
-      const e = this.enemies[i];
-      e.age += dt;
-      tangentToward(e.u, this.u, dir);
-      e.f.lerp(dir, damp(E.turnRate, dt));
-      orthonormalize(e.u, e.f);
-      moveAlong(e.u, e.f, E.speed * dt, b.radius + e.alt);
-      e.alt += (this.alt - e.alt) * damp(0.4, dt);
-      b.worldPos(e.u, e.alt, e.pos);
-      e.mesh.position.copy(e.pos);
-      e.mesh.rotation.y += dt * 2;
-      e.mesh.rotation.x += dt * 1.3;
-      e.mesh.scale.setScalar(Math.min(1, e.age * 2));
-
-      if (this.invuln <= 0 && e.age > 0.5 && e.pos.distanceTo(this.pos) < E.hitRadius + 0.8) {
-        this.hurt();
-        this.killEnemy(i);
-      }
-    }
-    if (this.enemies.length < E.count && Math.random() < dt * 0.8) this.spawnEnemiesToCount();
-  }
-
-  private killEnemy(i: number) {
-    const e = this.enemies[i];
-    this.particles.burst(e.pos, COL.enemy, 40, 14);
-    this.scene.remove(e.mesh);
-    this.enemies.splice(i, 1);
-    this.score += 100;
   }
 
   private hurt() {

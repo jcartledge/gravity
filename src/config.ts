@@ -29,6 +29,17 @@ export const CFG = {
     ringSpacing: 70, // one gate per this many units of rail
     rocksPerUnit: 0.06,
   },
-  enemies: { count: 8, speed: 12, turnRate: 1.4, hitRadius: 1.6, spawnMinDist: 70, spawnMaxDist: 150 },
+  // Per-kind behaviour numbers live with the behaviours in enemies.ts; rosters live on the bodies.
+  enemies: {
+    spawnMinDist: 70,
+    spawnMaxDist: 150,
+    respawnRate: 0.5, // chance/s to top up the roster
+    grace: 2.5, // seconds after arrival before anything fires
+    fireRange: 110, // arc distance; nothing fires at you from over the horizon
+    bulletLife: 6,
+    bulletHitRadius: 0.85,
+    mercyRadius: 16, // bullets cleared around you when you're hit
+    maxBullets: 1500,
+  },
   camera: { back: 10, up: 4.2, lookAhead: 14, lookDown: 2.5, lerp: 5, fov: 70, transitFov: 90 },
 };
