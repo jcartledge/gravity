@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>gravity</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    canvas { display: block; }
+    #hud { position: fixed; inset: 0; pointer-events: none; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #8ff; letter-spacing: 0.08em; }
+    .panel { position: absolute; padding: 14px 18px; text-transform: uppercase; }
+    #tl { top: 0; left: 0; }
+    #tr { top: 0; right: 0; text-align: right; }
+    #bl { bottom: 0; left: 0; color: #4aa; opacity: 0.7; }
+    #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
+    .bar { height: 4px; background: #0a2a2a; margin-top: 4px; }
+    .bar > div { height: 100%; background: #8ff; width: 0; }
+    #charge > div { background: #ff6; }
+    #window { color: #ff6; min-height: 1.4em; }
+    #msg { position: absolute; top: 30%; width: 100%; text-align: center; font-size: 22px; color: #fff; text-shadow: 0 0 12px #8ff; opacity: 0; transition: opacity 0.25s; }
+    .big { font-size: 18px; color: #fff; }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="panel" id="tl">
+      <div class="big" id="body-name"></div>
+      <div id="body-info"></div>
+      <div style="margin-top:8px">alt <span id="alt-val"></span></div>
+      <div class="bar" style="width:140px"><div id="alt-bar"></div></div>
+    </div>
+    <div class="panel" id="tr">
+      <div class="big" id="score">0</div>
+      <div id="hull"></div>
+    </div>
+    <div class="panel" id="bc">
+      <div id="window"></div>
+      <div class="bar" id="charge"><div id="charge-bar"></div></div>
+    </div>
+    <div class="panel" id="bl">
+      A/D steer &middot; W/S climb/dive &middot; space fire &middot; shift boost &middot; hold E in launch window to burn
+    </div>
+    <div id="msg"></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
