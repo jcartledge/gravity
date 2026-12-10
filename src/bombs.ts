@@ -5,8 +5,10 @@ import type { Particles } from './fx';
 import { wire } from './meshes';
 import { orient, tangentToward } from './sphere';
 
-// Bombs fall in world space under the current body's gravity, so the same drop lands short on
-// a heavy world and drifts a long way on a light one. A marker on the ground shows where.
+// Bombs are thrown forward faster than the ship and fall in the surface frame: they travel along
+// the curve of the planet at constant ground speed while altitude falls under the body's gravity.
+// (Real orbital physics put fast throws into orbit.) Heavy worlds drop them short, light worlds
+// lob them long. A marker on the ground shows where.
 
 interface Bomb {
   pos: THREE.Vector3;
@@ -14,15 +16,9 @@ interface Bomb {
   mesh: THREE.Group;
 }
 
-interface Blast {
-  mesh: THREE.Group;
-  mat: THREE.LineBasicMaterial;
-  age: number;
-  radius: number;
-}
-
 const COLOR = new THREE.Color(0xffe066);
-const acc = new THREE.Vector3();
+const axis = new THREE.Vector3();
+const vt = new THREE.Vector3();
 const p = new THREE.Vector3();
 const v = new THREE.Vector3();
 const n = new THREE.Vector3();
@@ -31,7 +27,6 @@ export type InsideTest = (p: THREE.Vector3) => boolean;
 
 export class Bombs {
   private list: Bomb[] = [];
-  private blasts: Blast[] = [];
   readonly marker = new THREE.Group();
   private arc: THREE.Points;
   private arcPos: Float32Array;
@@ -62,7 +57,7 @@ export class Bombs {
   }
 
   static launchVelocity(fwd: THREE.Vector3, up: THREE.Vector3, speed: number, out: THREE.Vector3) {
-    return out.copy(fwd).multiplyScalar(speed).addScaledVector(up, -CFG.bomb.dropSpeed);
+    return out.copy(fwd).multiplyScalar(speed + CFG.bomb.throwForward).addScaledVector(up, CFG.bomb.throwUp);
   }
 
   drop(pos: THREE.Vector3, vel: THREE.Vector3) {
@@ -83,11 +78,25 @@ export class Bombs {
     this.arc.visible = on;
   }
 
-  private gravity(body: Body, pos: THREE.Vector3, out: THREE.Vector3) {
-    return out.copy(body.center).sub(pos).normalize().multiplyScalar(body.gravity * CFG.bomb.gravity);
+  /** Advance one bomb: great-circle travel for the tangential part, gravity on the radial part. */
+  private static step(body: Body, pos: THREE.Vector3, vel: THREE.Vector3, dt: number) {
+    n.copy(pos).sub(body.center);
+    const r = n.length();
+    n.divideScalar(r);
+    let vr = vel.dot(n);
+    vt.copy(vel).addScaledVector(n, -vr);
+    const s = vt.length();
+    if (s > 1e-6) {
+      axis.crossVectors(n, vt).divideScalar(s);
+      const ang = (s * dt) / r;
+      n.applyAxisAngle(axis, ang);
+      vt.applyAxisAngle(axis, ang);
+    }
+    vr -= body.gravity * CFG.bomb.gravity * dt;
+    pos.copy(n).multiplyScalar(r + vr * dt).add(body.center);
+    vel.copy(vt).addScaledVector(n, vr);
   }
 
-  /** Simulate a drop and place the impact marker. */
   /** Where the last predict() says a bomb dropped now would land. */
   readonly impact = new THREE.Vector3();
 
@@ -99,8 +108,7 @@ export class Bombs {
     let step = 0;
     const samples: THREE.Vector3[] = [];
     for (; step < maxSteps; step++) {
-      v.addScaledVector(this.gravity(body, p, acc), dt);
-      p.addScaledVector(v, dt);
+      Bombs.step(body, p, v, dt);
       if (step % 4 === 0) samples.push(p.clone());
       if (p.distanceTo(body.center) <= body.radius || inside(p)) break;
     }
@@ -121,8 +129,7 @@ export class Bombs {
     for (let i = this.list.length - 1; i >= 0; i--) {
       const b = this.list[i];
       if (!body) continue;
-      b.vel.addScaledVector(this.gravity(body, b.pos, acc), dt);
-      b.pos.addScaledVector(b.vel, dt);
+      Bombs.step(body, b.pos, b.vel, dt);
       b.mesh.position.copy(b.pos);
       b.mesh.rotation.x += dt * 9;
       b.mesh.rotation.y += dt * 6;
@@ -130,32 +137,8 @@ export class Bombs {
       if (b.pos.distanceTo(body.center) <= body.radius + 0.2 || inside(b.pos)) {
         this.scene.remove(b.mesh);
         this.list.splice(i, 1);
-        this.blastFx(b.pos);
         explode(b.pos);
       }
     }
-    for (let i = this.blasts.length - 1; i >= 0; i--) {
-      const x = this.blasts[i];
-      x.age += dt;
-      const k = x.age / 0.45;
-      x.mesh.scale.setScalar(0.5 + (x.radius - 0.5) * Math.sqrt(Math.min(1, k)));
-      x.mat.opacity = Math.max(0, 1 - k);
-      x.mesh.rotation.y += dt;
-      if (k >= 1) {
-        this.scene.remove(x.mesh);
-        this.blasts.splice(i, 1);
-      }
-    }
-  }
-
-  private blastFx(at: THREE.Vector3) {
-    const mat = new THREE.LineBasicMaterial({ color: COLOR, transparent: true });
-    const mesh = new THREE.Group();
-    mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.IcosahedronGeometry(1, 1)), mat));
-    mesh.position.copy(at);
-    this.scene.add(mesh);
-    this.blasts.push({ mesh, mat, age: 0, radius: CFG.bomb.radius });
-    this.particles.burst(at, COLOR, 90, 22, 0.9);
-    this.particles.burst(at, new THREE.Color(0xffffff), 30, 10, 0.4);
   }
 }

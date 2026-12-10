@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Body } from './body';
 import { Bombs } from './bombs';
+import { Blasts } from './blasts';
 import { CFG } from './config';
 import { Particles } from './fx';
 import { Hud } from './hud';
@@ -80,6 +81,7 @@ const COL = {
   ring: new THREE.Color(0xffff66),
   bullet: new THREE.Color(0xfff6a0),
   blast: new THREE.Color(0xffa030),
+  bomb: new THREE.Color(0xffe066),
 };
 
 const tmp = new THREE.Vector3();
@@ -126,6 +128,12 @@ export class Game {
   private beacon = new THREE.Group();
   private camOffset = new THREE.Vector3(0, 3, 9);
   private camUp = new THREE.Vector3(0, 1, 0);
+  private camBlend = 0;
+  private blasts!: Blasts;
+  /** Juice: camera shake amplitude, slow-motion timer, extra bloom (read by main.ts). */
+  private shake = 0;
+  private slowmo = 0;
+  bloomBoost = 0;
   private frame = newFrame();
   private field: EnemyField;
   private structs: StructureSystem;
@@ -160,6 +168,7 @@ export class Game {
     this.pickups = new Pickups(this.scene, this.particles);
     this.structs = new StructureSystem(this.particles, { destroyed: (s, at) => this.onStructureDestroyed(s, at) });
     this.bombSys = new Bombs(this.scene, this.particles);
+    this.blasts = new Blasts(this.scene);
     this.radar.setBody(this.current);
     this.input.onInvert = (v) => this.hud.message(v ? 'controls: inverted' : 'controls: normal', 1.2);
     this.input.onPress = (code) => {
@@ -216,6 +225,11 @@ export class Game {
 
   update(dt: number) {
     this.idle += dt;
+    // Juice decays in real time; slow-mo eases back to full speed.
+    this.shake *= Math.exp(-5 * dt);
+    this.bloomBoost *= Math.exp(-4 * dt);
+    this.slowmo = Math.max(0, this.slowmo - dt);
+    dt *= THREE.MathUtils.lerp(1, 0.25, Math.min(1, this.slowmo / 0.5));
     if (!this.demo && this.idle > CFG.demoIdle) this.setDemo(true);
     if (this.demo) {
       this.autopilot.update(dt, this.demoView);
@@ -239,6 +253,7 @@ export class Game {
     for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k);
     this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
     this.particles.update(dt);
+    this.blasts.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
     this.updateHud(dt);
@@ -252,7 +267,7 @@ export class Game {
     const S = CFG.ship;
 
     turn(this.u, this.f, -inp.steer * S.turnRate * dt);
-    this.speed += ((inp.boost ? S.boostSpeed : S.speed) - this.speed) * damp(S.speedLerp, dt);
+    this.speed += ((inp.slow ? S.slowSpeed : S.speed) - this.speed) * damp(S.speedLerp, dt);
     moveAlong(this.u, this.f, this.speed * dt, b.radius + this.alt);
 
     // Launch windows: the cap of the body facing each linked body. Open once its key is destroyed.
@@ -365,11 +380,61 @@ export class Game {
 
   private explode(at: THREE.Vector3) {
     const R = CFG.bomb.radius;
+    const n = tmp3.copy(at).sub(this.current.center).normalize();
+    const ground = this.current.worldPos(n, 0.15, new THREE.Vector3());
+    this.blasts.flash(at, 0xfff0b0, R * 3.2, 0.4);
+    this.blasts.shell(at, COL.bomb, R, 0.45);
+    this.blasts.ring(ground, n, COL.bomb, R * 2, 0.6);
+    this.blasts.ring(ground, n, 0xffffff, R * 1.2, 0.35, 0.05);
+    this.blasts.debris(at, n, COL.bomb, 6, 16, 0.4);
+    this.particles.burst(at, COL.bomb, 140, 26, 0.9);
+    this.particles.burst(at, new THREE.Color(0xffffff), 40, 12, 0.4);
+    this.addShake(0.45);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.5);
     this.structs.blast(this.current, at, R);
     this.field.blast(at, R * 1.4);
   }
 
+  private addShake(amount: number) {
+    // Callers scale by distance; the cap keeps stacked blasts from going wild.
+    this.shake = Math.min(2.5, this.shake + amount);
+  }
+
+  /** Staged blast for destroyed structures; keys get the full set-piece. */
+  private structureBlast(s: Structure, at: THREE.Vector3) {
+    const b = this.current;
+    const n = s.u;
+    const ground = b.worldPos(n, 0.2, new THREE.Vector3());
+    const near = Math.max(0, 1 - at.distanceTo(this.pos) / 120);
+    if (s.kind === 'key') {
+      const c = s.link ? s.link.to.color.getHex() : 0xffffff;
+      this.blasts.flash(at, 0xffffff, 34, 0.45);
+      this.blasts.flash(at, c, 28, 1.2, 0.08);
+      this.blasts.pillar(ground, n, c, 220, 4, 1.6);
+      this.blasts.pillar(ground, n, 0xffffff, 220, 1.4, 0.9);
+      this.blasts.shell(at, 0xffffff, 16, 0.6);
+      this.blasts.shell(at, c, 26, 1.1, 0.1);
+      for (let i = 0; i < 3; i++) this.blasts.ring(ground, n, i === 0 ? 0xffffff : c, 35 + i * 25, 1 + i * 0.25, i * 0.14);
+      this.blasts.debris(at, n, c, 26, 30, 0.9);
+      this.particles.burst(at, new THREE.Color(c), 380, 40, 1.8);
+      this.particles.burst(at, new THREE.Color(0xffffff), 120, 22, 0.8);
+      this.addShake(1.8 * Math.max(0.4, near));
+      this.slowmo = 0.7;
+      this.bloomBoost = 0.8;
+      return;
+    }
+    if (s.kind === 'pylon') return;
+    const c = s.base.getHex();
+    this.blasts.flash(at, c, 14, 0.35);
+    this.blasts.shell(at, c, 5, 0.4);
+    this.blasts.ring(ground, n, c, 9, 0.5);
+    this.blasts.debris(at, n, c, 8, 18, 0.5);
+    this.addShake(0.35 * near);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.3);
+  }
+
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
+    this.structureBlast(s, at);
     if (s.kind === 'turret') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
@@ -467,7 +532,7 @@ export class Game {
     const len = tr.rail.length;
     const inK = THREE.MathUtils.smoothstep(tr.dist, 0, T.rampDist);
     const outK = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist, len);
-    const cruise = T.railSpeed * (inp.boost ? 1.35 : 1);
+    const cruise = T.railSpeed * (inp.slow ? 0.75 : 1);
     const targetSpeed = THREE.MathUtils.lerp(THREE.MathUtils.lerp(tr.startSpeed, cruise, inK), tr.endSpeed, outK);
     tr.speed += (targetSpeed - tr.speed) * damp(4, dt);
     const railSpeed = tr.speed;
@@ -819,16 +884,28 @@ export class Game {
 
   private updateCamera(dt: number) {
     const C = CFG.camera;
-    const desired = tmp.copy(this.fwd).multiplyScalar(-C.back).addScaledVector(this.up, C.up);
+    // Blend between surface and transit rigs so mode changes glide rather than cut.
+    this.camBlend += ((this.mode === 'transit' ? 1 : 0) - this.camBlend) * damp(2.5, dt);
+    const lerp = THREE.MathUtils.lerp;
+    const S = C.surface, T = C.transit, w = this.camBlend;
+    const back = lerp(S.back, T.back, w), up = lerp(S.up, T.up, w);
+    const lookAhead = lerp(S.lookAhead, T.lookAhead, w), lookDown = lerp(S.lookDown, T.lookDown, w);
+    const desired = tmp.copy(this.fwd).multiplyScalar(-back).addScaledVector(this.up, up);
     const k = damp(this.mode === 'transit' ? C.lerp * 1.6 : C.lerp, dt);
     // Smooth the offset in a ship-relative way so speed never causes lag.
     this.camOffset.lerp(desired, k);
     this.camUp.lerp(this.up, k).normalize();
     this.camera.position.copy(this.pos).add(this.camOffset);
+    if (this.shake > 0.01) {
+      const a = this.shake * 0.6;
+      this.camera.position.x += (Math.random() * 2 - 1) * a;
+      this.camera.position.y += (Math.random() * 2 - 1) * a;
+      this.camera.position.z += (Math.random() * 2 - 1) * a;
+    }
     this.camera.up.copy(this.camUp);
-    this.camera.lookAt(tmp2.copy(this.pos).addScaledVector(this.fwd, C.lookAhead).addScaledVector(this.camUp, -C.lookDown));
+    this.camera.lookAt(tmp2.copy(this.pos).addScaledVector(this.fwd, lookAhead).addScaledVector(this.camUp, -lookDown));
 
-    const fov = this.mode === 'transit' ? C.transitFov : C.fov + (this.speed - CFG.ship.speed) * 0.4;
+    const fov = this.mode === 'transit' ? C.transitFov : C.fov + (this.speed - CFG.ship.slowSpeed) * 0.4;
     this.camera.fov += (fov - this.camera.fov) * damp(3, dt);
     this.camera.updateProjectionMatrix();
   }

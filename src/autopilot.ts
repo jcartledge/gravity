@@ -51,7 +51,7 @@ export class Autopilot implements Controls {
   steer = 0;
   climb = 0;
   fire = false;
-  boost = false;
+  slow = false;
   charge = false;
   bomb = false;
 
@@ -63,7 +63,7 @@ export class Autopilot implements Controls {
   intent = '';
 
   update(dt: number, v: DemoView) {
-    this.bomb = this.charge = this.boost = false;
+    this.bomb = this.charge = this.slow = false;
     this.fire = true;
     if (v.mode === 'transit') {
       this.body = null;
@@ -104,8 +104,9 @@ export class Autopilot implements Controls {
       steer = this.steerToward(v, this.dirTo(v, key.u));
       // Fly over keys rather than round them, low enough for a short, accurate drop.
       this.altTarget = Math.min(b.altMax - 0.5, key.height + 2.5);
-      ground.copy(key.u).multiplyScalar(b.radius).add(b.center);
-      this.bomb = v.bombImpact.distanceTo(ground) < CFG.bomb.radius * 0.55;
+      // Compare along the surface: the predicted impact may be on the key's top, well above ground.
+      ground.copy(v.bombImpact).sub(b.center).normalize();
+      this.bomb = ground.angleTo(key.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = 'bombing key';
     } else {
       // Fight: chase the nearest enemy, or just patrol forward.
@@ -188,7 +189,7 @@ export class Autopilot implements Controls {
    * had when they were fired, so changing height shakes them).
    */
   private dodge(v: DemoView, steer: number) {
-    const H = 0.9; // look-ahead, seconds
+    const H = 0.6; // look-ahead, seconds
     let push = 0;
     let lift = 0;
     for (const bl of v.enemyBullets) {
@@ -198,8 +199,8 @@ export class Autopilot implements Controls {
       const t = THREE.MathUtils.clamp(-rel.dot(rv) / Math.max(rv.lengthSq(), 1e-6), 0, H);
       miss.copy(rel).addScaledVector(rv, t);
       const d = miss.length();
-      if (d > 3.2) continue;
-      const w = (1 - d / 3.2) * (1.4 - t / H);
+      if (d > 2.4) continue;
+      const w = (1 - d / 2.4) * (1.4 - t / H);
       const side = miss.dot(right);
       push += (side > 0 ? -1 : 1) * w * 3;
       lift += 1;
@@ -211,7 +212,8 @@ export class Autopilot implements Controls {
       const mid = (b.altMin + b.altMax) * 0.5;
       this.altTarget = v.alt > mid ? b.altMax : b.altMin;
     }
-    return Math.abs(push) > 0.2 ? push : steer;
+    // Blend with the current course so dodging doesn't abandon the goal entirely.
+    return Math.abs(push) > 0.2 ? steer * 0.35 + push : steer;
   }
 
   // ---------------------------------------------------------------- transit

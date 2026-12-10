@@ -5,7 +5,7 @@ export interface Controls {
   readonly steer: number;
   readonly climb: number;
   readonly fire: boolean;
-  readonly boost: boolean;
+  readonly slow: boolean;
   readonly charge: boolean;
   readonly bomb: boolean;
 }
@@ -42,7 +42,7 @@ export class Input implements Controls {
   get steer() { return this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']); }
   get climb() { return this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) * (this.invert ? -1 : 1); }
   get fire() { return this.has('Space', 'KeyJ'); }
-  get boost() { return this.has('ShiftLeft', 'ShiftRight'); }
+  get slow() { return this.has('ShiftLeft', 'ShiftRight'); }
   get charge() { return this.has('KeyE'); }
   get bomb() { return this.has('KeyK', 'KeyB'); }
 }

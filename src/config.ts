@@ -1,8 +1,8 @@
 // All the feel-tuning numbers live here.
 export const CFG = {
   ship: {
-    speed: 22,
-    boostSpeed: 40,
+    speed: 40, // default cruise
+    slowSpeed: 22, // holding Shift
     speedLerp: 3,
     turnRate: 2.2, // rad/s
     climbAccel: 42,
@@ -42,8 +42,11 @@ export const CFG = {
     maxBullets: 1500,
   },
   bomb: {
-    gravity: 12, // fall acceleration, × body gravity
-    dropSpeed: 3, // initial downward kick
+    // Bombs are thrown forward faster than you fly, so they land (and explode) ahead of you.
+    // Planet gravity sets the range: heavy worlds drop them short, light worlds lob them long.
+    gravity: 24, // fall acceleration, × body gravity
+    throwForward: 25, // added to ship speed
+    throwUp: 2,
     radius: 7,
     cooldown: 0.35,
     start: 5,
@@ -68,6 +71,14 @@ export const CFG = {
     blastBase: 1.4, // splash radius = base + perLevel × level
     blastPerLevel: 1.2,
   },
-  camera: { back: 10, up: 4.2, lookAhead: 14, lookDown: 2.5, lerp: 5, fov: 70, transitFov: 90 },
+  camera: {
+    // Surface: higher and closer, looking down on the playfield.
+    surface: { back: 6.5, up: 7.5, lookAhead: 10, lookDown: 1 },
+    // Transfers: just as close, but a lower chase angle so strafing reads well.
+    transit: { back: 6.5, up: 3.5, lookAhead: 12, lookDown: 1.5 },
+    lerp: 5,
+    fov: 70,
+    transitFov: 90,
+  },
   demoIdle: 45, // seconds without a key press before the demo takes over
 };
