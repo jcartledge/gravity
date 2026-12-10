@@ -26,28 +26,11 @@ export function shipMesh() {
   g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
   g.setIndex([0, 1, 3, 0, 3, 2, 0, 2, 4, 0, 4, 1, 3, 1, 4, 3, 4, 2]);
   const ship = wire(g, 0x66ffff, 0.15);
-  // Damage scars: jagged cracks across the upper wing faces, revealed as the hull wears down.
-  // children[2] shows at 2 hull, children[3] adds more at 1.
-  const P = (i: number) => new THREE.Vector3(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]);
-  const on = (a: number, b: number, c: number, wa: number, wb: number) => {
-    const wc = 1 - wa - wb;
-    const p = P(a).multiplyScalar(wa).add(P(b).multiplyScalar(wb)).add(P(c).multiplyScalar(wc));
-    return p.multiplyScalar(1.02); // just proud of the surface so it doesn't z-fight
-  };
-  const crack = (pts: THREE.Vector3[]) => pts.flatMap((p, i) => (i ? [pts[i - 1], p] : []));
-  const scar = (lines: THREE.Vector3[]) => new THREE.LineSegments(
-    new THREE.BufferGeometry().setFromPoints(lines),
-    new THREE.LineBasicMaterial({ color: 0xffa040, transparent: true }),
-  );
-  // left wing (nose, left, top): a crack running in from the trailing edge
-  const s1 = scar(crack([on(0, 1, 3, 0.08, 0.62), on(0, 1, 3, 0.2, 0.45), on(0, 1, 3, 0.28, 0.5), on(0, 1, 3, 0.42, 0.3), on(0, 1, 3, 0.5, 0.34)]));
-  // right wing + a second branch on the left
-  const s2 = scar([
-    ...crack([on(0, 3, 2, 0.1, 0.25), on(0, 3, 2, 0.25, 0.3), on(0, 3, 2, 0.3, 0.15), on(0, 3, 2, 0.48, 0.18), on(0, 3, 2, 0.55, 0.08)]),
-    ...crack([on(0, 1, 3, 0.2, 0.45), on(0, 1, 3, 0.18, 0.3), on(0, 1, 3, 0.3, 0.2)]),
-  ]);
-  s1.visible = s2.visible = false;
-  ship.add(s1, s2);
+  // Transparent so the ship can fade as its hull wears down (see Game.updateShipVisual).
+  for (const ch of ship.children) {
+    const m = (ch as THREE.Mesh).material as THREE.Material;
+    m.transparent = true;
+  }
   return ship;
 }
 

@@ -139,10 +139,15 @@ export class Game {
   private blasts!: Blasts;
   /** Juice: camera shake amplitude, slow-motion timer, extra bloom (read by main.ts). */
   private shake = 0;
+  /** Shudder: a slower, longer rumble than shake, with roll; the planet quakes along with it. */
+  private rumble = 0;
+  private rumbleT = 0;
   private slowmo = 0;
   bloomBoost = 0;
   private tfx: TransferFx;
   private hitTint = 0;
+  /** Eased hull condition, 0..1, driving the ship's fade. */
+  private shipCond = 1;
   private routeGlows: { mats: (THREE.Material & { opacity: number })[]; base: number[]; flare: THREE.Sprite }[] = [];
   private glowTex = (() => {
     const c = document.createElement('canvas');
@@ -255,6 +260,8 @@ export class Game {
     this.idle += dt;
     // Juice decays in real time; slow-mo eases back to full speed.
     this.shake *= Math.exp(-5 * dt);
+    this.rumble *= Math.exp(-1.8 * dt);
+    this.rumbleT += dt;
     this.bloomBoost *= Math.exp(-4 * dt);
     this.slowmo = Math.max(0, this.slowmo - dt);
     dt *= THREE.MathUtils.lerp(1, 0.25, Math.min(1, this.slowmo / 0.5));
@@ -543,6 +550,10 @@ export class Game {
     this.field.blast(at, R * 1.4);
   }
 
+  private addRumble(amount: number) {
+    this.rumble = Math.min(1.5, Math.max(this.rumble, amount));
+  }
+
   private addShake(amount: number) {
     // Callers scale by distance; the cap keeps stacked blasts from going wild.
     this.shake = Math.min(2.5, this.shake + amount);
@@ -567,6 +578,7 @@ export class Game {
       this.particles.burst(at, new THREE.Color(c), 380, 40, 1.8);
       this.particles.burst(at, new THREE.Color(0xffffff), 50, 22, 0.6);
       this.addShake(1.8 * Math.max(0.4, near));
+      this.addRumble(1.2 * Math.max(0.5, near));
       this.slowmo = 0.7;
       // Bloom is what blinds when you're right on top of it, so it backs off up close.
       this.bloomBoost = THREE.MathUtils.lerp(0.6, 0.3, near);
@@ -1180,31 +1192,19 @@ export class Game {
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
     this.shipMesh.visible = this.gameOver <= 0 && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
-    // Condition: cyan when whole, amber and cracked when damaged, red, cracked and failing when critical.
-    const hull = this.hull, t = performance.now() / 1000;
-    const base = hull >= CFG.ship.hull ? COL.ship : hull === 2 ? COL.spark : COL.hurt;
+    // Condition: the ship fades and loses its colour as the hull wears down. Eased, so a hit reads
+    // as the ship draining rather than snapping to a new state.
+    const cond = THREE.MathUtils.clamp(this.hull / CFG.ship.hull, 0, 1);
+    this.shipCond += (cond - this.shipCond) * damp(3, dt);
+    const c = this.shipCond;
+    const sat = c * c; // 1 → 0.44 → 0.11
+    const alpha = 0.25 + 0.75 * c; // 1 → 0.75 → 0.5
+    this.shipEdge.color.setScalar(0.55).lerp(COL.ship, sat);
     this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
-    this.shipEdge.color.copy(base).lerp(COL.hurt, this.hitTint);
-    // Critical: the lines brown out and stutter like a failing power supply.
-    let power = 1;
-    if (hull === 1) power = Math.random() < 0.06 ? 0.15 : 0.7 + 0.3 * Math.sin(t * 23) * Math.sin(t * 7.1);
-    else if (hull === 2) power = 0.85 + 0.15 * Math.sin(t * 9);
-    this.shipEdge.color.multiplyScalar(power);
-    this.shipFill.color.copy(base).multiplyScalar(0.15 * power * (hull >= CFG.ship.hull ? 1 : hull === 2 ? 0.7 : 0.45));
-    const [, , s1, s2] = this.shipMesh.children;
-    s1.visible = hull <= 2;
-    s2.visible = hull <= 1;
-    const scarCol = hull <= 1 ? 0.6 + 0.4 * Math.random() : 0.8 + 0.2 * Math.sin(t * 5);
-    for (const s of [s1, s2]) ((s as THREE.LineSegments).material as THREE.LineBasicMaterial).opacity = scarCol;
-    // and the airframe shudders
-    if (hull === 1) this.shipMesh.rotateZ((Math.random() - 0.5) * 0.06);
-    // Damaged: sparks trail off the hull, more as it gets worse.
-    const missing = CFG.ship.hull - this.hull;
-    if (missing > 0 && Math.random() < missing * 0.25 * dt * 60 * 0.4) {
-      tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(1.5).add(this.pos);
-      tmp2.copy(this.fwd).multiplyScalar(-6).addScaledVector(this.up, 2 + Math.random() * 3);
-      this.particles.emit(tmp, tmp2, missing > 1 ? COL.hurt : COL.spark, 0.4 + Math.random() * 0.4, 1.5);
-    }
+    this.shipEdge.color.lerp(COL.hurt, this.hitTint);
+    this.shipEdge.opacity = Math.min(1, alpha + this.hitTint);
+    this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.15);
+    this.shipFill.opacity = alpha;
 
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
@@ -1232,6 +1232,21 @@ export class Game {
       this.camera.position.z += (Math.random() * 2 - 1) * a;
     }
     this.camera.up.copy(this.camUp);
+    // Shudder: layered low-frequency sines so it rolls and sways rather than buzzes.
+    const r = this.rumble;
+    const b = this.current;
+    if (r > 0.005) {
+      const t = this.rumbleT;
+      const right = tmp3.crossVectors(this.fwd, this.camUp).normalize();
+      const sx = Math.sin(t * 31) + 0.5 * Math.sin(t * 53 + 1.3);
+      const sy = Math.sin(t * 37 + 0.7) + 0.5 * Math.sin(t * 61 + 2.1);
+      this.camera.position.addScaledVector(right, sx * r * 0.35).addScaledVector(this.camUp, sy * r * 0.3);
+      this.camera.up.applyAxisAngle(this.fwd, Math.sin(t * 23) * r * 0.035);
+      // The ground trembles too (visual only: the body's group, not its centre).
+      b.group.position.copy(b.center).addScaledVector(right, Math.sin(t * 43) * r * 0.25).addScaledVector(this.camUp, Math.sin(t * 47 + 1) * r * 0.2);
+    } else if (!b.group.position.equals(b.center)) {
+      b.group.position.copy(b.center);
+    }
     this.camera.lookAt(tmp2.copy(this.pos).addScaledVector(this.fwd, lookAhead).addScaledVector(this.camUp, -lookDown));
 
     const fov = this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9;
