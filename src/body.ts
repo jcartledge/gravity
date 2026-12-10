@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CFG } from './config';
 import { wire } from './meshes';
 import type { Roster } from './enemies';
+import type { Mod } from './powerups';
 import type { Features, Link, Structure } from './structures';
 
 export interface BodyDef {
@@ -13,6 +14,10 @@ export interface BodyDef {
   detail: number;
   roster: Roster;
   features: Features;
+  /** How deep into the system this is (0 = start). Scales powerup drops. */
+  tier: number;
+  /** Weapon type this world introduces: it joins the drop pool here, and its keys always drop it. */
+  gift?: Mod;
 }
 
 /** A spheroid with its own gravity well and altitude band. */
@@ -25,6 +30,8 @@ export class Body {
   readonly group = new THREE.Group();
   readonly roster: Roster;
   readonly features: Features;
+  readonly tier: number;
+  readonly gift?: Mod;
   links: Link[] = [];
   structures: Structure[] = [];
 
@@ -35,6 +42,8 @@ export class Body {
     this.gravity = def.gravity;
     this.roster = def.roster;
     this.features = def.features;
+    this.tier = def.tier;
+    this.gift = def.gift;
     this.color = new THREE.Color(def.color);
     this.group.position.copy(this.center);
 

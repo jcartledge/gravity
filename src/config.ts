@@ -65,7 +65,12 @@ export const CFG = {
     magnetSpeed: 40,
     collectRadius: 2.4,
     hullChance: 0.1, // of a drop being a hull repair, when damaged
-    drop: { drone: 0.1, lancer: 0.3, spinner: 0.6, dasher: 0.2, turret: 0.35, depot: 0, key: 1 } as Record<string, number>,
+    drop: {
+      drone: 0.1, lancer: 0.3, spinner: 0.6, dasher: 0.2,
+      leech: 0.04, minelayer: 0.35, splitter: 0.2, splitter2: 0.08, splitter3: 0.03,
+      turret: 0.35, depot: 0, key: 1,
+    } as Record<string, number>,
+    tierDrop: [0.45, 0.7, 0.9, 1], // drop chances × this, by body tier
     spreadAngle: 0.13, // rad between spread streams
     seekInterval: 0.5, // seconds between homing shots at level 1 (÷ level)
     seekSpeed: 75,

@@ -11,7 +11,7 @@ import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } fr
 // player's altitude *at the moment of firing* and stay there. Patterns read as 2D on your layer,
 // and changing altitude after a volley is a legitimate dodge.
 
-export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher';
+export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3';
 
 export interface PlayerView {
   u: THREE.Vector3;
@@ -50,6 +50,10 @@ export interface FireOpts {
   speed: number;
   accel?: number; // units/s²
   curve?: number; // rad/s yaw while flying
+  /** Exploding orb: when the fuse runs out (or the player comes within `prox`) it bursts into a ring. */
+  burst?: { n: number; speed: number; curve?: number };
+  fuse?: number;
+  prox?: number;
 }
 
 interface Kind {
@@ -60,6 +64,12 @@ interface Kind {
   radius: number;
   geo: () => THREE.BufferGeometry;
   tumble?: boolean; // free-spinning mesh instead of facing heading
+  /** Share of the roster's count this enemy takes up (default 1). Swarmers are cheap. */
+  cost?: number;
+  /** Spawn this many at once, as a pack. */
+  pack?: number;
+  /** Called when killed by the player (not when it rams you). */
+  onDeath?(e: Enemy, F: EnemyField): void;
   init(e: Enemy): void;
   update(e: Enemy, F: EnemyField, dt: number): void;
 }
@@ -174,6 +184,100 @@ const KINDS: Record<KindName, Kind> = {
       }
     },
   },
+
+  /** Swarm chaser: packs drift until you're near, then come at you in a weaving rush. Rams, never shoots. */
+  leech: {
+    name: 'leech', color: 0x7dff3c, hp: 1, score: 60, radius: 1.1, cost: 0.3, pack: 6,
+    geo: () => new THREE.TetrahedronGeometry(0.75),
+    init(e) { e.phase = 'drift'; e.t = 0.6 + Math.random() * 0.8; },
+    update(e, F, dt) {
+      const aim = F.aim(e, v1);
+      const d = F.arc(e);
+      if (e.phase === 'drift') {
+        // Drift your way in a loose meander, then commit.
+        F.steer(e, F.rotate(e, aim, Math.sin(e.age * 0.8 + e.spin) * 0.7, v2), 1.2, dt);
+        F.move(e, 15, dt);
+        e.t -= dt;
+        if (e.t <= 0 && d < 105 && F.canFire) e.phase = 'rush';
+      } else {
+        // Each one weaves on its own phase, so the pack spreads into a net rather than a line.
+        F.steer(e, F.rotate(e, aim, Math.sin(e.age * 4 + e.spin) * 0.55, v2), 3.2, dt);
+        F.move(e, d < 12 ? 34 : 29, dt);
+        if (d > 130) e.phase = 'drift';
+      }
+    },
+  },
+
+  /** Wanders across your path seeding mines, and lobs orbs that burst into rings. */
+  minelayer: {
+    name: 'minelayer', color: 0xffb030, hp: 4, score: 300, radius: 2.0,
+    geo: () => new THREE.CylinderGeometry(1.5, 1.5, 0.7, 6),
+    init(e) { e.cd = 1 + Math.random(); e.t = 2 + Math.random() * 2; },
+    update(e, F, dt) {
+      const aim = F.aim(e, v1);
+      const d = F.arc(e);
+      // Cut across in front of the player rather than chasing: steer to a point off to one side.
+      const side = Math.sin(e.age * 0.35 + e.spin) > 0 ? 1 : -1;
+      if (d > 75) F.steer(e, aim, 1.5, dt);
+      else F.steer(e, F.rotate(e, aim, side * 1.35, v2), 1.2, dt);
+      F.move(e, d > 75 ? 22 : 15, dt);
+      e.mesh.rotateY(dt * 1.5);
+      if (!F.canFire) return;
+      e.cd -= dt;
+      if (e.cd <= 0) {
+        e.cd = 1.1 + Math.random() * 0.5;
+        if (d < 120) F.fire(e, e.f, { speed: 0, fuse: 5 + Math.random() * 2, prox: 7, burst: { n: 10, speed: 13 } });
+      }
+      e.t -= dt;
+      e.tele = e.t < 0.4 && F.inRange(e);
+      if (e.t <= 0) {
+        e.t = 3.2 + Math.random() * 1.5;
+        if (F.inRange(e)) F.fire(e, aim, { speed: 22, accel: -8, fuse: 1.5, burst: { n: 8, speed: 16 } });
+      }
+    },
+  },
+
+  /** Big slow lump. Breaks into two smaller, faster pieces when killed; they break again. */
+  splitter: {
+    name: 'splitter', color: 0xd8d8ff, hp: 5, score: 200, radius: 2.8,
+    geo: () => new THREE.IcosahedronGeometry(2.2, 0), tumble: true,
+    init(e) { e.t = 2 + Math.random() * 2; },
+    update(e, F, dt) {
+      const aim = F.aim(e, v1);
+      F.steer(e, aim, 0.8, dt);
+      F.move(e, F.arc(e) > 60 ? 16 : 9, dt); // closes the gap, then lumbers
+      e.t -= dt;
+      e.tele = e.t < 0.4 && F.inRange(e);
+      if (e.t <= 0) {
+        e.t = 2.6 + Math.random();
+        if (F.inRange(e)) for (let k = -1; k <= 1; k++) F.fire(e, F.rotate(e, aim, k * 0.3, v2), { speed: 18 });
+      }
+    },
+    onDeath(e, F) { F.split(e, 'splitter2', 2); },
+  },
+  splitter2: {
+    name: 'splitter2', color: 0xd8d8ff, hp: 2, score: 120, radius: 1.9, cost: 0.4,
+    geo: () => new THREE.IcosahedronGeometry(1.4, 0), tumble: true,
+    init(e) { e.t = 1.5 + Math.random(); },
+    update(e, F, dt) {
+      const aim = F.aim(e, v1);
+      F.steer(e, F.rotate(e, aim, Math.sin(e.age * 2 + e.spin) * 0.6, v2), 1.6, dt);
+      F.move(e, 16, dt);
+      e.t -= dt;
+      if (e.t <= 0) { e.t = 2 + Math.random(); if (F.inRange(e)) F.fire(e, aim, { speed: 22 }); }
+    },
+    onDeath(e, F) { F.split(e, 'splitter3', 2); },
+  },
+  splitter3: {
+    name: 'splitter3', color: 0xd8d8ff, hp: 1, score: 80, radius: 1.2, cost: 0.2,
+    geo: () => new THREE.IcosahedronGeometry(0.8, 0), tumble: true,
+    init() {},
+    update(e, F, dt) {
+      const aim = F.aim(e, v1);
+      F.steer(e, F.rotate(e, aim, Math.sin(e.age * 4 + e.spin) * 0.5, v2), 2.6, dt);
+      F.move(e, 26, dt);
+    },
+  },
 };
 
 // ------------------------------------------------------------------ bullets
@@ -189,14 +293,23 @@ interface EBullet {
   curve: number;
   life: number;
   pos: THREE.Vector3;
+  /** Exploding orb (0 = plain bullet). Unique, so player shots can tell orbs apart. */
+  orb: number;
+  fuse: number;
+  prox: number;
+  burst: { n: number; speed: number; curve?: number } | null;
 }
 
+const ORB_COLOR = new THREE.Color(0xffb030);
 const BULLET_COLOR = new THREE.Color(0xff8ad8);
 const CANCEL_COLOR = new THREE.Color(0xffff66);
 
 class EnemyBullets {
   readonly mesh: THREE.InstancedMesh;
+  readonly orbMesh: THREE.InstancedMesh;
   list: EBullet[] = [];
+  private nextOrb = 1;
+  private pending: EBullet[] = [];
   private pool: EBullet[] = [];
   private dummy = new THREE.Object3D();
   private q = new THREE.Quaternion();
@@ -209,11 +322,18 @@ class EnemyBullets {
     );
     this.mesh.count = 0;
     this.mesh.frustumCulled = false;
+    this.orbMesh = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.75, 0),
+      new THREE.MeshBasicMaterial({ color: ORB_COLOR, wireframe: true }),
+      200,
+    );
+    this.orbMesh.count = 0;
+    this.orbMesh.frustumCulled = false;
   }
 
   spawn(owner: number, u: THREE.Vector3, f: THREE.Vector3, alt: number, altTarget: number, o: FireOpts) {
     if (this.list.length >= this.max) return;
-    const b = this.pool.pop() ?? { owner: 0, u: new THREE.Vector3(), f: new THREE.Vector3(), alt: 0, altTarget: 0, speed: 0, accel: 0, curve: 0, life: 0, pos: new THREE.Vector3() };
+    const b = this.pool.pop() ?? { owner: 0, u: new THREE.Vector3(), f: new THREE.Vector3(), alt: 0, altTarget: 0, speed: 0, accel: 0, curve: 0, life: 0, pos: new THREE.Vector3(), orb: 0, fuse: 0, prox: 0, burst: null };
     b.owner = owner;
     b.u.copy(u);
     b.f.copy(f);
@@ -223,6 +343,11 @@ class EnemyBullets {
     b.accel = o.accel ?? 0;
     b.curve = o.curve ?? 0;
     b.life = CFG.enemies.bulletLife;
+    b.burst = o.burst ?? null;
+    b.orb = b.burst ? this.nextOrb++ : 0;
+    b.fuse = o.fuse ?? 0;
+    b.prox = o.prox ?? 0;
+    if (b.burst) b.life = b.fuse;
     this.list.push(b);
   }
 
@@ -236,15 +361,24 @@ class EnemyBullets {
   clear() {
     while (this.list.length) this.removeAt(this.list.length - 1);
     this.mesh.count = 0;
+    this.orbMesh.count = 0;
   }
 
-  update(dt: number, body: Body) {
+  update(dt: number, body: Body, player: PlayerView, particles: Particles) {
     const spinAngle = performance.now() * 0.006;
+    const pending = this.pending;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const b = this.list[i];
       b.life -= dt;
+      if (b.burst && (b.life <= 0 || (b.prox && b.pos.distanceTo(player.pos) < b.prox))) {
+        // Hand the orb over to burst after this pass (spawning mid-loop would disturb it).
+        this.list[i] = this.list[this.list.length - 1];
+        this.list.pop();
+        pending.push(b);
+        continue;
+      }
       if (b.life <= 0) { this.removeAt(i); continue; }
-      b.speed += b.accel * dt;
+      b.speed = Math.max(0, b.speed + b.accel * dt);
       if (b.curve) {
         this.q.setFromAxisAngle(b.u, b.curve * dt);
         b.f.applyQuaternion(this.q);
@@ -253,17 +387,42 @@ class EnemyBullets {
       moveAlong(b.u, b.f, b.speed * dt, body.radius + b.alt);
       body.worldPos(b.u, b.alt, b.pos);
     }
+    for (const b of pending) {
+      particles.burst(b.pos, ORB_COLOR, 24, 10, 0.4);
+      const n = b.burst!.n;
+      const a0 = Math.random() * TAU;
+      for (let k = 0; k < n; k++) {
+        v1.copy(b.f).applyAxisAngle(b.u, a0 + (k * TAU) / n);
+        this.spawn(b.owner, b.u, v1, b.alt, player.alt, { speed: b.burst!.speed, curve: b.burst!.curve });
+      }
+      this.pool.push(b);
+    }
+    pending.length = 0;
+
+    let n = 0;
+    let m = 0;
     for (let i = 0; i < this.list.length; i++) {
       const b = this.list[i];
       this.dummy.position.copy(b.pos);
+      if (b.burst) {
+        // Orbs throb faster as the fuse runs down.
+        const urgency = 1 + 6 / Math.max(0.3, b.life);
+        this.dummy.rotation.set(spinAngle * 0.5, spinAngle * 0.3, 0);
+        this.dummy.scale.setScalar(1 + 0.25 * Math.sin(performance.now() * 0.001 * urgency * 3));
+        this.dummy.updateMatrix();
+        if (m < 200) this.orbMesh.setMatrixAt(m++, this.dummy.matrix);
+        continue;
+      }
       this.dummy.rotation.set(spinAngle, spinAngle * 0.7, 0);
       const fade = Math.min(1, b.life * 2); // shrink out at end of life
       this.dummy.scale.setScalar(fade);
       this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(i, this.dummy.matrix);
+      this.mesh.setMatrixAt(n++, this.dummy.matrix);
     }
-    this.mesh.count = this.list.length;
+    this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
+    this.orbMesh.count = m;
+    this.orbMesh.instanceMatrix.needsUpdate = true;
   }
 }
 
@@ -287,10 +446,17 @@ export class EnemyField {
   private nextId = 1;
 
   constructor(private scene: THREE.Scene, private particles: Particles, private events: EnemyEvents) {
-    scene.add(this.bullets.mesh);
+    scene.add(this.bullets.mesh, this.bullets.orbMesh);
   }
 
   get count() { return this.enemies.length; }
+
+  /** Roster load: swarmers and fragments count for less than a full enemy. */
+  private load() {
+    let n = 0;
+    for (const e of this.enemies) n += e.kind.cost ?? 1;
+    return n;
+  }
 
   enter(body: Body, roster: Roster, player: PlayerView) {
     this.body = body;
@@ -348,10 +514,11 @@ export class EnemyField {
       }
     }
 
-    this.bullets.update(dt, body);
+    this.bullets.update(dt, body, p, this.particles);
     const hitR = E.bulletHitRadius;
     for (let i = this.bullets.list.length - 1; i >= 0; i--) {
-      if (canHurt && this.bullets.list[i].pos.distanceTo(p.pos) < hitR) {
+      const b = this.bullets.list[i];
+      if (canHurt && b.pos.distanceTo(p.pos) < (b.orb ? hitR + 0.5 : hitR)) {
         this.bullets.removeAt(i);
         this.events.hurt();
         canHurt = false;
@@ -360,7 +527,7 @@ export class EnemyField {
       }
     }
 
-    if (this.roster && this.enemies.length < this.roster.count && Math.random() < dt * E.respawnRate) this.spawnOne();
+    if (this.roster && this.load() < this.roster.count && Math.random() < dt * E.respawnRate) this.spawnOne();
   }
 
   /** Player bullet test. Returns the id of the enemy hit (0 for none), skipping `ignore`. */
@@ -370,6 +537,18 @@ export class EnemyField {
       if (e.age > 0.3 && !ignore?.has(e.id) && pos.distanceTo(e.pos) < e.kind.radius) {
         this.damage(i, 1, pos);
         return e.id;
+      }
+    }
+    // Orbs and mines can be shot out before they go off. Their ids are negative to keep them apart.
+    const list = this.bullets.list;
+    for (let j = list.length - 1; j >= 0; j--) {
+      const b = list[j];
+      if (b.orb && !ignore?.has(-b.orb) && pos.distanceTo(b.pos) < 1.4) {
+        const id = -b.orb;
+        this.particles.burst(b.pos, CANCEL_COLOR, 16, 8, 0.4);
+        this.events.score(50, b.pos);
+        this.bullets.removeAt(j);
+        return id;
       }
     }
     return 0;
@@ -431,6 +610,17 @@ export class EnemyField {
     return out.copy(dir).applyAxisAngle(e.u, angle);
   }
 
+  /** Break `e` into `n` pieces of `kind`, scattering sideways from its heading. */
+  split(e: Enemy, kind: KindName, n: number) {
+    for (let k = 0; k < n; k++) {
+      const a = ((k + 0.5) / n - 0.5) * 2.2 + (Math.random() - 0.5) * 0.4;
+      const f = e.f.clone().applyAxisAngle(e.u, a + Math.PI / 2 * (k % 2 ? 1 : -1) * 0.5);
+      const u = e.u.clone();
+      moveAlong(u, f.clone(), KINDS[kind].radius * 1.2, this.body!.radius + e.alt);
+      this.spawnAt(KINDS[kind], u, tangentToward(u, f, new THREE.Vector3()), e.alt, 0.35);
+    }
+  }
+
   fire(e: Enemy, dir: THREE.Vector3, o: FireOpts) {
     this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, o);
   }
@@ -481,6 +671,7 @@ export class EnemyField {
     this.events.score(e.kind.score, e.pos);
     this.events.killed(e.kind.name, e.pos);
     this.cancelBullets(e.id, e.pos);
+    e.kind.onDeath?.(e, this);
   }
 
   private clearBulletsNear(pos: THREE.Vector3, r: number) {
@@ -495,7 +686,7 @@ export class EnemyField {
 
   private fill() {
     if (!this.roster) return;
-    while (this.enemies.length < this.roster.count) this.spawnOne();
+    while (this.load() < this.roster.count) this.spawnOne();
   }
 
   private pickKind(): Kind {
@@ -521,12 +712,23 @@ export class EnemyField {
     const u = p.u.clone().applyAxisAngle(axis, arc / body.radius);
     const f = tangentToward(u, randomUnit(new THREE.Vector3()), new THREE.Vector3());
     const alt = body.altMin + Math.random() * (body.altMax - body.altMin);
+    const pack = kind.pack ?? 1;
+    for (let k = 0; k < pack; k++) {
+      // Pack members bunch up around the spawn point, all heading roughly the same way.
+      const pu = u.clone();
+      if (k > 0) moveAlong(pu, tangentToward(pu, randomUnit(new THREE.Vector3()), new THREE.Vector3()), 2 + Math.random() * 6, body.radius + alt);
+      this.spawnAt(kind, pu, tangentToward(pu, f, new THREE.Vector3()), alt);
+    }
+  }
+
+  private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
+    const body = this.body!;
     const mesh = wire(kind.geo(), kind.color, 0.12);
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
     const e: Enemy = {
       id: this.nextId++, kind, u, f, alt, pos: body.worldPos(u, alt, new THREE.Vector3()),
-      age: 0, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
+      age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
       base: new THREE.Color(kind.color),
     };

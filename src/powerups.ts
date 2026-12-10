@@ -65,12 +65,16 @@ export class Pickups {
 
   constructor(private scene: THREE.Scene, private particles: Particles) {}
 
-  /** Roll a drop at a world point on `body`. `chance` is 0..1; `canHeal` allows hull pickups. */
-  maybeDrop(body: Body, at: THREE.Vector3, chance: number, canHeal: boolean) {
+  /**
+   * Roll a drop at a world point on `body`. `chance` is 0..1; `canHeal` allows hull pickups;
+   * `pool` is the weapon types that can turn up here.
+   */
+  maybeDrop(body: Body, at: THREE.Vector3, chance: number, canHeal: boolean, pool: readonly Mod[]) {
     if (Math.random() >= chance) return;
-    const kind: PickupKind = canHeal && Math.random() < CFG.power.hullChance
+    const kind: PickupKind = (canHeal && Math.random() < CFG.power.hullChance) || !pool.length
       ? 'hull'
-      : MODS[Math.floor(Math.random() * MODS.length)];
+      : pool[Math.floor(Math.random() * pool.length)];
+    if (kind === 'hull' && !canHeal) return;
     this.spawn(body, at, kind);
   }
 

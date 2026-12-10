@@ -10,7 +10,7 @@ import { type Controls, Input } from './input';
 import { Autopilot, type DemoView } from './autopilot';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
-import { Loadout, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
+import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { Rail, newFrame } from './rail';
@@ -169,6 +169,8 @@ export class Game {
   private bombs: number = CFG.bomb.start;
   private bombCd = 0;
   private loadout = new Loadout();
+  /** Weapon types collected at least once this game: they stay in the drop pool everywhere. */
+  private earned = new Set<Mod>();
   private pickups: Pickups;
   private seekCd = 0;
   private seekSide = 1;
@@ -992,6 +994,7 @@ export class Game {
     this.gameOver = 0;
     this.hull = CFG.ship.hull;
     this.lives = CFG.ship.lives;
+    this.earned.clear();
     this.score = 0;
     this.bombs = CFG.bomb.start;
     this.charge = 0;
@@ -1010,9 +1013,26 @@ export class Game {
 
   // ---------------------------------------------------------------- powerups
 
+  /**
+   * Weapon types that can drop here: the ones you've found so far plus this world's own.
+   * Types are saved for later worlds, so the arsenal grows as you go deeper.
+   */
+  private dropPool(): Mod[] {
+    const g = this.current.gift;
+    return MODS.filter((m) => this.earned.has(m) || m === g);
+  }
+
   private drop(kind: string, at: THREE.Vector3) {
     if (this.mode !== 'surface') return;
-    this.pickups.maybeDrop(this.current, at, CFG.power.drop[kind] ?? 0, this.hull < CFG.ship.hull);
+    const b = this.current;
+    if (kind === 'key' && b.gift) {
+      // A world's keys always give up its weapon.
+      this.pickups.spawn(b, at, b.gift);
+      return;
+    }
+    const P = CFG.power;
+    const chance = (P.drop[kind] ?? 0) * P.tierDrop[Math.min(b.tier, P.tierDrop.length - 1)];
+    this.pickups.maybeDrop(b, at, chance, this.hull < CFG.ship.hull, this.dropPool());
   }
 
   private collect(kind: PickupKind) {
@@ -1028,6 +1048,7 @@ export class Game {
       return;
     }
     this.loadout.add(kind);
+    this.earned.add(kind);
     this.hud.message(`${kind} ${this.loadout.level(kind)}`, 0.9);
   }
 
