@@ -78,6 +78,8 @@ interface Transit {
 
 const COL = {
   ship: new THREE.Color(0x66ffff),
+  hurt: new THREE.Color(0xff3050),
+  spark: new THREE.Color(0xffa040),
   rock: new THREE.Color(0xff6a3c),
   ring: new THREE.Color(0xffff66),
   bullet: new THREE.Color(0xfff6a0),
@@ -136,6 +138,8 @@ export class Game {
   private slowmo = 0;
   bloomBoost = 0;
   private tfx: TransferFx;
+  private hitTint = 0;
+  private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private lastWin: string = 'none';
   private frame = newFrame();
   private field: EnemyField;
@@ -272,7 +276,7 @@ export class Game {
     const S = CFG.ship;
 
     turn(this.u, this.f, -inp.steer * S.turnRate * dt);
-    this.speed += ((inp.slow ? S.slowSpeed : S.speed) - this.speed) * damp(S.speedLerp, dt);
+    this.speed += (S.speed - this.speed) * damp(S.speedLerp, dt);
     moveAlong(this.u, this.f, this.speed * dt, b.radius + this.alt);
 
     // Launch windows: the cap of the body facing each linked body. Open once its key is destroyed.
@@ -322,7 +326,7 @@ export class Game {
     // Bombs: drop with K, impact predicted on the ground.
     this.bombCd -= dt;
     const bombVel = Bombs.launchVelocity(this.f, this.u, this.speed, tmp2);
-    if (inp.bomb && this.bombCd <= 0 && this.bombs > 0) {
+    if (this.bombCd <= 0 && this.bombs > 0 && inp.bomb) {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
       this.bombSys.drop(this.pos, bombVel);
@@ -561,7 +565,7 @@ export class Game {
     const len = tr.rail.length;
     const inK = THREE.MathUtils.smoothstep(tr.dist, 0, T.rampDist);
     const outK = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist, len);
-    const cruise = T.railSpeed * (inp.slow ? 0.75 : 1);
+    const cruise = T.railSpeed;
     const targetSpeed = THREE.MathUtils.lerp(THREE.MathUtils.lerp(tr.startSpeed, cruise, inK), tr.endSpeed, outK);
     tr.speed += (targetSpeed - tr.speed) * damp(4, dt);
     const railSpeed = tr.speed;
@@ -757,14 +761,44 @@ export class Game {
     this.invuln = CFG.ship.invuln;
     const lost = this.loadout.strip();
     if (lost) {
+      // Shielded by a powerup: a flash in that mod's colour, lighter than a hull hit.
       const c = new THREE.Color(PICKUP_INFO[lost].color);
-      this.particles.burst(this.pos, c, 50, 12);
+      this.particles.burst(this.pos, c, 60, 14);
+      this.blasts.shell(this.pos, c, 4, 0.3);
+      this.hud.hit(`#${c.getHexString()}`, 0.45);
+      this.addShake(0.6);
       this.hud.message(`lost ${lost}`, 0.9);
       return;
     }
     this.hull -= 1;
-    this.particles.burst(this.pos, COL.ship, 40, 10);
+    if (this.hull > 0) {
+      // Hull hit: red edge flash, hit-stop, hard shake, sparks and hull shards off the ship.
+      this.hud.hit('#ff2040', 0.85, true);
+      this.slowmo = Math.max(this.slowmo, 0.16);
+      this.addShake(1.1);
+      this.bloomBoost = Math.max(this.bloomBoost, 0.35);
+      this.hitTint = 1;
+      this.blasts.flash(this.pos, COL.hurt, 9, 0.25);
+      this.blasts.shell(this.pos, COL.hurt, 5, 0.35);
+      this.blasts.debris(this.pos, this.up, COL.ship, 7, 14, 0.35);
+      this.particles.burst(this.pos, COL.hurt, 70, 16, 0.7);
+      this.particles.burst(this.pos, COL.ship, 30, 10, 0.5);
+      this.hud.message(this.hull === 1 ? 'hull critical' : 'hull hit', 0.9);
+    }
     if (this.hull <= 0) {
+      // Destroyed: the ship goes up like a structure, then resets.
+      this.hud.hit('#ffffff', 1, true);
+      this.slowmo = 0.8;
+      this.addShake(2.2);
+      this.bloomBoost = 0.7;
+      this.hitTint = 1;
+      this.blasts.flash(this.pos, 0xffffff, 18, 0.5);
+      this.blasts.flash(this.pos, COL.hurt, 22, 1, 0.06);
+      this.blasts.shell(this.pos, COL.ship, 10, 0.7);
+      this.blasts.shell(this.pos, COL.hurt, 18, 1.1, 0.1);
+      this.blasts.debris(this.pos, this.up, COL.ship, 18, 22, 0.5);
+      this.particles.burst(this.pos, COL.hurt, 200, 26, 1.4);
+      this.particles.burst(this.pos, COL.ship, 120, 18, 1.2);
       this.hud.message('hull breach — reset', 2);
       this.hull = CFG.ship.hull;
       this.score = 0;
@@ -917,6 +951,16 @@ export class Game {
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
     this.shipMesh.visible = this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0;
+    // Tint red on a hit, fading back.
+    this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
+    this.shipEdge.color.copy(COL.ship).lerp(COL.hurt, this.hitTint);
+    // Damaged: sparks trail off the hull, more as it gets worse.
+    const missing = CFG.ship.hull - this.hull;
+    if (missing > 0 && Math.random() < missing * 0.25 * dt * 60 * 0.4) {
+      tmp.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).multiplyScalar(1.5).add(this.pos);
+      tmp2.copy(this.fwd).multiplyScalar(-6).addScaledVector(this.up, 2 + Math.random() * 3);
+      this.particles.emit(tmp, tmp2, missing > 1 ? COL.hurt : COL.spark, 0.4 + Math.random() * 0.4, 1.5);
+    }
 
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
@@ -946,7 +990,7 @@ export class Game {
     this.camera.up.copy(this.camUp);
     this.camera.lookAt(tmp2.copy(this.pos).addScaledVector(this.fwd, lookAhead).addScaledVector(this.camUp, -lookDown));
 
-    const fov = this.mode === 'transit' ? C.transitFov : C.fov + (this.speed - CFG.ship.slowSpeed) * 0.4 + this.charge * 9;
+    const fov = this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9;
     this.camera.fov += (fov - this.camera.fov) * damp(3, dt);
     this.camera.updateProjectionMatrix();
   }
@@ -974,7 +1018,7 @@ export class Game {
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: this.charge,
         windowText:
-          ls.state === 'ready' ? `launch window → ${to} · hold E`
+          ls.state === 'ready' ? `launch window → ${to} · hold shift`
           : ls.state === 'face' ? `launch window · turn toward ${to}`
           : ls.state === 'locked' ? `route to ${to} locked · bomb its key`
           : '',

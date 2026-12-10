@@ -25,11 +25,16 @@
     #demo .intent { color: #ff6; letter-spacing: 0.15em; font-size: 12px; margin-left: 10px; }
     #demo .sub { font-size: 11px; color: #4aa; letter-spacing: 0.15em; margin-top: 4px; }
     @keyframes blink { 50% { opacity: 0.55; } }
+    #hit { position: absolute; inset: 0; opacity: 0; }
+    #hull.low { color: #ff4060; animation: blink 0.5s steps(2) infinite; }
+    #hull.struck { color: #fff; text-shadow: 0 0 10px #ff4060, 0 0 20px #ff4060; }
+    @keyframes blink { 50% { opacity: 0.35; } }
     .big { font-size: 18px; color: #fff; }
   </style>
 </head>
 <body>
   <div id="hud">
+    <div id="hit"></div>
     <div class="panel" id="tl">
       <div class="big" id="body-name"></div>
       <div id="body-info"></div>
@@ -49,7 +54,7 @@
     </div>
     <div id="radar-label">RADAR</div>
     <div class="panel" id="bl">
-      A/D steer &middot; W/S climb/dive &middot; space fire &middot; shift slow &middot; K bomb &middot; I invert &middot; M demo &middot; hold E in launch window to burn
+      A/D steer &middot; W/S climb/dive &middot; auto fire &middot; space bomb &middot; I invert &middot; M demo &middot; hold shift in launch window to warp
     </div>
     <div id="demo"></div>
     <div id="msg"></div>

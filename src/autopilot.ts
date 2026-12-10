@@ -51,7 +51,6 @@ export class Autopilot implements Controls {
   steer = 0;
   climb = 0;
   fire = false;
-  slow = false;
   charge = false;
   bomb = false;
 
@@ -63,7 +62,7 @@ export class Autopilot implements Controls {
   intent = '';
 
   update(dt: number, v: DemoView) {
-    this.bomb = this.charge = this.slow = false;
+    this.bomb = this.charge = false;
     this.fire = true;
     if (v.mode === 'transit') {
       this.body = null;

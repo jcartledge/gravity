@@ -22,6 +22,9 @@ export class Hud {
   private msgTimer = 0;
   private routesKey = '';
   private modsKey = '';
+  private hitK = 0;
+  private hitColor = '#ff2040';
+  private struck = 0;
   private els = {
     name: $('body-name'),
     info: $('body-info'),
@@ -36,6 +39,7 @@ export class Hud {
     routes: $('routes'),
     mods: $('mods'),
     demo: $('demo'),
+    hit: $('hit'),
   };
 
   /** null hides the demo banner; otherwise shows it with what the autopilot is up to. */
@@ -43,6 +47,13 @@ export class Hud {
     const e = this.els.demo;
     e.style.display = intent === null ? 'none' : 'block';
     if (intent !== null) e.innerHTML = `demo <span class="intent">${intent}</span><div class="sub">press any key to play &middot; M toggles demo</div>`;
+  }
+
+  /** Screen-edge flash. `hull` also makes the hull readout flare. */
+  hit(color: string, strength: number, hull = false) {
+    this.hitColor = color;
+    this.hitK = Math.max(this.hitK, strength);
+    if (hull) this.struck = 0.6;
   }
 
   message(text: string, duration = 1.6) {
@@ -60,6 +71,17 @@ export class Hud {
     e.altBar.style.width = `${Math.max(0, Math.min(1, k)) * 100}%`;
     e.score.textContent = String(s.score);
     e.hull.textContent = '■'.repeat(Math.max(0, s.hull)) + '□'.repeat(Math.max(0, s.hullMax - s.hull));
+    this.struck = Math.max(0, this.struck - dt);
+    e.hull.classList.toggle('struck', this.struck > 0);
+    e.hull.classList.toggle('low', this.struck <= 0 && s.hull === 1);
+
+    // Edge vignette: hit flashes decay; on the last hull point a faint pulse lingers.
+    this.hitK *= Math.exp(-3.5 * dt);
+    const pulse = s.hull === 1 ? 0.12 + 0.08 * Math.sin(performance.now() * 0.008) : 0;
+    const hk = Math.max(this.hitK, pulse);
+    const col = this.hitK > pulse ? this.hitColor : '#ff2040';
+    e.hit.style.opacity = hk.toFixed(3);
+    e.hit.style.background = `radial-gradient(ellipse at center, transparent 35%, ${col} 140%)`;
     e.window.textContent = s.windowText;
     e.bombs.textContent = '◆'.repeat(s.bombs) + '◇'.repeat(Math.max(0, s.bombsMax - s.bombs));
     const rk = JSON.stringify(s.routes);

@@ -2,7 +2,6 @@
 export const CFG = {
   ship: {
     speed: 40, // default cruise
-    slowSpeed: 22, // holding Shift
     speedLerp: 3,
     turnRate: 2.2, // rad/s
     climbAccel: 42,
@@ -77,7 +76,7 @@ export const CFG = {
     // Transfers: just as close, but a lower chase angle so strafing reads well.
     transit: { back: 6.5, up: 3.5, lookAhead: 12, lookDown: 1.5 },
     lerp: 5,
-    fov: 70,
+    fov: 77,
     transitFov: 90,
   },
   demoIdle: 45, // seconds without a key press before the demo takes over
