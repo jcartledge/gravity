@@ -21,6 +21,8 @@ interface Fx {
 }
 
 const Y = new THREE.Vector3(0, 1, 0);
+const tmpA = new THREE.Vector3();
+const tmpB = new THREE.Vector3();
 
 function glowTexture() {
   const c = document.createElement('canvas');
@@ -44,7 +46,23 @@ export class Blasts {
   private pillarGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0);
   private shardGeo = new THREE.EdgesGeometry(new THREE.TetrahedronGeometry(1, 0));
 
+  /** Camera position, set each frame: glows fade as the camera gets inside them so fly-throughs don't white out. */
+  readonly eye = new THREE.Vector3();
+
   constructor(private scene: THREE.Scene) {}
+
+  private nearFade(f: Fx) {
+    const p = f.obj.position;
+    if (f.kind === 'pillar') {
+      // distance from the eye to the pillar's axis
+      const axis = tmpA.set(0, 1, 0).applyQuaternion(f.obj.quaternion);
+      const v = tmpB.copy(this.eye).sub(p);
+      const d = v.addScaledVector(axis, -v.dot(axis)).length();
+      return 0.12 + 0.88 * THREE.MathUtils.smoothstep(d, 2, 22);
+    }
+    const d = p.distanceTo(this.eye);
+    return 0.1 + 0.9 * THREE.MathUtils.smoothstep(d, 3, f.size * 0.9);
+  }
 
   private add(kind: Kind, obj: THREE.Object3D, mat: Fx['mat'], dur: number, size: number, delay: number, extra: Partial<Fx> = {}) {
     obj.visible = delay <= 0;
@@ -130,7 +148,7 @@ export class Blasts {
       switch (f.kind) {
         case 'flash':
           f.obj.scale.setScalar(f.size * (0.4 + 0.6 * ease));
-          f.mat.opacity = (1 - k) ** 2;
+          f.mat.opacity = (1 - k) ** 2 * this.nearFade(f);
           break;
         case 'shell':
           f.obj.scale.setScalar(0.3 + f.size * ease);
@@ -145,7 +163,7 @@ export class Blasts {
           const h = f.obj.userData.height as number;
           const w = f.size * (1 - 0.7 * k);
           f.obj.scale.set(w, h * Math.min(1, k * 6), w);
-          f.mat.opacity = (1 - k) ** 1.5 * 0.85;
+          f.mat.opacity = (1 - k) ** 1.5 * 0.85 * this.nearFade(f);
           break;
         }
         case 'shard':

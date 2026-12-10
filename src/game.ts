@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Body } from './body';
 import { Bombs } from './bombs';
+import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
 import { CFG } from './config';
 import { Particles } from './fx';
@@ -134,6 +135,8 @@ export class Game {
   private shake = 0;
   private slowmo = 0;
   bloomBoost = 0;
+  private tfx: TransferFx;
+  private lastWin: string = 'none';
   private frame = newFrame();
   private field: EnemyField;
   private structs: StructureSystem;
@@ -169,6 +172,7 @@ export class Game {
     this.structs = new StructureSystem(this.particles, { destroyed: (s, at) => this.onStructureDestroyed(s, at) });
     this.bombSys = new Bombs(this.scene, this.particles);
     this.blasts = new Blasts(this.scene);
+    this.tfx = new TransferFx(this.scene, this.particles);
     this.radar.setBody(this.current);
     this.input.onInvert = (v) => this.hud.message(v ? 'controls: inverted' : 'controls: normal', 1.2);
     this.input.onPress = (code) => {
@@ -253,6 +257,7 @@ export class Game {
     for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k);
     this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
     this.particles.update(dt);
+    this.blasts.eye.copy(this.camera.position);
     this.blasts.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
@@ -293,6 +298,19 @@ export class Game {
       tmp2.copy(this.fwd).multiplyScalar(-20 - Math.random() * 20);
       this.particles.emit(this.pos, tmp2, COL.ring, 0.3, 4);
     }
+    const inWindow = win.link && win.link.open && (win.state === 'ready' || win.state === 'face');
+    if (inWindow) {
+      const c = win.link!.to.color;
+      this.tfx.window(dt, b, c, this.pos, this.fwd, this.up, this.charge);
+      if (this.lastWin !== 'ready' && this.lastWin !== 'face') {
+        // Crossing into the window: a ripple spreads across the ground under you.
+        const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
+        this.blasts.ring(g, this.u, c, 26, 0.9);
+        this.blasts.ring(g, this.u, 0xffffff, 16, 0.6, 0.08);
+      }
+    } else this.tfx.hideCharge();
+    this.lastWin = win.state;
+    if (charging) this.bloomBoost = Math.max(this.bloomBoost, this.charge * 0.35);
     if (this.charge >= 1 && win.link) {
       this.startTransit(win.link.to);
       return;
@@ -408,8 +426,8 @@ export class Game {
     const near = Math.max(0, 1 - at.distanceTo(this.pos) / 120);
     if (s.kind === 'key') {
       const c = s.link ? s.link.to.color.getHex() : 0xffffff;
-      this.blasts.flash(at, 0xffffff, 34, 0.45);
-      this.blasts.flash(at, c, 28, 1.2, 0.08);
+      this.blasts.flash(at, 0xffffff, 26, 0.4);
+      this.blasts.flash(at, c, 24, 1.1, 0.08);
       this.blasts.pillar(ground, n, c, 220, 4, 1.6);
       this.blasts.pillar(ground, n, 0xffffff, 220, 1.4, 0.9);
       this.blasts.shell(at, 0xffffff, 16, 0.6);
@@ -417,10 +435,11 @@ export class Game {
       for (let i = 0; i < 3; i++) this.blasts.ring(ground, n, i === 0 ? 0xffffff : c, 35 + i * 25, 1 + i * 0.25, i * 0.14);
       this.blasts.debris(at, n, c, 26, 30, 0.9);
       this.particles.burst(at, new THREE.Color(c), 380, 40, 1.8);
-      this.particles.burst(at, new THREE.Color(0xffffff), 120, 22, 0.8);
+      this.particles.burst(at, new THREE.Color(0xffffff), 50, 22, 0.6);
       this.addShake(1.8 * Math.max(0.4, near));
       this.slowmo = 0.7;
-      this.bloomBoost = 0.8;
+      // Bloom is what blinds when you're right on top of it, so it backs off up close.
+      this.bloomBoost = THREE.MathUtils.lerp(0.6, 0.3, near);
       return;
     }
     if (s.kind === 'pylon') return;
@@ -464,6 +483,16 @@ export class Game {
     this.clearBullets();
     this.bombSys.clear();
     this.radar.setBody(target);
+    this.tfx.hideCharge();
+    this.lastWin = 'none';
+    // Burn: a flash and shockwave left behind as the ship slingshots off.
+    this.blasts.flash(this.pos, target.color, 16, 0.5);
+    this.blasts.shell(this.pos, target.color, 12, 0.6);
+    this.blasts.shell(this.pos, 0xffffff, 6, 0.35);
+    this.blasts.ring(this.current.worldPos(this.u, 0.2, new THREE.Vector3()), this.u, target.color, 40, 1);
+    this.particles.burst(this.pos, target.color, 120, 26, 1);
+    this.addShake(0.5);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.5);
 
     const p0 = this.pos.clone();
     const uA = this.u.clone();
@@ -548,6 +577,9 @@ export class Game {
     tr.oy += tr.vy * dt;
     // Corridor opens after launch and closes on approach so both ends meet the rail exactly.
     const maxR = T.strafeRadius * Math.min(inK, 1 - outK);
+    // Capture rings start closing well before the corridor does.
+    const capK = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist * 2.2, len);
+    this.tfx.capture(tr.target, this.pos, capK);
     const r = Math.hypot(tr.ox, tr.oy);
     if (r > maxR) {
       const s = maxR / Math.max(r, 1e-6);
@@ -628,7 +660,16 @@ export class Game {
     this.radar.setBody(b);
     this.bombs = Math.max(this.bombs, CFG.bomb.minOnArrival);
     this.field.enter(b, b.roster, this.playerView);
-    this.particles.burst(this.pos, b.color, 40, 12);
+    this.tfx.hideCapture();
+    // Captured: the band rings out across the surface.
+    const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
+    this.blasts.ring(g, this.u, b.color, 80, 1.6);
+    this.blasts.ring(g, this.u, 0xffffff, 45, 1.1, 0.12);
+    this.blasts.ring(g, this.u, b.color, 25, 0.8, 0.24);
+    this.blasts.shell(this.pos, b.color, 10, 0.5);
+    this.particles.burst(this.pos, b.color, 90, 16);
+    this.addShake(0.35);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     this.hud.message(`captured: ${b.name}`);
   }
 
@@ -905,7 +946,7 @@ export class Game {
     this.camera.up.copy(this.camUp);
     this.camera.lookAt(tmp2.copy(this.pos).addScaledVector(this.fwd, lookAhead).addScaledVector(this.camUp, -lookDown));
 
-    const fov = this.mode === 'transit' ? C.transitFov : C.fov + (this.speed - CFG.ship.slowSpeed) * 0.4;
+    const fov = this.mode === 'transit' ? C.transitFov : C.fov + (this.speed - CFG.ship.slowSpeed) * 0.4 + this.charge * 9;
     this.camera.fov += (fov - this.camera.fov) * damp(3, dt);
     this.camera.updateProjectionMatrix();
   }
