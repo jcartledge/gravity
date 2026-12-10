@@ -1,15 +1,28 @@
 const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 
-export class Input {
+/** What the ship reads each frame: the keyboard, or the demo autopilot. */
+export interface Controls {
+  readonly steer: number;
+  readonly climb: number;
+  readonly fire: boolean;
+  readonly boost: boolean;
+  readonly charge: boolean;
+  readonly bomb: boolean;
+}
+
+export class Input implements Controls {
   private down = new Set<string>();
   /** Flight-sim style: up/W dives, down/S climbs. Toggled with I, remembered across reloads. */
   invert = localStorage.getItem('gravity.invert') === '1';
   onInvert?: (inverted: boolean) => void;
+  /** Every fresh key press (not auto-repeat). */
+  onPress?: (code: string) => void;
 
   constructor() {
     addEventListener('keydown', (e) => {
       if (PREVENT.has(e.code)) e.preventDefault();
       this.down.add(e.code);
+      if (!e.repeat) this.onPress?.(e.code);
       if (e.code === 'KeyI' && !e.repeat) {
         this.invert = !this.invert;
         localStorage.setItem('gravity.invert', this.invert ? '1' : '0');

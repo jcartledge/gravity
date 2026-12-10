@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import type { Body } from './body';
 import { CFG } from './config';
 import { windowAxis } from './structures';
+import { PICKUP_INFO, type PickupKind } from './powerups';
+
+const PICKUP_COL = Object.fromEntries(
+  Object.entries(PICKUP_INFO).map(([k, v]) => [k, new THREE.Color(v.color)]),
+) as Record<PickupKind, THREE.Color>;
 
 // Isometric radar: a small orthographic view of the current body as a wire globe, rotated so
 // you're at the centre of its disc with your heading pointing up-screen. Everything stands on a stalk from
@@ -158,7 +163,7 @@ export class Radar {
     return d > -0.15 ? 1 : 0.28;
   }
 
-  update(dt: number, player: { u: THREE.Vector3; f: THREE.Vector3; alt: number } | null, enemies: RadarBlip[]) {
+  update(dt: number, player: { u: THREE.Vector3; f: THREE.Vector3; alt: number } | null, enemies: RadarBlip[], items: (RadarBlip & { kind: PickupKind })[] = []) {
     const body = this.body;
     if (!body) return;
     const altK = ALT_SCALE / body.radius;
@@ -186,6 +191,7 @@ export class Radar {
       else this.tiny.add(s.u, 0.01, COL.pylon, d, false);
     }
     for (const e of enemies) this.units.add(e.u, e.alt * altK, COL.enemy, this.dim(e.u));
+    for (const p of items) this.units.add(p.u, p.alt * altK, PICKUP_COL[p.kind], this.dim(p.u));
     if (player) this.me.add(player.u, player.alt * altK, COL.player, 1);
     this.big.end(); this.small.end(); this.tiny.end(); this.units.end(); this.me.end();
   }

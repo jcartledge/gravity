@@ -88,6 +88,9 @@ export class Bombs {
   }
 
   /** Simulate a drop and place the impact marker. */
+  /** Where the last predict() says a bomb dropped now would land. */
+  readonly impact = new THREE.Vector3();
+
   predict(body: Body, pos: THREE.Vector3, vel: THREE.Vector3, inside: InsideTest) {
     p.copy(pos);
     v.copy(vel);
@@ -101,6 +104,7 @@ export class Bombs {
       if (step % 4 === 0) samples.push(p.clone());
       if (p.distanceTo(body.center) <= body.radius || inside(p)) break;
     }
+    this.impact.copy(p);
     // Ground point under the impact.
     n.copy(p).sub(body.center).normalize();
     this.marker.position.copy(n).multiplyScalar(body.radius + 0.25).add(body.center);

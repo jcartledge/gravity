@@ -14,11 +14,14 @@ export interface HudState {
   bombs: number;
   bombsMax: number;
   routes: { name: string; color: string; open: boolean }[];
+  mods: { letter: string; color: string }[];
+  modsMax: number;
 }
 
 export class Hud {
   private msgTimer = 0;
   private routesKey = '';
+  private modsKey = '';
   private els = {
     name: $('body-name'),
     info: $('body-info'),
@@ -31,7 +34,16 @@ export class Hud {
     msg: $('msg'),
     bombs: $('bombs'),
     routes: $('routes'),
+    mods: $('mods'),
+    demo: $('demo'),
   };
+
+  /** null hides the demo banner; otherwise shows it with what the autopilot is up to. */
+  demo(intent: string | null) {
+    const e = this.els.demo;
+    e.style.display = intent === null ? 'none' : 'block';
+    if (intent !== null) e.innerHTML = `demo <span class="intent">${intent}</span><div class="sub">press any key to play &middot; M toggles demo</div>`;
+  }
 
   message(text: string, duration = 1.6) {
     this.els.msg.textContent = text;
@@ -56,6 +68,14 @@ export class Hud {
       e.routes.innerHTML = s.routes
         .map((r) => `<span style="color:${r.color};opacity:${r.open ? 1 : 0.45}">${r.open ? '▶' : '▷'} ${r.name}</span>`)
         .join('');
+    }
+    const mk = JSON.stringify(s.mods);
+    if (mk !== this.modsKey) {
+      this.modsKey = mk;
+      // Most recent level (lost first on a hit) is underlined.
+      e.mods.innerHTML = s.mods
+        .map((m, i) => `<span style="color:${m.color}${i === s.mods.length - 1 ? ';text-decoration:underline' : ''}">${m.letter}</span>`)
+        .join('') + '<span style="opacity:0.3">' + '·'.repeat(Math.max(0, s.modsMax - s.mods.length)) + '</span>';
     }
     e.charge.style.width = `${Math.min(1, s.charge) * 100}%`;
     if (this.msgTimer > 0) {

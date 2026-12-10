@@ -61,6 +61,12 @@ export function ringMesh(radius: number) {
 
 const bulletGeo = new THREE.BoxGeometry(0.14, 0.14, 1.8);
 const bulletMat = new THREE.MeshBasicMaterial({ color: 0xfff6a0 });
+const missileGeo = new THREE.OctahedronGeometry(0.32, 0).scale(1, 1, 2.4);
+const missileMat = new THREE.MeshBasicMaterial({ color: 0x8cc8ff });
+export function missileMesh() {
+  return new THREE.Mesh(missileGeo, missileMat);
+}
+
 export function bulletMesh() {
   return new THREE.Mesh(bulletGeo, bulletMat);
 }

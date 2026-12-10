@@ -22,6 +22,7 @@ export interface PlayerView {
 export interface EnemyEvents {
   score(points: number, at: THREE.Vector3): void;
   hurt(): void;
+  killed(kind: KindName, at: THREE.Vector3): void;
 }
 
 interface Enemy {
@@ -362,19 +363,42 @@ export class EnemyField {
     if (this.roster && this.enemies.length < this.roster.count && Math.random() < dt * E.respawnRate) this.spawnOne();
   }
 
-  /** Player bullet test. Returns true if it hit something. */
-  hitTest(pos: THREE.Vector3) {
+  /** Player bullet test. Returns the id of the enemy hit (0 for none), skipping `ignore`. */
+  hitTest(pos: THREE.Vector3, ignore?: Set<unknown>) {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
-      if (e.age > 0.3 && pos.distanceTo(e.pos) < e.kind.radius) {
-        e.hp -= 1;
-        e.flash = 0.06;
-        if (e.hp <= 0) this.kill(i, true);
-        else this.particles.burst(pos, e.base, 4, 6, 0.3);
-        return true;
+      if (e.age > 0.3 && !ignore?.has(e.id) && pos.distanceTo(e.pos) < e.kind.radius) {
+        this.damage(i, 1, pos);
+        return e.id;
       }
     }
-    return false;
+    return 0;
+  }
+
+  /** Shot splash: 1 damage to enemies in range, and cancels bullets inside it. */
+  splash(pos: THREE.Vector3, r: number, skip = 0) {
+    for (let i = this.enemies.length - 1; i >= 0; i--) {
+      const e = this.enemies[i];
+      if (e.id !== skip && e.age > 0.3 && e.pos.distanceTo(pos) < r + e.kind.radius) this.damage(i, 1, e.pos);
+    }
+    const list = this.bullets.list;
+    let cancelled = 0;
+    for (let j = list.length - 1; j >= 0; j--) {
+      if (list[j].pos.distanceTo(pos) < r) {
+        this.particles.burst(list[j].pos, CANCEL_COLOR, 2, 4, 0.4);
+        this.bullets.removeAt(j);
+        cancelled++;
+      }
+    }
+    if (cancelled) this.events.score(cancelled * 10, pos);
+  }
+
+  private damage(i: number, n: number, at: THREE.Vector3) {
+    const e = this.enemies[i];
+    e.hp -= n;
+    e.flash = 0.06;
+    if (e.hp <= 0) this.kill(i, true);
+    else this.particles.burst(at, e.base, 4, 6, 0.3);
   }
 
   // ---- helpers used by kinds
@@ -455,6 +479,7 @@ export class EnemyField {
     this.enemies.splice(i, 1);
     if (!scored) return;
     this.events.score(e.kind.score, e.pos);
+    this.events.killed(e.kind.name, e.pos);
     this.cancelBullets(e.id, e.pos);
   }
 

@@ -12,7 +12,7 @@ export const CFG = {
     fireInterval: 0.08,
     bulletSpeed: 110,
     bulletLife: 0.55,
-    hull: 5,
+    hull: 3,
     invuln: 1.2,
     rollMax: 0.7,
   },
@@ -51,5 +51,23 @@ export const CFG = {
     perDepot: 2,
     minOnArrival: 3, // topped up to this on capture so you can always crack at least one key
   },
+  power: {
+    cap: 6, // total mod levels; at the cap a new pickup pushes the oldest off
+    life: 14,
+    magnetRadius: 14,
+    magnetSpeed: 40,
+    collectRadius: 2.4,
+    hullChance: 0.1, // of a drop being a hull repair, when damaged
+    drop: { drone: 0.1, lancer: 0.3, spinner: 0.6, dasher: 0.2, turret: 0.35, depot: 0, key: 1 } as Record<string, number>,
+    spreadAngle: 0.13, // rad between spread streams
+    seekInterval: 0.5, // seconds between homing shots at level 1 (÷ level)
+    seekSpeed: 75,
+    seekTurn: 4.5, // rad/s
+    seekLife: 1.5,
+    seekRange: 70,
+    blastBase: 1.4, // splash radius = base + perLevel × level
+    blastPerLevel: 1.2,
+  },
   camera: { back: 10, up: 4.2, lookAhead: 14, lookDown: 2.5, lerp: 5, fov: 70, transitFov: 90 },
+  demoIdle: 45, // seconds without a key press before the demo takes over
 };

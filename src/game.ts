@@ -4,9 +4,11 @@ import { Bombs } from './bombs';
 import { CFG } from './config';
 import { Particles } from './fx';
 import { Hud } from './hud';
-import { Input } from './input';
+import { type Controls, Input } from './input';
+import { Autopilot, type DemoView } from './autopilot';
 import { EnemyField } from './enemies';
-import { bulletMesh, ringMesh, rockMesh, shipMesh } from './meshes';
+import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
+import { Loadout, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis } from './structures';
@@ -15,7 +17,15 @@ import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, tur
 
 type Mode = 'surface' | 'transit';
 
-interface SurfaceBullet {
+/** Weapon mods carried by every shot. */
+interface ShotMods {
+  pierce: number; // enemies it can pass through
+  hits: Set<unknown>; // already hit (for pierce)
+  blast: number; // splash radius, 0 = none
+  seek: number; // homing turn rate, 0 = none
+}
+
+interface SurfaceBullet extends ShotMods {
   kind: 'surface';
   body: Body;
   u: THREE.Vector3;
@@ -25,7 +35,7 @@ interface SurfaceBullet {
   life: number;
   mesh: THREE.Mesh;
 }
-interface FreeBullet {
+interface FreeBullet extends ShotMods {
   kind: 'free';
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -69,15 +79,23 @@ const COL = {
   rock: new THREE.Color(0xff6a3c),
   ring: new THREE.Color(0xffff66),
   bullet: new THREE.Color(0xfff6a0),
+  blast: new THREE.Color(0xffa030),
 };
 
 const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
+const tmp3 = new THREE.Vector3();
 
 export class Game {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
   private input = new Input();
+  private autopilot = new Autopilot();
+  /** Demo/attract mode: the autopilot flies. Any key hands control back. */
+  private demo = false;
+  private idle = 0;
+  private railRight = new THREE.Vector3();
+  private get ctl(): Controls { return this.demo ? this.autopilot : this.input; }
   private hud = new Hud();
   private particles = new Particles();
 
@@ -115,6 +133,10 @@ export class Game {
   readonly radar = new Radar();
   private bombs: number = CFG.bomb.start;
   private bombCd = 0;
+  private loadout = new Loadout();
+  private pickups: Pickups;
+  private seekCd = 0;
+  private seekSide = 1;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
@@ -132,12 +154,20 @@ export class Game {
     this.field = new EnemyField(this.scene, this.particles, {
       score: (n) => { this.score += n; },
       hurt: () => this.hurt(),
+      killed: (kind, at) => this.drop(kind, at),
     });
     this.field.enter(this.current, this.current.roster, this.playerView);
+    this.pickups = new Pickups(this.scene, this.particles);
     this.structs = new StructureSystem(this.particles, { destroyed: (s, at) => this.onStructureDestroyed(s, at) });
     this.bombSys = new Bombs(this.scene, this.particles);
     this.radar.setBody(this.current);
     this.input.onInvert = (v) => this.hud.message(v ? 'controls: inverted' : 'controls: normal', 1.2);
+    this.input.onPress = (code) => {
+      this.idle = 0;
+      if (code === 'KeyM') this.setDemo(!this.demo);
+      else if (this.demo) this.setDemo(false);
+    };
+    if (new URLSearchParams(location.search).has('demo')) this.setDemo(true);
     this.hud.message(`orbit: ${this.current.name}`);
   }
 
@@ -148,10 +178,51 @@ export class Game {
     return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; } };
   })();
 
+  /** Read-only snapshot of the world for the autopilot (getters, so it's always live). */
+  private demoView: DemoView = (() => {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const g = this;
+    return {
+      get mode() { return g.mode; },
+      get body() { return g.current; },
+      get u() { return g.u; },
+      get f() { return g.f; },
+      get alt() { return g.alt; },
+      get pos() { return g.pos; },
+      get speed() { return g.speed; },
+      get enemies() { return g.field.enemies; },
+      get enemyBullets() { return g.field.bullets.list; },
+      get pickups() { return g.pickups.list; },
+      get bombs() { return g.bombs; },
+      get bombImpact() { return g.bombSys.impact; },
+      get launch() { return g.launchState(); },
+      get transit() {
+        const tr = g.transit;
+        if (!tr) return null;
+        return { pos: g.pos, tan: g.frame.tan, up: g.frame.up, right: g.railRight, rocks: tr.rocks, rings: tr.rings };
+      },
+    };
+  })();
+
+  private setDemo(on: boolean) {
+    if (on === this.demo) return;
+    this.demo = on;
+    this.idle = 0;
+    this.hud.demo(on ? '' : null);
+    this.hud.message(on ? 'demo' : 'you have control', 1.2);
+  }
+
   // ---------------------------------------------------------------- loop
 
   update(dt: number) {
+    this.idle += dt;
+    if (!this.demo && this.idle > CFG.demoIdle) this.setDemo(true);
+    if (this.demo) {
+      this.autopilot.update(dt, this.demoView);
+      this.hud.demo(this.autopilot.intent);
+    }
     this.fireCd -= dt;
+    this.seekCd -= dt;
     this.invuln -= dt;
 
     if (this.mode === 'surface') this.updateSurface(dt);
@@ -165,7 +236,8 @@ export class Game {
       this.field.update(dt, this.invuln <= 0);
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
-    this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies);
+    for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k);
+    this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
     this.particles.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
@@ -176,7 +248,7 @@ export class Game {
 
   private updateSurface(dt: number) {
     const b = this.current;
-    const inp = this.input;
+    const inp = this.ctl;
     const S = CFG.ship;
 
     turn(this.u, this.f, -inp.steer * S.turnRate * dt);
@@ -225,19 +297,7 @@ export class Game {
     this.bombSys.showMarker(this.bombs > 0);
     if (this.bombs > 0) this.bombSys.predict(b, this.pos, bombVel, (p) => !!this.structs.inside(b, p));
 
-    if (inp.fire && this.fireCd <= 0) {
-      this.fireCd = S.fireInterval;
-      for (const side of [-1, 1]) {
-        const bu = this.u.clone();
-        const bf = this.f.clone();
-        // sidestep the muzzle by rotating around f
-        const offset = (side * 0.7) / (b.radius + this.alt);
-        const q = new THREE.Quaternion().setFromAxisAngle(bf, offset);
-        bu.applyQuaternion(q);
-        orthonormalize(bu, bf);
-        this.addBullet({ kind: 'surface', body: b, u: bu, f: bf, alt: this.alt, speed: S.bulletSpeed + this.speed, life: S.bulletLife, mesh: bulletMesh() });
-      }
-    }
+    if (inp.fire) this.fireSurface(b);
 
     const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.02;
     this.beacon.scale.setScalar(pulse);
@@ -312,6 +372,7 @@ export class Game {
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
     if (s.kind === 'turret') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
+    this.drop(s.kind, at);
     this.score += { turret: 150, depot: 100, key: 1000 }[s.kind];
     if (s.kind === 'depot') {
       const before = this.bombs;
@@ -329,6 +390,7 @@ export class Game {
   // ---------------------------------------------------------------- transit
 
   private startTransit(target: Body) {
+    this.pickups.clear();
     const T = CFG.transfer;
     this.charge = 0;
     this.mode = 'transit';
@@ -399,7 +461,7 @@ export class Game {
   private updateTransit(dt: number) {
     const tr = this.transit!;
     const T = CFG.transfer;
-    const inp = this.input;
+    const inp = this.ctl;
 
     // Speed eases from launch speed up to cruise, and back down to orbit speed on approach.
     const len = tr.rail.length;
@@ -411,7 +473,7 @@ export class Game {
     const railSpeed = tr.speed;
     tr.dist += railSpeed * dt;
     const fr = tr.rail.frameAt(tr.dist, this.frame);
-    const right = tmp.crossVectors(fr.tan, fr.up).normalize();
+    const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
     // Star-Fox-style strafing inside a circular corridor around the rail.
     const k = damp(T.strafeAccel, dt);
@@ -439,14 +501,7 @@ export class Game {
       this.particles.emit(tmp2, fr.tan.clone().multiplyScalar(-railSpeed * 0.6), COL.ship.clone().multiplyScalar(0.35), 0.5, 0);
     }
 
-    if (inp.fire && this.fireCd <= 0) {
-      this.fireCd = CFG.ship.fireInterval;
-      for (const side of [-1, 1]) {
-        const p = this.pos.clone().addScaledVector(right, side * 0.7);
-        const v = fr.tan.clone().multiplyScalar(railSpeed + CFG.ship.bulletSpeed);
-        this.addBullet({ kind: 'free', pos: p, vel: v, life: CFG.ship.bulletLife * 1.5, mesh: bulletMesh() });
-      }
-    }
+    if (inp.fire) this.fireTransit(fr.tan, fr.up, right, railSpeed);
 
     for (const ring of tr.rings) {
       ring.mesh.rotateZ(dt * 0.8);
@@ -528,6 +583,7 @@ export class Game {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       b.life -= dt;
+      if (b.seek) this.home(b, dt);
       if (b.kind === 'surface') {
         moveAlong(b.u, b.f, b.speed * dt, b.body.radius + b.alt);
         b.body.worldPos(b.u, b.alt, b.mesh.position);
@@ -539,15 +595,24 @@ export class Game {
       }
 
       let hit = false;
+      const p = b.mesh.position;
       if (b.kind === 'surface') {
-        hit = this.field.hitTest(b.mesh.position) || this.structs.bulletHit(b.body, b.mesh.position);
+        const id = this.field.hitTest(p, b.hits);
+        if (id) {
+          this.splash(b.body, p, b.blast, id);
+          if (b.pierce > 0) { b.pierce--; b.hits.add(id); } else hit = true;
+        } else if (this.structs.bulletHit(b.body, p)) {
+          this.splash(b.body, p, b.blast);
+          hit = true;
+        }
       } else if (this.transit) {
         const rocks = this.transit.rocks;
         for (let j = rocks.length - 1; j >= 0; j--) {
           if (b.pos.distanceTo(rocks[j].pos) < rocks[j].radius + 0.5) {
             this.score += 50;
             this.destroyRock(j);
-            hit = true;
+            this.splash(null, p, b.blast);
+            if (b.pierce > 0) b.pierce--; else hit = true;
             break;
           }
         }
@@ -560,14 +625,178 @@ export class Game {
     }
   }
 
+  /** A hit strips the most recent powerup level first; only an empty stack costs hull. */
+  /** Steer a homing shot toward the nearest target. */
+  private home(b: Bullet, dt: number) {
+    if (b.kind === 'surface') {
+      if (!this.seekTarget(b.mesh.position, b.f, tmp2)) return;
+      const want = tangentToward(b.u, tmp.copy(tmp2).sub(b.mesh.position), tmp3);
+      const ang = Math.acos(THREE.MathUtils.clamp(b.f.dot(want), -1, 1));
+      const sgn = Math.sign(want.dot(tmp.crossVectors(b.u, b.f)));
+      turn(b.u, b.f, sgn * Math.min(ang, b.seek * dt));
+      const tAlt = tmp2.distanceTo(b.body.center) - b.body.radius;
+      b.alt = THREE.MathUtils.clamp(b.alt + (tAlt - b.alt) * damp(5, dt), b.body.altMin * 0.5, b.body.altMax);
+    } else {
+      const dir = tmp.copy(b.vel).normalize();
+      if (!this.seekTarget(b.pos, dir, tmp2)) return;
+      const want = tmp2.sub(b.pos).normalize();
+      const ang = Math.acos(THREE.MathUtils.clamp(dir.dot(want), -1, 1));
+      if (ang < 1e-4) return;
+      const axis = tmp3.crossVectors(dir, want).normalize();
+      b.vel.applyAxisAngle(axis, Math.min(ang, b.seek * dt));
+    }
+  }
+
   private hurt() {
-    this.hull -= 1;
     this.invuln = CFG.ship.invuln;
+    const lost = this.loadout.strip();
+    if (lost) {
+      const c = new THREE.Color(PICKUP_INFO[lost].color);
+      this.particles.burst(this.pos, c, 50, 12);
+      this.hud.message(`lost ${lost}`, 0.9);
+      return;
+    }
+    this.hull -= 1;
     this.particles.burst(this.pos, COL.ship, 40, 10);
     if (this.hull <= 0) {
       this.hud.message('hull breach — reset', 2);
       this.hull = CFG.ship.hull;
       this.score = 0;
+      this.loadout.clear();
+    }
+  }
+
+  // ---------------------------------------------------------------- powerups
+
+  private drop(kind: string, at: THREE.Vector3) {
+    if (this.mode !== 'surface') return;
+    this.pickups.maybeDrop(this.current, at, CFG.power.drop[kind] ?? 0, this.hull < CFG.ship.hull);
+  }
+
+  private collect(kind: PickupKind) {
+    if (kind === 'hull') {
+      this.hull = Math.min(CFG.ship.hull, this.hull + 1);
+      this.hud.message('hull +1', 0.9);
+      return;
+    }
+    this.loadout.add(kind);
+    this.hud.message(`${kind} ${this.loadout.level(kind)}`, 0.9);
+  }
+
+  private mods(): ShotMods {
+    const L = this.loadout;
+    const blast = L.level('blast');
+    return {
+      pierce: L.level('pierce'),
+      hits: new Set(),
+      blast: blast ? CFG.power.blastBase + CFG.power.blastPerLevel * blast : 0,
+      seek: 0,
+    };
+  }
+
+  private shotMesh(missile: boolean) {
+    const m = missile ? missileMesh() : bulletMesh();
+    m.scale.setScalar(1 + 0.22 * this.loadout.level('blast'));
+    return m;
+  }
+
+  private fireSurface(b: Body) {
+    const S = CFG.ship;
+    const P = CFG.power;
+    const L = this.loadout;
+    const shot = (side: number, yaw: number, missile = false) => {
+      const bu = this.u.clone();
+      const bf = this.f.clone();
+      // sidestep the muzzle by rotating around f (positive side = right)
+      bu.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(bf, (side * 0.7) / (b.radius + this.alt)));
+      orthonormalize(bu, bf);
+      if (yaw) turn(bu, bf, yaw);
+      const mods = this.mods();
+      if (missile) mods.seek = P.seekTurn;
+      this.addBullet({
+        kind: 'surface', body: b, u: bu, f: bf, alt: this.alt,
+        speed: (missile ? P.seekSpeed : S.bulletSpeed) + this.speed,
+        life: missile ? P.seekLife : S.bulletLife, mesh: this.shotMesh(missile), ...mods,
+      });
+    };
+    if (this.fireCd <= 0) {
+      this.fireCd = S.fireInterval;
+      shot(-1, 0);
+      shot(1, 0);
+      for (let k = 1; k <= L.level('spread'); k++) {
+        shot(-1, k * P.spreadAngle);
+        shot(1, -k * P.spreadAngle);
+      }
+    }
+    const seek = L.level('seek');
+    if (seek && this.seekCd <= 0) {
+      this.seekCd = P.seekInterval / seek;
+      this.seekSide = -this.seekSide;
+      shot(this.seekSide * 1.2, this.seekSide * -0.5, true); // missiles kick outward, then home
+    }
+  }
+
+  private fireTransit(tan: THREE.Vector3, up: THREE.Vector3, right: THREE.Vector3, railSpeed: number) {
+    const S = CFG.ship;
+    const P = CFG.power;
+    const L = this.loadout;
+    const shot = (side: number, yaw: number, missile = false) => {
+      const p = this.pos.clone().addScaledVector(right, side * 0.7);
+      const v = tan.clone().applyAxisAngle(up, yaw).multiplyScalar(railSpeed + (missile ? P.seekSpeed : S.bulletSpeed));
+      const mods = this.mods();
+      if (missile) mods.seek = P.seekTurn;
+      this.addBullet({ kind: 'free', pos: p, vel: v, life: (missile ? P.seekLife : S.bulletLife) * 1.5, mesh: this.shotMesh(missile), ...mods });
+    };
+    if (this.fireCd <= 0) {
+      this.fireCd = S.fireInterval;
+      shot(-1, 0);
+      shot(1, 0);
+      for (let k = 1; k <= L.level('spread'); k++) {
+        shot(-1, k * P.spreadAngle * 0.5);
+        shot(1, -k * P.spreadAngle * 0.5);
+      }
+    }
+    const seek = L.level('seek');
+    if (seek && this.seekCd <= 0) {
+      this.seekCd = P.seekInterval / seek;
+      this.seekSide = -this.seekSide;
+      shot(this.seekSide * 1.2, this.seekSide * -0.15, true);
+    }
+  }
+
+  /** Nearest thing worth homing on from p, roughly ahead of dir. Written into `out`. */
+  private seekTarget(p: THREE.Vector3, dir: THREE.Vector3, out: THREE.Vector3): boolean {
+    const R = CFG.power.seekRange;
+    let best = R * R;
+    let found = false;
+    const consider = (t: THREE.Vector3) => {
+      tmp.copy(t).sub(p);
+      const d2 = tmp.lengthSq();
+      if (d2 < best && tmp.dot(dir) > -0.2 * Math.sqrt(d2)) { best = d2; out.copy(t); found = true; }
+    };
+    if (this.mode === 'surface') {
+      for (const e of this.field.enemies) consider(e.pos);
+      const b = this.current;
+      for (const s of b.structures) {
+        if (s.alive && (s.kind === 'turret' || s.kind === 'depot')) consider(b.worldPos(s.u, s.height * 0.5, tmp3));
+      }
+    } else if (this.transit) {
+      for (const r of this.transit.rocks) consider(r.pos);
+    }
+    return found;
+  }
+
+  private splash(body: Body | null, p: THREE.Vector3, r: number, skip = 0) {
+    if (r <= 0) return;
+    this.particles.burst(p, COL.blast, 18, r * 5, 0.3);
+    if (body) {
+      this.field.splash(p, r, skip);
+      this.structs.splash(body, p, r);
+    } else if (this.transit) {
+      const rocks = this.transit.rocks;
+      for (let j = rocks.length - 1; j >= 0; j--) {
+        if (rocks[j].pos.distanceTo(p) < r + rocks[j].radius) { this.score += 50; this.destroyRock(j); }
+      }
     }
   }
 
@@ -575,7 +804,7 @@ export class Game {
 
   private updateShipVisual(dt: number) {
     if (this.mode === 'surface') {
-      this.roll += (-this.input.steer * CFG.ship.rollMax - this.roll) * damp(6, dt);
+      this.roll += (-this.ctl.steer * CFG.ship.rollMax - this.roll) * damp(6, dt);
     }
     this.shipMesh.position.copy(this.pos);
     orient(this.shipMesh, this.up, this.fwd);
@@ -608,6 +837,8 @@ export class Game {
     return {
       bombs: this.bombs,
       bombsMax: CFG.bomb.max,
+      mods: this.loadout.stack.map((m) => ({ letter: PICKUP_INFO[m].letter, color: `#${new THREE.Color(PICKUP_INFO[m].color).getHexString()}` })),
+      modsMax: CFG.power.cap,
       routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
         .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open })),
     };

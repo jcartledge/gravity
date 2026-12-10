@@ -332,6 +332,18 @@ export class StructureSystem {
     return true;
   }
 
+  /** Shot splash: chips unshielded structures (bombs are still the only way through shields). */
+  splash(body: Body, p: THREE.Vector3, radius: number) {
+    v1.copy(p).sub(body.center);
+    const alt = v1.length() - body.radius;
+    v1.normalize();
+    for (const s of body.structures) {
+      if (!s.alive || SPECS[s.kind].shielded || alt > s.height + radius) continue;
+      const arc = Math.acos(THREE.MathUtils.clamp(v1.dot(s.u), -1, 1)) * body.radius;
+      if (arc < radius + s.radius) this.damage(body, s, 1, p);
+    }
+  }
+
   /** Bomb blast at world point p. Damages structures whose footprint is within `radius` (horizontal). */
   blast(body: Body, p: THREE.Vector3, radius: number) {
     v1.copy(p).sub(body.center);
