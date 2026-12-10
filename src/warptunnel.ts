@@ -1,0 +1,151 @@
+import * as THREE from 'three';
+import { Rail, newFrame } from './rail';
+
+/**
+ * Warp tunnel: a neon tube around the transfer rail in the destination's colour, carrying
+ * on from the route beam on the planet. Built from ring hoops and lengthwise strands, with a
+ * faint additive skin. A shader scrolls pulses of light along it toward the destination,
+ * and fades the part right around the ship so it never blocks the view.
+ */
+
+const vert = /* glsl */ `
+  attribute float aDist;
+  varying float vDist;
+  void main() {
+    vDist = aDist;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const frag = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uShip;
+  uniform float uTime;
+  uniform float uLen;
+  uniform float uOpacity;
+  varying float vDist;
+  void main() {
+    float rel = vDist - uShip;
+    // Hidden just around and behind the ship, full a little way ahead, thinning into the distance.
+    float near = smoothstep(-6.0, 14.0, rel);
+    float far = 1.0 - smoothstep(260.0, 520.0, rel);
+    // Pulses travelling toward the destination.
+    float p = fract((vDist - uTime * 160.0) / 90.0);
+    float pulse = 0.45 + 0.9 * pow(1.0 - p, 6.0);
+    // Ends fade into the beam / the arrival.
+    float ends = smoothstep(0.0, 25.0, vDist) * (1.0 - smoothstep(uLen - 60.0, uLen, vDist));
+    gl_FragColor = vec4(uColor * pulse, uOpacity * near * far * ends);
+  }
+`;
+
+export class WarpTunnel {
+  readonly group = new THREE.Group();
+  private mats: THREE.ShaderMaterial[] = [];
+
+  constructor(rail: Rail, color: THREE.ColorRepresentation, opts: { radius: number; neck: number; ramp: number }) {
+    const len = rail.length;
+    const fr = newFrame();
+    const right = new THREE.Vector3();
+    const SIDES = 12;
+    const STEP = 4; // distance between cross-sections
+    const n = Math.max(2, Math.ceil(len / STEP));
+    const rows: THREE.Vector3[][] = [];
+    const dists: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      const d = (i / n) * len;
+      rail.frameAt(d, fr);
+      right.crossVectors(fr.tan, fr.up).normalize();
+      // Narrow neck at the launch point (matching the planet's beam), flaring to full width,
+      // and closing again on approach.
+      const open = Math.min(THREE.MathUtils.smoothstep(d, 0, opts.ramp), 1 - THREE.MathUtils.smoothstep(d, len - opts.ramp, len));
+      const r = THREE.MathUtils.lerp(opts.neck, opts.radius, open);
+      const row: THREE.Vector3[] = [];
+      for (let s = 0; s < SIDES; s++) {
+        const a = (s / SIDES) * Math.PI * 2;
+        row.push(fr.pos.clone().addScaledVector(right, Math.cos(a) * r).addScaledVector(fr.up, Math.sin(a) * r));
+      }
+      rows.push(row);
+      dists.push(d);
+    }
+
+    const make = (opacity: number) => {
+      const m = new THREE.ShaderMaterial({
+        vertexShader: vert,
+        fragmentShader: frag,
+        uniforms: {
+          uColor: { value: new THREE.Color(color) },
+          uShip: { value: 0 },
+          uTime: { value: 0 },
+          uLen: { value: len },
+          uOpacity: { value: opacity },
+        },
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      this.mats.push(m);
+      return m;
+    };
+
+    // Lines: hoops every few sections plus lengthwise strands.
+    const lp: number[] = [];
+    const ld: number[] = [];
+    const seg = (a: THREE.Vector3, da: number, b: THREE.Vector3, db: number) => {
+      lp.push(a.x, a.y, a.z, b.x, b.y, b.z);
+      ld.push(da, db);
+    };
+    for (let i = 0; i <= n; i++) {
+      if (i % 4 === 0) for (let s = 0; s < SIDES; s++) seg(rows[i][s], dists[i], rows[i][(s + 1) % SIDES], dists[i]);
+      if (i < n) for (let s = 0; s < SIDES; s += 2) seg(rows[i][s], dists[i], rows[i + 1][s], dists[i + 1]);
+    }
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
+    lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
+    const lines = new THREE.LineSegments(lg, make(0.9));
+    lines.frustumCulled = false;
+
+    // Skin: a faint triangle tube.
+    const sp: number[] = [];
+    const sd: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i <= n; i++) {
+      for (let s = 0; s < SIDES; s++) {
+        const p = rows[i][s];
+        sp.push(p.x, p.y, p.z);
+        sd.push(dists[i]);
+      }
+    }
+    for (let i = 0; i < n; i++) {
+      for (let s = 0; s < SIDES; s++) {
+        const a = i * SIDES + s;
+        const b = i * SIDES + ((s + 1) % SIDES);
+        const c = a + SIDES;
+        const d = b + SIDES;
+        idx.push(a, c, b, b, c, d);
+      }
+    }
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
+    sg.setAttribute('aDist', new THREE.Float32BufferAttribute(sd, 1));
+    sg.setIndex(idx);
+    const skin = new THREE.Mesh(sg, make(0.07));
+    skin.frustumCulled = false;
+
+    this.group.add(skin, lines);
+  }
+
+  update(shipDist: number, time: number) {
+    for (const m of this.mats) {
+      m.uniforms.uShip.value = shipDist;
+      m.uniforms.uTime.value = time;
+    }
+  }
+
+  dispose() {
+    this.group.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+    });
+    for (const m of this.mats) m.dispose();
+  }
+}

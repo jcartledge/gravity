@@ -27,6 +27,8 @@ export type InsideTest = (p: THREE.Vector3) => boolean;
 
 export class Bombs {
   private list: Bomb[] = [];
+  /** A bomb is still in the air. */
+  get active() { return this.list.length > 0; }
   readonly marker = new THREE.Group();
   private arc: THREE.Points;
   private arcPos: Float32Array;

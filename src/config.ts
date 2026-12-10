@@ -12,6 +12,9 @@ export const CFG = {
     bulletSpeed: 110,
     bulletLife: 0.55,
     hull: 3,
+    lives: 3,
+    respawnInvuln: 2.5,
+    gameOverTime: 3.5,
     invuln: 1.2,
     rollMax: 0.7,
   },
@@ -48,10 +51,12 @@ export const CFG = {
     throwUp: 2,
     radius: 7,
     cooldown: 0.35,
-    start: 5,
+    start: 0,
     max: 9,
     perDepot: 2,
-    minOnArrival: 3, // topped up to this on capture so you can always crack at least one key
+    supplyDelay: 2.5, // seconds trapped (no route out, too few bombs for any key, no depots) before a supply drops
+    supplyDist: 45, // how far ahead of you it lands
+    minOnArrival: 0, // topped up to this on capture (0: bombs are earned; see supplyDelay)
   },
   power: {
     cap: 6, // total mod levels; at the cap a new pickup pushes the oldest off

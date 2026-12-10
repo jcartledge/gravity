@@ -9,11 +9,13 @@ export interface HudState {
   score: number;
   hull: number;
   hullMax: number;
+  lives: number;
+  livesMax: number;
   charge: number;
   windowText: string;
   bombs: number;
   bombsMax: number;
-  routes: { name: string; color: string; open: boolean }[];
+  routes: { name: string; color: string; open: boolean; fresh: boolean }[];
   mods: { letter: string; color: string }[];
   modsMax: number;
 }
@@ -25,6 +27,7 @@ export class Hud {
   private hitK = 0;
   private hitColor = '#ff2040';
   private struck = 0;
+  private ptrEls: HTMLDivElement[] = [];
   private els = {
     name: $('body-name'),
     info: $('body-info'),
@@ -32,6 +35,7 @@ export class Hud {
     altBar: $('alt-bar'),
     score: $('score'),
     hull: $('hull'),
+    lives: $('lives'),
     window: $('window'),
     charge: $('charge-bar'),
     msg: $('msg'),
@@ -40,7 +44,10 @@ export class Hud {
     mods: $('mods'),
     demo: $('demo'),
     hit: $('hit'),
+    pointers: $('pointers'),
+    ships: $('ships'),
   };
+  private shipsTimer = 0;
 
   /** null hides the demo banner; otherwise shows it with what the autopilot is up to. */
   demo(intent: string | null) {
@@ -54,6 +61,54 @@ export class Hud {
     this.hitColor = color;
     this.hitK = Math.max(this.hitK, strength);
     if (hull) this.struck = 0.6;
+  }
+
+  /**
+   * Target pointers along the top third. `x` is 0..1 across the screen, `rot` the arrow's
+   * rotation in radians (0 = straight ahead), `ahead` blinks it when you're lined up.
+   */
+  pointers(list: { x: number; rot: number; color: string; label: string; ahead: boolean }[]) {
+    while (this.ptrEls.length < list.length) {
+      const d = document.createElement('div');
+      d.className = 'ptr';
+      d.innerHTML = '<span class="arrow">▲</span><div class="lbl"></div>';
+      this.els.pointers.appendChild(d);
+      this.ptrEls.push(d);
+    }
+    this.ptrEls.forEach((d, i) => {
+      const p = list[i];
+      d.style.display = p ? 'block' : 'none';
+      if (!p) return;
+      d.style.left = `${(p.x * 100).toFixed(2)}%`;
+      d.style.color = p.color;
+      d.classList.toggle('ahead', p.ahead);
+      (d.firstChild as HTMLElement).style.transform = `rotate(${p.rot.toFixed(3)}rad)`;
+      (d.lastChild as HTMLElement).textContent = p.label;
+    });
+  }
+
+  /**
+   * Centre-screen lives display: one ship per life, dead ones greyed. `lost` marks the
+   * ship that has just gone (it flashes before greying); `over` adds GAME OVER.
+   */
+  ships(alive: number, max: number, duration: number, lost = -1, over = false) {
+    const row = this.els.ships.firstElementChild as HTMLElement;
+    row.innerHTML = '';
+    for (let i = 0; i < max; i++) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '-12 -14 24 26');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M0 -12 L10 9 L0 4 L-10 9 Z');
+      svg.appendChild(path);
+      const dead = max - alive; // grey out from the left
+      if (i < dead) svg.classList.add('dead');
+      if (lost >= 0 && i === dead - 1) svg.classList.add('dying');
+      row.appendChild(svg);
+    }
+    if (lost >= 0) { this.els.msg.style.opacity = '0'; this.msgTimer = 0; } // icons replace any text
+    this.els.ships.classList.toggle('gameover', over);
+    this.els.ships.classList.add('on');
+    this.shipsTimer = duration;
   }
 
   message(text: string, duration = 1.6) {
@@ -72,6 +127,7 @@ export class Hud {
     e.score.textContent = String(s.score);
     e.hull.textContent = '■'.repeat(Math.max(0, s.hull)) + '□'.repeat(Math.max(0, s.hullMax - s.hull));
     this.struck = Math.max(0, this.struck - dt);
+    e.lives.textContent = '▲'.repeat(Math.max(0, s.lives)) + '△'.repeat(Math.max(0, s.livesMax - s.lives));
     e.hull.classList.toggle('struck', this.struck > 0);
     e.hull.classList.toggle('low', this.struck <= 0 && s.hull === 1);
 
@@ -88,7 +144,7 @@ export class Hud {
     if (rk !== this.routesKey) {
       this.routesKey = rk;
       e.routes.innerHTML = s.routes
-        .map((r) => `<span style="color:${r.color};opacity:${r.open ? 1 : 0.45}">${r.open ? '▶' : '▷'} ${r.name}</span>`)
+        .map((r) => `<span class="${r.fresh ? 'route-new' : ''}" style="color:${r.color};opacity:${r.open ? 1 : 0.45}">${r.open ? '▶' : '▷'} ${r.name}${r.fresh ? ' ✦' : ''}</span>`)
         .join('');
     }
     const mk = JSON.stringify(s.mods);
@@ -100,6 +156,10 @@ export class Hud {
         .join('') + '<span style="opacity:0.3">' + '·'.repeat(Math.max(0, s.modsMax - s.mods.length)) + '</span>';
     }
     e.charge.style.width = `${Math.min(1, s.charge) * 100}%`;
+    if (this.shipsTimer > 0) {
+      this.shipsTimer -= dt;
+      if (this.shipsTimer <= 0) this.els.ships.classList.remove('on');
+    }
     if (this.msgTimer > 0) {
       this.msgTimer -= dt;
       if (this.msgTimer <= 0) e.msg.style.opacity = '0';

@@ -107,6 +107,12 @@ export class Autopilot implements Controls {
       ground.copy(v.bombImpact).sub(b.center).normalize();
       this.bomb = ground.angleTo(key.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = 'bombing key';
+    } else if (key && v.bombs === 0 && this.nearestDepot(v)) {
+      // Out of bombs with a key to crack: shoot a depot open. Fly low so auto-fire hits it.
+      const d = this.nearestDepot(v)!;
+      steer = this.steerToward(v, this.dirTo(v, d.u));
+      this.altTarget = b.altMin + 0.6;
+      this.intent = 'raiding depot';
     } else {
       // Fight: chase the nearest enemy, or just patrol forward.
       const e = this.nearest(v, v.enemies, 90);
@@ -128,6 +134,17 @@ export class Autopilot implements Controls {
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * 0.6, -1, 1);
+  }
+
+  private nearestDepot(v: DemoView) {
+    let best: { u: V3 } | null = null;
+    let bestD = -2;
+    for (const s of v.body.structures) {
+      if (s.kind !== 'depot' || !s.alive) continue;
+      const d = s.u.dot(v.u);
+      if (d > bestD) { bestD = d; best = s; }
+    }
+    return best;
   }
 
   private nearestKey(v: DemoView) {

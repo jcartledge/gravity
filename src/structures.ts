@@ -21,6 +21,8 @@ export interface Link {
   to: Body;
   open: boolean;
   key: Structure | null;
+  /** Flown at least once, in either direction. Untravelled open routes glow. */
+  traveled?: boolean;
 }
 
 export interface Structure {

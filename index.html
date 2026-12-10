@@ -11,6 +11,7 @@
     #tl { top: 0; left: 0; }
     #tr { top: 0; right: 0; text-align: right; }
     #bl { bottom: 0; left: 0; color: #4aa; opacity: 0.7; }
+    #lives { color: #8ff; letter-spacing: 3px; margin-top: 2px; }
     #bombs { color: #ffe066; margin-top: 2px; }
     #mods { margin-top: 4px; letter-spacing: 4px; font-weight: bold; }
     #routes span { margin-right: 10px; }
@@ -26,15 +27,32 @@
     #demo .sub { font-size: 11px; color: #4aa; letter-spacing: 0.15em; margin-top: 4px; }
     @keyframes blink { 50% { opacity: 0.55; } }
     #hit { position: absolute; inset: 0; opacity: 0; }
+    #ships { position: absolute; top: 38%; width: 100%; text-align: center; opacity: 0; transition: opacity 0.35s; }
+    #ships.on { opacity: 1; }
+    #ships svg { width: 46px; height: 46px; margin: 0 12px; overflow: visible; }
+    #ships svg path { fill: rgba(80,255,255,0.12); stroke: #8ff; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 0 6px #4ff); transition: stroke 0.9s, fill 0.9s, filter 0.9s, transform 0.9s; transform-origin: 50% 50%; }
+    #ships svg.dead path { fill: rgba(120,120,140,0.08); stroke: #556; filter: none; }
+    #ships svg.dying path { animation: dying 1s ease-out; }
+    @keyframes dying { 0% { stroke: #fff; fill: rgba(255,60,80,0.6); filter: drop-shadow(0 0 16px #f34); transform: scale(1.35); } 40% { stroke: #ff3050; transform: scale(1.1); } }
+    #ships .over { font-size: 40px; color: #fff; letter-spacing: 0.35em; text-shadow: 0 0 16px #f34, 0 0 4px #fff; margin-top: 22px; display: none; }
+    #ships.gameover .over { display: block; }
     #hull.low { color: #ff4060; animation: blink 0.5s steps(2) infinite; }
     #hull.struck { color: #fff; text-shadow: 0 0 10px #ff4060, 0 0 20px #ff4060; }
     @keyframes blink { 50% { opacity: 0.35; } }
+    #pointers { position: absolute; left: 0; right: 0; top: 0; height: 33%; }
+    .ptr { position: absolute; top: 20%; transform: translateX(-50%); text-align: center; font-size: 11px; opacity: 0.9; }
+    .ptr .arrow { font-size: 20px; line-height: 1; display: inline-block; text-shadow: 0 0 8px currentColor, 0 0 16px currentColor; }
+    .ptr.ahead .arrow { animation: blink 0.6s steps(2) infinite; }
+    .route-new { text-shadow: 0 0 6px currentColor, 0 0 14px currentColor; animation: glowpulse 1.2s ease-in-out infinite; }
+    @keyframes glowpulse { 50% { text-shadow: 0 0 2px currentColor; } }
     .big { font-size: 18px; color: #fff; }
   </style>
 </head>
 <body>
   <div id="hud">
     <div id="hit"></div>
+    <div id="ships"><div class="row"></div><div class="over">GAME OVER</div></div>
+    <div id="pointers"></div>
     <div class="panel" id="tl">
       <div class="big" id="body-name"></div>
       <div id="body-info"></div>
@@ -45,6 +63,7 @@
     <div class="panel" id="tr">
       <div class="big" id="score">0</div>
       <div id="hull"></div>
+      <div id="lives"></div>
       <div id="bombs"></div>
       <div id="mods"></div>
     </div>

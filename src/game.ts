@@ -12,6 +12,7 @@ import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
 import { Loadout, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
+import { WarpTunnel } from './warptunnel';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis } from './structures';
 import { createWorld } from './world';
@@ -73,7 +74,7 @@ interface Transit {
   vy: number;
   rocks: Rock[];
   rings: Ring[];
-  railDots: THREE.Points;
+  tunnel: WarpTunnel;
 }
 
 const COL = {
@@ -121,6 +122,9 @@ export class Game {
   private fwd = new THREE.Vector3();
   private up = new THREE.Vector3();
   private hull: number = CFG.ship.hull;
+  private lives: number = CFG.ship.lives;
+  /** Counts down after the last life is lost; the world resets when it runs out. */
+  private gameOver = 0;
   private invuln = 0;
 
   private bullets: Bullet[] = [];
@@ -139,8 +143,24 @@ export class Game {
   bloomBoost = 0;
   private tfx: TransferFx;
   private hitTint = 0;
+  private routeGlows: { mats: (THREE.Material & { opacity: number })[]; base: number[]; flare: THREE.Sprite }[] = [];
+  private glowTex = (() => {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const x = c.getContext('2d')!;
+    const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.3, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    x.fillStyle = g;
+    x.fillRect(0, 0, 64, 64);
+    return new THREE.CanvasTexture(c);
+  })();
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
+  private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
   private lastWin: string = 'none';
+  /** Time spent stranded (no bombs, a key standing, nothing to get bombs from). */
+  private stranded = 0;
   private frame = newFrame();
   private field: EnemyField;
   private structs: StructureSystem;
@@ -156,13 +176,10 @@ export class Game {
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
 
-    const world = createWorld();
-    this.bodies = world.bodies;
-    for (const b of this.bodies) this.scene.add(b.group);
-    this.current = world.start;
-    this.u.copy(world.startU);
-    tangentToward(this.u, new THREE.Vector3(0, 0, -1), this.f);
-    this.alt = (this.current.altMin + this.current.altMax) / 2;
+    this.bodies = [];
+    this.current = this.loadWorld();
+    this.alt = 0;
+    this.placeAtStart();
 
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
     this.buildBeacon();
@@ -186,6 +203,7 @@ export class Game {
     };
     if (new URLSearchParams(location.search).has('demo')) this.setDemo(true);
     this.hud.message(`orbit: ${this.current.name}`);
+    this.hud.ships(this.lives, CFG.ship.lives, 2.5);
   }
 
   /** Live view of the ship for enemies (getters so altitude is never stale). */
@@ -247,8 +265,14 @@ export class Game {
     this.seekCd -= dt;
     this.invuln -= dt;
 
-    if (this.mode === 'surface') this.updateSurface(dt);
+    if (this.gameOver > 0) {
+      // Wreck is gone: hold the camera on the spot while the world carries on, then start over.
+      this.gameOver -= dt;
+      this.invuln = 1;
+      if (this.gameOver <= 0) this.reset();
+    } else if (this.mode === 'surface') this.updateSurface(dt);
     else this.updateTransit(dt);
+    this.shipMesh.visible = this.gameOver <= 0;
 
     this.updateBullets(dt);
     const body = this.mode === 'surface' ? this.current : null;
@@ -338,6 +362,13 @@ export class Game {
 
     const pulse = 1 + Math.sin(performance.now() * 0.006) * 0.02;
     this.beacon.scale.setScalar(pulse);
+    const glow = 0.6 + 0.4 * Math.sin(performance.now() * 0.005);
+    for (const g of this.routeGlows) {
+      g.mats.forEach((m, i) => (m.opacity = g.base[i] * glow));
+      g.flare.scale.setScalar(12 + glow * 6);
+    }
+    this.checkBombSupply(dt);
+    this.updatePointers();
   }
 
   /**
@@ -359,12 +390,104 @@ export class Game {
     return { state: this.f.dot(along) > 0.3 ? 'ready' : 'face', link: best };
   }
 
+  /** Pointers to this planet's live keys, laid out by bearing across the top third. */
+  /**
+   * Anti-softlock: you can never be trapped on a planet. If no route out is open and you can't
+   * afford to crack the cheapest remaining key (bombs on hand < its hp), with no depot left to shoot
+   * and nothing in the air, a supply drops ahead of you with exactly the shortfall. Otherwise bombs
+   * have to be earned from depots.
+   */
+  private checkBombSupply(dt: number) {
+    const b = this.current;
+    let need = Infinity;
+    for (const l of b.links) if (!l.open && l.key?.alive) need = Math.min(need, l.key.hp);
+    const trapped = !b.links.some((l) => l.open) && need !== Infinity && this.bombs < need
+      && !b.structures.some((s) => s.kind === 'depot' && s.alive)
+      && !this.pickups.list.some((p) => p.kind === 'bomb')
+      && !this.bombSys.active;
+    this.stranded = trapped ? this.stranded + dt : 0;
+    if (this.stranded < CFG.bomb.supplyDelay) return;
+    this.stranded = 0;
+    this.supplyAmount = need - this.bombs;
+    const u = this.u.clone(), f = this.f.clone();
+    moveAlong(u, f, CFG.bomb.supplyDist, b.radius);
+    const at = b.worldPos(u, (b.altMin + b.altMax) / 2, new THREE.Vector3());
+    this.pickups.spawn(b, at, 'bomb', true);
+    this.blasts.ring(b.worldPos(u, 0.2, new THREE.Vector3()), u, 0xffe066, 14, 0.8);
+    this.particles.burst(at, COL.bomb, 60, 12);
+    this.hud.message('emergency bomb supply', 1.4);
+  }
+  private supplyAmount = 0;
+
+  private updatePointers() {
+    const b = this.current;
+    const right = tmp3.crossVectors(this.f, this.u).normalize();
+    const list: Parameters<Hud['pointers']>[0] = [];
+    for (const l of b.links) {
+      const k = l.key;
+      if (!k || !k.alive) continue;
+      const dir = tangentToward(this.u, k.u, tmp);
+      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
+      const dist = this.u.angleTo(k.u) * b.radius;
+      const x = 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42;
+      list.push({
+        x,
+        rot: bearing,
+        color: `#${l.to.color.getHexString()}`,
+        label: `key → ${l.to.name} ${Math.round(dist)}`,
+        ahead: Math.abs(bearing) < 0.12,
+      });
+    }
+    const sup = this.pickups.list.find((p) => p.kind === 'bomb');
+    if (sup) {
+      const dir = tangentToward(this.u, sup.u, tmp);
+      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
+      list.push({
+        x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
+        rot: bearing,
+        color: '#ffe066',
+        label: `bombs ${Math.round(this.u.angleTo(sup.u) * b.radius)}`,
+        ahead: Math.abs(bearing) < 0.12,
+      });
+    }
+    this.hud.pointers(list);
+  }
+
   /** Visualise each launch window as a circle on the surface in its destination's colour; open ones get a beam. */
   private buildBeacon() {
     this.beacon.clear();
+    this.routeGlows = [];
     for (const link of this.current.links) this.buildWindow(link);
     this.beacon.position.copy(this.current.center);
     this.beacon.visible = this.mode === 'surface';
+  }
+
+  /**
+   * Untravelled open route: a soft column of light up the beam, a glowing halo ring and a
+   * flare at the top. Pulsed in updateSurface via routeGlows.
+   */
+  private buildRouteGlow(link: Link, axis: THREE.Vector3, ringGeo: THREE.BufferGeometry) {
+    const b = this.current;
+    const add = <T extends THREE.Material>(m: T) => {
+      m.transparent = true;
+      m.blending = THREE.AdditiveBlending;
+      m.depthWrite = false;
+      return m;
+    };
+    const h = b.altMax * 3;
+    const colMat = add(new THREE.MeshBasicMaterial({ color: link.to.color, side: THREE.DoubleSide, opacity: 0.25 }));
+    const column = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 2.2, h, 16, 1, true).translate(0, h / 2, 0), colMat);
+    column.position.copy(axis).multiplyScalar(b.radius);
+    column.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+    const haloMat = add(new THREE.LineBasicMaterial({ color: link.to.color, opacity: 0.6 }));
+    const halo = new THREE.LineLoop(ringGeo, haloMat);
+    halo.scale.setScalar(1.004);
+    const flareMat = add(new THREE.SpriteMaterial({ map: this.glowTex, color: link.to.color, opacity: 0.8 }));
+    const flare = new THREE.Sprite(flareMat);
+    flare.position.copy(axis).multiplyScalar(b.radius + h);
+    flare.scale.setScalar(14);
+    this.beacon.add(column, halo, flare);
+    this.routeGlows.push({ mats: [colMat, haloMat, flareMat], base: [0.25, 0.6, 0.8], flare });
   }
 
   private buildWindow(link: Link) {
@@ -390,6 +513,7 @@ export class Game {
       this.beacon.add(new THREE.LineLoop(geo, mat));
       const beam = [axis.clone().multiplyScalar(b.radius), axis.clone().multiplyScalar(b.radius + b.altMax * 3)];
       this.beacon.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(beam), mat));
+      if (!link.traveled) this.buildRouteGlow(link, axis, geo);
     } else {
       const mat = new THREE.LineDashedMaterial({ color: link.to.color, transparent: true, opacity: 0.35, dashSize: 2, gapSize: 3 });
       const line = new THREE.LineLoop(geo, mat);
@@ -479,9 +603,13 @@ export class Game {
 
   private startTransit(target: Body) {
     this.pickups.clear();
+    // Mark the route flown, both ways: its glow goes out.
+    for (const l of this.current.links) if (l.to === target) l.traveled = true;
+    for (const l of target.links) if (l.to === this.current) l.traveled = true;
     const T = CFG.transfer;
     this.charge = 0;
     this.mode = 'transit';
+    this.hud.pointers([]);
     this.beacon.visible = false;
     this.field.clear();
     this.clearBullets();
@@ -514,8 +642,9 @@ export class Game {
     const p2 = p3.clone().addScaledVector(fArr, -L * 0.75);
     const rail = new Rail(p0, p1, p2, p3, uA, target.center);
 
-    const tr: Transit = { rail, target, dist: 0, speed: this.speed, startSpeed: this.speed, endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], railDots: rail.dots(0x335555) };
-    this.scene.add(tr.railDots);
+    const tr: Transit = { rail, target, dist: 0, speed: this.speed, startSpeed: this.speed, endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [],
+      tunnel: new WarpTunnel(rail, target.color, { radius: T.strafeRadius + 3, neck: 1.5, ramp: T.rampDist }) };
+    this.scene.add(tr.tunnel.group);
 
     const fr = newFrame();
     const right = new THREE.Vector3();
@@ -571,6 +700,7 @@ export class Game {
     const railSpeed = tr.speed;
     tr.dist += railSpeed * dt;
     const fr = tr.rail.frameAt(tr.dist, this.frame);
+    tr.tunnel.update(tr.dist, performance.now() / 1000);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
     // Star-Fox-style strafing inside a circular corridor around the rail.
@@ -644,7 +774,8 @@ export class Game {
     const b = tr.target;
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
-    this.scene.remove(tr.railDots);
+    this.scene.remove(tr.tunnel.group);
+      tr.tunnel.dispose();
     this.transit = null;
     this.clearBullets();
 
@@ -758,6 +889,7 @@ export class Game {
   }
 
   private hurt() {
+    if (this.gameOver > 0) return;
     this.invuln = CFG.ship.invuln;
     const lost = this.loadout.strip();
     if (lost) {
@@ -799,11 +931,81 @@ export class Game {
       this.blasts.debris(this.pos, this.up, COL.ship, 18, 22, 0.5);
       this.particles.burst(this.pos, COL.hurt, 200, 26, 1.4);
       this.particles.burst(this.pos, COL.ship, 120, 18, 1.2);
-      this.hud.message('hull breach — reset', 2);
-      this.hull = CFG.ship.hull;
-      this.score = 0;
+      this.lives -= 1;
       this.loadout.clear();
+      if (this.lives > 0) {
+        // Lose a ship: carry on from here with a fresh hull, a stripped loadout and a moment's cover.
+        this.hull = CFG.ship.hull;
+        this.invuln = CFG.ship.respawnInvuln;
+        this.hud.ships(this.lives, CFG.ship.lives, 2.2, this.lives);
+      } else {
+        this.hull = 0;
+        this.charge = 0;
+        this.tfx.hideCharge();
+        this.gameOver = CFG.ship.gameOverTime;
+        this.hud.ships(0, CFG.ship.lives, CFG.ship.gameOverTime, 0, true);
+      }
     }
+  }
+
+  /** Build a fresh world (bodies, structures, routes) and return the start body. */
+  private loadWorld() {
+    for (const b of this.bodies) this.scene.remove(b.group);
+    const world = createWorld();
+    this.bodies = world.bodies;
+    for (const b of this.bodies) this.scene.add(b.group);
+    this.startU = world.startU;
+    return world.start;
+  }
+  private startU = new THREE.Vector3(0, 1, 0);
+
+  private placeAtStart() {
+    this.mode = 'surface';
+    this.u.copy(this.startU);
+    tangentToward(this.u, new THREE.Vector3(0, 0, -1), this.f);
+    this.alt = (this.current.altMin + this.current.altMax) / 2;
+    this.vAlt = 0;
+    this.speed = CFG.ship.speed;
+    this.current.worldPos(this.u, this.alt, this.pos);
+  }
+
+  /** Out of lives: everything back to how a new game starts. */
+  private reset() {
+    if (this.transit) {
+      const tr = this.transit;
+      for (const r of tr.rocks) this.scene.remove(r.mesh);
+      for (const r of tr.rings) this.scene.remove(r.mesh);
+      this.scene.remove(tr.tunnel.group);
+      tr.tunnel.dispose();
+      this.transit = null;
+    }
+    this.tfx.hideCharge();
+    this.tfx.hideCapture();
+    this.field.clear();
+    this.clearBullets();
+    this.bombSys.clear();
+    this.pickups.clear();
+    this.blasts.clear();
+
+    this.current = this.loadWorld();
+    this.placeAtStart();
+    this.gameOver = 0;
+    this.hull = CFG.ship.hull;
+    this.lives = CFG.ship.lives;
+    this.score = 0;
+    this.bombs = CFG.bomb.start;
+    this.charge = 0;
+    this.loadout.clear();
+    this.invuln = CFG.ship.respawnInvuln;
+    this.lastWin = 'none';
+    this.stranded = 0;
+
+    this.beacon.visible = true;
+    this.buildBeacon();
+    this.radar.setBody(this.current);
+    this.field.enter(this.current, this.current.roster, this.playerView);
+    this.hud.message(`orbit: ${this.current.name}`);
+    this.hud.ships(this.lives, CFG.ship.lives, 2.5);
   }
 
   // ---------------------------------------------------------------- powerups
@@ -814,6 +1016,12 @@ export class Game {
   }
 
   private collect(kind: PickupKind) {
+    if (kind === 'bomb') {
+      const n = Math.max(1, this.supplyAmount);
+      this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
+      this.hud.message(`bombs +${n}`, 0.9);
+      return;
+    }
     if (kind === 'hull') {
       this.hull = Math.min(CFG.ship.hull, this.hull + 1);
       this.hud.message('hull +1', 0.9);
@@ -950,10 +1158,25 @@ export class Game {
     orient(this.shipMesh, this.up, this.fwd);
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
-    this.shipMesh.visible = this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0;
-    // Tint red on a hit, fading back.
+    this.shipMesh.visible = this.gameOver <= 0 && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
+    // Condition: cyan when whole, amber and cracked when damaged, red, cracked and failing when critical.
+    const hull = this.hull, t = performance.now() / 1000;
+    const base = hull >= CFG.ship.hull ? COL.ship : hull === 2 ? COL.spark : COL.hurt;
     this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
-    this.shipEdge.color.copy(COL.ship).lerp(COL.hurt, this.hitTint);
+    this.shipEdge.color.copy(base).lerp(COL.hurt, this.hitTint);
+    // Critical: the lines brown out and stutter like a failing power supply.
+    let power = 1;
+    if (hull === 1) power = Math.random() < 0.06 ? 0.15 : 0.7 + 0.3 * Math.sin(t * 23) * Math.sin(t * 7.1);
+    else if (hull === 2) power = 0.85 + 0.15 * Math.sin(t * 9);
+    this.shipEdge.color.multiplyScalar(power);
+    this.shipFill.color.copy(base).multiplyScalar(0.15 * power * (hull >= CFG.ship.hull ? 1 : hull === 2 ? 0.7 : 0.45));
+    const [, , s1, s2] = this.shipMesh.children;
+    s1.visible = hull <= 2;
+    s2.visible = hull <= 1;
+    const scarCol = hull <= 1 ? 0.6 + 0.4 * Math.random() : 0.8 + 0.2 * Math.sin(t * 5);
+    for (const s of [s1, s2]) ((s as THREE.LineSegments).material as THREE.LineBasicMaterial).opacity = scarCol;
+    // and the airframe shudders
+    if (hull === 1) this.shipMesh.rotateZ((Math.random() - 0.5) * 0.06);
     // Damaged: sparks trail off the hull, more as it gets worse.
     const missing = CFG.ship.hull - this.hull;
     if (missing > 0 && Math.random() < missing * 0.25 * dt * 60 * 0.4) {
@@ -997,12 +1220,14 @@ export class Game {
 
   private hudCommon() {
     return {
+      lives: this.lives,
+      livesMax: CFG.ship.lives,
       bombs: this.bombs,
       bombsMax: CFG.bomb.max,
       mods: this.loadout.stack.map((m) => ({ letter: PICKUP_INFO[m].letter, color: `#${new THREE.Color(PICKUP_INFO[m].color).getHexString()}` })),
       modsMax: CFG.power.cap,
       routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
-        .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open })),
+        .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open, fresh: l.open && !l.traveled })),
     };
   }
 

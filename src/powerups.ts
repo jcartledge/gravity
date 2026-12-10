@@ -9,7 +9,7 @@ import { damp, moveAlong, tangentToward } from './sphere';
 // all mods combine. A hit pops the most recent level instead of costing hull.
 
 export type Mod = 'spread' | 'seek' | 'blast' | 'pierce';
-export type PickupKind = Mod | 'hull';
+export type PickupKind = Mod | 'hull' | 'bomb';
 
 export const MODS: Mod[] = ['spread', 'seek', 'blast', 'pierce'];
 
@@ -19,6 +19,7 @@ export const PICKUP_INFO: Record<PickupKind, { color: number; letter: string; ge
   blast: { color: 0xffa030, letter: 'B', geo: () => new THREE.IcosahedronGeometry(0.85, 0) },
   pierce: { color: 0xffff66, letter: 'P', geo: () => new THREE.CylinderGeometry(0, 0.6, 1.8, 4) },
   hull: { color: 0xffffff, letter: '+', geo: () => new THREE.BoxGeometry(1.1, 1.1, 1.1) },
+  bomb: { color: 0xffe066, letter: '◆', geo: () => new THREE.IcosahedronGeometry(1.4, 1) },
 };
 
 export class Loadout {
@@ -51,6 +52,8 @@ interface Pickup {
   f: THREE.Vector3;
   alt: number;
   age: number;
+  /** Never expires (bomb supply). */
+  keep: boolean;
   pos: THREE.Vector3;
   mesh: THREE.Group;
 }
@@ -71,7 +74,7 @@ export class Pickups {
     this.spawn(body, at, kind);
   }
 
-  spawn(body: Body, at: THREE.Vector3, kind: PickupKind) {
+  spawn(body: Body, at: THREE.Vector3, kind: PickupKind, keep = false) {
     const u = tmp.copy(at).sub(body.center);
     const alt = THREE.MathUtils.clamp(u.length() - body.radius, body.altMin + 0.5, body.altMax);
     u.normalize();
@@ -80,7 +83,7 @@ export class Pickups {
     this.scene.add(mesh);
     this.list.push({
       kind, body, u: u.clone(), f: tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3()),
-      alt, age: 0, pos: at.clone(), mesh,
+      alt, age: 0, keep, pos: at.clone(), mesh,
     });
   }
 
@@ -117,7 +120,7 @@ export class Pickups {
       p.mesh.position.copy(p.pos);
       p.mesh.rotation.y += dt * 2.5;
       p.mesh.rotation.x += dt * 1.1;
-      const left = P.life - p.age;
+      const left = p.keep ? Infinity : P.life - p.age;
       p.mesh.visible = left > 3 || Math.floor(p.age * 10) % 2 === 0;
       if (left <= 0) this.remove(i);
     }
