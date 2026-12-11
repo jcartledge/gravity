@@ -7,7 +7,8 @@ const DEAD = 0.12;
 
 /**
  * Touch controls, shown the first time the screen is touched:
- *  - a floating stick: put a thumb down anywhere on the left of the screen and drag (x steers, y climbs);
+ *  - a floating stick: put a thumb down anywhere on the left of the screen and drag (x steers; pull back
+ *    to climb, push forward to dive);
  *  - a bomb button on the right (any touch on the right edge strip also bombs);
  *  - a small fullscreen button.
  * Fire is automatic, as on the keyboard. Writes into Input, so the game reads keys and touch the same way.
@@ -42,7 +43,7 @@ export function setupTouch(input: Input) {
       return Math.sign(v) * Math.min(1, (a - DEAD) / (1 - DEAD));
     };
     input.touchSteer = shape(dx);
-    input.touchClimb = shape(-dy); // drag up to climb
+    input.touchClimb = shape(dy); // pull back (drag down) to climb, push forward to dive
   };
   const releaseStick = () => {
     stickId = null;
@@ -54,6 +55,7 @@ export function setupTouch(input: Input) {
     'touchstart',
     (e) => {
       enable();
+      input.touching = true;
       for (const t of Array.from(e.changedTouches)) {
         const el = t.target as HTMLElement;
         input.onPress?.('Touch');
@@ -91,9 +93,15 @@ export function setupTouch(input: Input) {
       if (e.type === 'touchend' && t.target === fs) input.onPress?.('TouchFullscreen');
       if (t.identifier === stickId) releaseStick();
     }
-    if (e.touches.length === 0) bomb.classList.remove('on');
+    if (e.touches.length === 0) {
+      bomb.classList.remove('on');
+      input.touching = false;
+    }
   };
   addEventListener('touchend', end);
   addEventListener('touchcancel', end);
-  addEventListener('blur', releaseStick);
+  addEventListener('blur', () => {
+    releaseStick();
+    input.touching = false;
+  });
 }

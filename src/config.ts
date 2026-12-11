@@ -3,11 +3,11 @@ export const CFG = {
   ship: {
     speed: 40, // default cruise
     speedLerp: 3,
-    turnRate: 2.2, // rad/s
-    climbAccel: 42,
+    turnRate: 3, // rad/s
+    climbAccel: 62,
     gravPull: 5, // multiplied by body gravity
     altDamping: 3,
-    maxClimbSpeed: 14,
+    maxClimbSpeed: 18,
     fireInterval: 0.08,
     bulletSpeed: 110,
     bulletLife: 0.55,
@@ -94,5 +94,5 @@ export const CFG = {
     fov: 77,
     transitFov: 90,
   },
-  demoIdle: 45, // seconds without a key press before the demo takes over
+  autopilotIdle: 5, // seconds with no input before the autopilot takes over
 };

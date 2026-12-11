@@ -35,8 +35,15 @@
     #window { color: #ff6; min-height: 1.4em; }
     #msg { position: absolute; top: 30%; width: 100%; text-align: center; font-size: 22px; color: #fff; text-shadow: 0 0 12px #8ff; opacity: 0; transition: opacity 0.25s; }
     #demo { display: none; position: absolute; top: 18px; width: 100%; text-align: center; font-size: 16px; color: #fff; letter-spacing: 0.4em; text-transform: uppercase; animation: blink 1.6s steps(2) infinite; }
-    #demo .intent { color: #ff6; letter-spacing: 0.15em; font-size: 12px; margin-left: 10px; }
+    #demo .ap { position: relative; display: inline-block; }
+    #demo .intent { position: absolute; left: 100%; bottom: 0.15em; margin-left: 6px; white-space: nowrap; text-align: left; color: #ff6; letter-spacing: 0.15em; font-size: 12px; }
     #demo .sub { font-size: 11px; color: #4aa; letter-spacing: 0.15em; margin-top: 4px; }
+    body.touch #demo { top: 56px; } /* clear of the fullscreen button */
+    /* Narrow screens: the action gets its own centred line so it can't run off the edge. */
+    @media (max-width: 520px) {
+      #demo, body.touch #demo { top: 120px; } /* below the corner panels */
+      #demo .intent { position: static; display: block; margin: 3px 0 0; text-align: center; }
+    }
     @keyframes blink { 50% { opacity: 0.55; } }
     #hit { position: absolute; inset: 0; opacity: 0; }
     #flash { position: absolute; inset: 0; opacity: 0; background: #ff1030; mix-blend-mode: screen; pointer-events: none; }
@@ -88,7 +95,7 @@
     </div>
     <div id="radar-label">RADAR</div>
     <div class="panel" id="bl">
-      A/D steer &middot; W/S climb/dive &middot; auto fire &middot; space bomb &middot; I invert &middot; M demo &middot; F fullscreen &middot; fly into a warp gate to launch
+      A/D steer &middot; S climb &middot; W dive &middot; auto fire &middot; space bomb &middot; F fullscreen &middot; fly into a warp gate to launch
     </div>
     <div id="demo"></div>
     <div id="msg"></div>

@@ -101,9 +101,10 @@ export class Game {
   readonly camera: THREE.PerspectiveCamera;
   private input = new Input();
   private autopilot = new Autopilot();
-  /** Demo/attract mode: the autopilot flies. Any key hands control back. */
+  /** Autopilot: takes over after a few seconds with no input; any input hands control back. */
   private demo = false;
   private idle = 0;
+  private lastInput = performance.now();
   private railRight = new THREE.Vector3();
   private get ctl(): Controls { return this.demo ? this.autopilot : this.input; }
   private hud = new Hud();
@@ -222,14 +223,11 @@ export class Game {
     this.tfx = new TransferFx(this.scene, this.particles);
     this.radar.setBody(this.current);
     setupTouch(this.input);
-    this.input.onInvert = (v) => this.hud.message(v ? 'controls: inverted' : 'controls: normal', 1.2);
     this.input.onPress = (code) => {
-      this.idle = 0;
-      if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen(); // leaves the demo running
-      else if (code === 'KeyM') this.setDemo(!this.demo);
-      else if (this.demo) this.setDemo(false);
+      this.lastInput = performance.now();
+      if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen();
+      this.setDemo(false);
     };
-    if (new URLSearchParams(location.search).has('demo')) this.setDemo(true);
     this.hud.message(`orbit: ${this.current.name}`);
     this.hud.ships(this.lives, CFG.ship.lives, 2.5);
   }
@@ -270,15 +268,19 @@ export class Game {
   private setDemo(on: boolean) {
     if (on === this.demo) return;
     this.demo = on;
-    this.idle = 0;
-    this.hud.demo(on ? '' : null);
-    this.hud.message(on ? 'demo' : 'you have control', 1.2);
+    this.lastInput = performance.now();
+    this.hud.autopilot(on ? '' : null);
+    if (!on) this.hud.message('you have control', 1.2);
   }
 
   // ---------------------------------------------------------------- loop
 
   update(dt: number) {
-    this.idle += dt;
+    // Idle on the wall clock, not game time: frame-time caps and slow-mo must not delay the autopilot.
+    const now = performance.now();
+    if (this.input.active) this.lastInput = now;
+    this.idle = (now - this.lastInput) / 1000;
+    if (this.demo && this.input.active) this.setDemo(false);
     this.realDt = dt;
     // Juice decays in real time; slow-mo eases back to full speed.
     this.shake *= Math.exp(-5 * dt);
@@ -293,12 +295,12 @@ export class Game {
       // Near-frozen while out of body; time snaps back up during the return (never, on the final death).
       const back = this.ghostFinal ? 0 : 1 - Math.min(1, this.ghost / Game.GHOST_RETURN);
       dt *= THREE.MathUtils.lerp(0.04, 1, back * back);
-      this.idle = Math.min(this.idle, CFG.demoIdle - 1);
+      this.lastInput = Math.max(this.lastInput, performance.now() - (CFG.autopilotIdle - 1) * 1000);
     }
-    if (!this.demo && this.idle > CFG.demoIdle) this.setDemo(true);
+    if (!this.demo && this.idle > CFG.autopilotIdle) this.setDemo(true);
     if (this.demo) {
       this.autopilot.update(dt, this.demoView);
-      this.hud.demo(this.autopilot.intent);
+      this.hud.autopilot(this.autopilot.intent);
     }
     this.fireCd -= dt;
     this.seekCd -= dt;

@@ -52,11 +52,15 @@ export class Hud {
   };
   private shipsTimer = 0;
 
-  /** null hides the demo banner; otherwise shows it with what the autopilot is up to. */
-  demo(intent: string | null) {
+  /** null hides the autopilot banner; otherwise shows it with what the autopilot is up to. */
+  autopilot(intent: string | null) {
     const e = this.els.demo;
     e.style.display = intent === null ? 'none' : 'block';
-    if (intent !== null) e.innerHTML = `demo <span class="intent">${intent}</span><div class="sub">press any key to play &middot; M toggles demo</div>`;
+    if (intent === null) return;
+    // "autopilot" stays centred; the action hangs off its right edge so changing it never shifts the text.
+    if (!e.firstChild) e.innerHTML = `<span class="ap">autopilot<span class="intent"></span></span><div class="sub">take control</div>`;
+    const it = e.querySelector<HTMLSpanElement>('.intent')!;
+    if (it.textContent !== intent) it.textContent = intent;
   }
 
   /** Screen-edge flash. `hull` also makes the hull readout flare. */
