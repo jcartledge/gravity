@@ -229,6 +229,7 @@ export class Game {
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
       if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen();
+      if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
     };
     this.hud.message(`orbit: ${this.current.name}`);
@@ -1354,6 +1355,7 @@ export class Game {
     // Ease toward the local colour, lifted toward white so the ship still stands out on its world.
     const where = this.mode === 'transit' && this.transit ? this.transit.target : this.current;
     this.shipHue.lerp(tmpC.copy(where.color).lerp(WHITE_C, 0.15), damp(1.2, dt));
+    this.updateChromeColor();
     const cond = THREE.MathUtils.clamp(this.hull / CFG.ship.hull, 0, 1);
     this.shipCond += (cond - this.shipCond) * damp(3, dt);
     const c = this.shipCond;
@@ -1443,6 +1445,21 @@ export class Game {
     // Looking down, "up" on screen is the way you were flying; a slow turn sells the drift.
     const ghostUp = this.fwd.clone().applyAxisAngle(this.up, t * 0.12);
     this.camera.up.lerp(ghostUp, Math.min(1, Math.max(0, w))).normalize();
+  }
+
+  /**
+   * Browser chrome follows the world you're in: theme-color for Chrome/Android, the page background for
+   * Safari (which tints its tab bar from it). Dimmed so the toolbar doesn't glare; the canvas hides the page.
+   */
+  private chromeHex = '';
+  private chromeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  private updateChromeColor() {
+    const hex = `#${tmpC.copy(this.shipHue).multiplyScalar(0.45).getHexString()}`;
+    if (hex === this.chromeHex) return;
+    this.chromeHex = hex;
+    this.chromeMeta?.setAttribute('content', hex);
+    document.documentElement.style.backgroundColor = hex;
+    document.body.style.backgroundColor = hex;
   }
 
   private hudCommon() {

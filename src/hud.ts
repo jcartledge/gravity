@@ -155,6 +155,8 @@ export class Hud {
     const hk = Math.max(this.hitK, pulse);
     const col = this.hitK > pulse ? this.hitColor : '#ff2040';
     e.hit.style.opacity = hk.toFixed(3);
+    // Hidden outright when idle: Safari tints its tab bar from full-screen fixed layers even at opacity 0.
+    e.hit.style.display = hk > 0.002 ? 'block' : 'none';
     e.hit.style.background = `radial-gradient(ellipse at center, transparent 35%, ${col} 140%)`;
     e.window.textContent = s.windowText;
     e.bombs.textContent = '◆'.repeat(s.bombs) + '◇'.repeat(Math.max(0, s.bombsMax - s.bombs));
@@ -179,6 +181,7 @@ export class Hud {
       const k = this.flashT / this.flashDur;
       e.flash.style.background = this.flashColor;
       e.flash.style.opacity = String(this.flashK * k * k);
+      e.flash.style.display = this.flashT > 0 ? 'block' : 'none';
     }
     if (this.shipsTimer > 0) {
       this.shipsTimer -= s.realDt ?? dt;
