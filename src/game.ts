@@ -217,6 +217,7 @@ export class Game {
     this.structs = new StructureSystem(this.particles, {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
       shieldDown: (key) => this.onShieldDown(key),
+      shieldHit: (key, at, n, k) => this.onShieldHit(key, at, n, k),
     });
     this.bombSys = new Bombs(this.scene, this.particles);
     this.blasts = new Blasts(this.scene);
@@ -698,6 +699,24 @@ export class Game {
     this.blasts.debris(at, n, c, 8, 18, 0.5);
     this.addShake(0.35 * near);
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
+  }
+
+  /** Shield struck: a ripple on the dome where it hit, brighter and wider for bombs. */
+  private shieldRippleAt = 0;
+  private onShieldHit(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number) {
+    const c = key.base.getHex();
+    const now = performance.now();
+    if (k >= 1) {
+      this.blasts.ring(at, n, c, 7, 0.5);
+      this.blasts.flash(at, 0xffffff, 6, 0.25);
+      this.addShake(0.25);
+      return;
+    }
+    // Auto-fire lands a shot every ~80 ms; a ripple per shot reads as one shimmering patch.
+    if (now - this.shieldRippleAt < 60) return;
+    this.shieldRippleAt = now;
+    this.blasts.ring(at, n, c, 1.8, 0.28);
+    this.blasts.flash(at, c, 2.2, 0.12);
   }
 
   private onShieldDown(key: Structure) {

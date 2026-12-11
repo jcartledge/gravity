@@ -45,6 +45,8 @@ export interface Structure {
   /** Key: the turrets holding its shield up, and the shield dome. */
   guards?: Structure[];
   shield?: THREE.Object3D;
+  /** Shield hit response, 0..1: flares and swells the dome, decays fast. */
+  shieldHit?: number;
   /** Guard turret: the key it protects, and its tether line (a child of the key's mesh). */
   guardOf?: Structure;
   tether?: THREE.Object3D;
@@ -77,7 +79,12 @@ export interface StructEvents {
   destroyed(s: Structure, at: THREE.Vector3): void;
   /** A key's last guard fell: its shield is down and it can be bombed. */
   shieldDown(key: Structure): void;
+  /** Something struck a key's shield at `at` (on the dome), outward normal `n`. `k` 0..1: shot small, bomb 1. */
+  shieldHit(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number): void;
 }
+
+const SHIELD_R = SPECS.key.height * 0.95;
+const SHIELD_Y = SPECS.key.height * 0.45;
 
 /** A key is protected while any of its guards still stands. */
 export function keyShielded(s: Structure) {
@@ -86,6 +93,8 @@ export function keyShielded(s: Structure) {
 
 const WHITE = new THREE.Color(0xffffff);
 const v1 = new THREE.Vector3();
+const v2 = new THREE.Vector3();
+const v3 = new THREE.Vector3();
 const q = new THREE.Quaternion();
 const local = new THREE.Vector3();
 
@@ -262,10 +271,10 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     link.key = key;
     key.guards = [];
     const shield = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(SPECS.key.height * 0.95, 1),
+      new THREE.IcosahedronGeometry(SHIELD_R, 1),
       new THREE.MeshBasicMaterial({ color: link.to.color, wireframe: true, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
     );
-    shield.position.y = SPECS.key.height * 0.45;
+    shield.position.y = SHIELD_Y;
     key.mesh.add(shield);
     key.shield = shield;
     const e1 = tangentToward(axis, randUnit(r), new THREE.Vector3());
@@ -359,8 +368,13 @@ export class StructureSystem {
       if (s.kind === 'key') {
         s.head!.rotation.y = t * 1.2;
         if (s.shield) {
+          // Idle shimmer, plus a flare and swell when it takes a hit: whiter, brighter, a touch bigger.
+          const h = (s.shieldHit = Math.max(0, (s.shieldHit ?? 0) - dt * 4));
+          const mat = (s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial;
           s.shield.rotation.y = -t * 0.4;
-          ((s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.25 + 0.12 * Math.sin(t * 3);
+          mat.opacity = 0.25 + 0.12 * Math.sin(t * 3) + 0.6 * h;
+          mat.color.copy(s.base).lerp(WHITE, 0.7 * h);
+          s.shield.scale.setScalar(1 + 0.05 * h);
         }
         continue;
       }
@@ -414,6 +428,15 @@ export class StructureSystem {
 
   /** Player shot. Returns true if the shot was stopped by a structure. */
   bulletHit(body: Body, p: THREE.Vector3, damage = 1) {
+    // Shield domes stop shots at their surface (they're far wider than the key's own footprint).
+    for (const k of body.structures) {
+      if (k.kind !== 'key' || !k.alive || !k.shield) continue;
+      const c = body.worldPos(k.u, SHIELD_Y, v2);
+      if (p.distanceToSquared(c) > SHIELD_R * SHIELD_R) continue;
+      const n = v3.copy(p).sub(c).normalize();
+      this.hitShield(k, c.addScaledVector(n, SHIELD_R), n, 0.45);
+      return true;
+    }
     const s = this.inside(body, p, 0.3);
     if (!s) return false;
     if (SPECS[s.kind].shielded) {
@@ -449,11 +472,22 @@ export class StructureSystem {
       if (s.kind === 'key' && keyShielded(s)) {
         // Shield holds: the blast splashes off the dome.
         s.flash = 0.12;
+        const c = body.worldPos(s.u, SHIELD_Y, v2);
+        const n = v3.copy(p).sub(c);
+        if (n.lengthSq() < 1e-6) n.copy(s.u);
+        n.normalize();
+        this.hitShield(s, c.addScaledVector(n, SHIELD_R), n, 1);
         this.particles.burst(body.worldPos(s.u, s.height * 0.6, new THREE.Vector3()), s.base, 30, 12, 0.5);
         continue;
       }
       this.damage(body, s, SPECS[s.kind].bombDamage, p);
     }
+  }
+
+  private hitShield(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number) {
+    key.shieldHit = Math.min(1, Math.max(key.shieldHit ?? 0, k));
+    this.particles.burst(at, key.base, 4 + Math.round(10 * k), 6 + 6 * k, 0.3);
+    this.events.shieldHit(key, at, n, k);
   }
 
   private damage(body: Body, s: Structure, n: number, at: THREE.Vector3) {
