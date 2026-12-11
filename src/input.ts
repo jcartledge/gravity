@@ -5,6 +5,9 @@ const BOMB_BUFFER_MS = 400;
 /** Keys that fly the ship. Only these count as "the player is flying" for the autopilot. */
 const FLY_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ...BOMB_KEYS];
 
+/** Keys that never count as taking control. */
+const IGNORE = new Set(['MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'Tab', 'CapsLock']);
+
 const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 
 /** What the ship reads each frame: the keyboard, or the demo autopilot. */
@@ -44,7 +47,8 @@ export class Input implements Controls {
     addEventListener('keydown', (e) => {
       if (PREVENT.has(e.code)) e.preventDefault();
       this.down.add(e.code);
-      if (!e.repeat) this.onPress?.(e.code);
+      // Modifiers and Tab come with switching windows (Cmd-Tab, Alt-Tab); they don't take control.
+      if (!e.repeat && !e.metaKey && !e.altKey && !e.ctrlKey && !IGNORE.has(e.code)) this.onPress?.(e.code);
       if (!e.repeat && BOMB_KEYS.includes(e.code)) this.bombAt = performance.now();
     });
     addEventListener('keyup', (e) => this.down.delete(e.code));

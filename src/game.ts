@@ -1165,6 +1165,12 @@ export class Game {
     this.invuln = CFG.ship.respawnInvuln;
     this.lastWin = 'none';
     this.stranded = 0;
+    // Juice, cooldowns and the ship's look start fresh too; the autopilot forgets its old route.
+    this.shake = this.rumble = this.slowmo = this.hitTint = this.bloomBoost = 0;
+    this.fireCd = this.bombCd = this.seekCd = 0;
+    this.roll = 0;
+    this.shipCond = 1;
+    this.autopilot = new Autopilot();
 
     this.beacon.visible = true;
     this.buildBeacon();

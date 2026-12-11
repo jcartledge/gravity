@@ -49,8 +49,8 @@ export function setupMouse(input: Input) {
     if (!locked()) {
       // First click only captures the pointer; it doesn't drop a bomb. Some embedded views refuse
       // pointer lock; then the trackpad stick just isn't available.
+      // It doesn't take control either: refocusing the window with a click shouldn't stop the autopilot.
       Promise.resolve(canvas()?.requestPointerLock()).catch(() => {});
-      input.onPress?.('Mouse');
       return;
     }
     input.pressBomb();
