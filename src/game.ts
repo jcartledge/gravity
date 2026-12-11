@@ -1081,7 +1081,7 @@ export class Game {
       this.blasts.debris(this.pos, this.up, this.shipHue, 7, 14, 0.35);
       this.particles.burst(this.pos, COL.hurt, 70, 16, 0.7);
       this.particles.burst(this.pos, this.shipHue, 30, 10, 0.5);
-      this.hud.message(this.hull === 1 ? 'hull critical' : 'hull hit', 0.9);
+      this.hud.message(`${this.hull === 1 ? 'hull critical' : 'hull hit'} · stealth -1`, 0.9);
     }
     if (this.hull <= 0) {
       // Destroyed: the ship goes up like a structure, then resets.
@@ -1223,8 +1223,10 @@ export class Game {
       return;
     }
     if (kind === 'hull') {
+      // Stealth tracks hull health: repairs restore it, up to the limit.
+      const before = this.hull;
       this.hull = Math.min(CFG.ship.hull, this.hull + 1);
-      this.hud.message('hull +1', 0.9);
+      this.hud.message(this.hull > before ? 'hull +1 · stealth +1' : 'hull full', 0.9);
       return;
     }
     this.loadout.add(kind);
@@ -1360,8 +1362,8 @@ export class Game {
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
     this.shipMesh.visible = this.gameOver <= 0 && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
-    // Condition: the ship fades and loses its colour as the hull wears down. Eased, so a hit reads
-    // as the ship draining rather than snapping to a new state.
+    // Condition: a healthy hull is nearly see-through (stealthy); damage makes it solid and grey.
+    // Eased, so a hit reads as the cloak failing rather than snapping.
     // Ease toward the local colour, lifted toward white so the ship still stands out on its world.
     const where = this.mode === 'transit' && this.transit ? this.transit.target : this.current;
     this.shipHue.lerp(tmpC.copy(where.color).lerp(WHITE_C, 0.15), damp(1.2, dt));
@@ -1370,13 +1372,14 @@ export class Game {
     this.shipCond += (cond - this.shipCond) * damp(3, dt);
     const c = this.shipCond;
     const sat = c * c; // 1 → 0.44 → 0.11
-    const alpha = 0.25 + 0.75 * c; // 1 → 0.75 → 0.5
+    const damage = 1 - c; // 0 → 0.33 → 0.67
     this.shipEdge.color.setScalar(0.55).lerp(this.shipHue, sat);
     this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
     this.shipEdge.color.lerp(COL.hurt, this.hitTint);
-    this.shipEdge.opacity = Math.min(1, alpha + this.hitTint);
+    this.shipEdge.opacity = Math.min(1, 0.35 + 0.65 * damage + this.hitTint);
+    const solid = Math.min(1, damage * 1.2 + this.hitTint * 0.5);
     this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.15);
-    this.shipFill.opacity = alpha;
+    this.shipFill.opacity = 0.06 + 0.84 * solid;
 
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
