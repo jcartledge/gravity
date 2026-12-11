@@ -6,6 +6,11 @@
   <title>gravity</title>
   <style>
     html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    /* Trackpad stick: shown while the pointer is captured. */
+    #mstick { position: fixed; left: 50%; top: 74%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; border: 2px solid rgba(136,255,255,0.45); background: rgba(0,20,30,0.2); pointer-events: none; display: none; }
+    #mstick.on { display: block; }
+    #mstick .hint { position: absolute; top: 104px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 10px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #4aa; text-transform: uppercase; }
+    #mstick .knob { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: rgba(136,255,255,0.3); border: 2px solid #8ff; box-shadow: 0 0 10px #4ff; }
     /* Touch controls: hidden until the screen is touched. */
     #touch { position: fixed; inset: 0; pointer-events: none; display: none; font: 12px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #8ff; }
     body.touch #touch { display: block; }
@@ -95,7 +100,7 @@
     </div>
     <div id="radar-label">RADAR</div>
     <div class="panel" id="bl">
-      A/D steer &middot; S climb &middot; W dive &middot; auto fire &middot; space bomb &middot; F fullscreen &middot; fly into a warp gate to launch
+      A/D steer &middot; S climb &middot; W dive &middot; auto fire &middot; space bomb &middot; F fullscreen &middot; click for trackpad stick &middot; fly into a warp gate to launch
     </div>
     <div id="demo"></div>
     <div id="msg"></div>

@@ -25,9 +25,15 @@ export class Input implements Controls {
   touchClimb = 0;
   /** A finger is on the screen. */
   touching = false;
+  /** Trackpad stick (pointer lock), -1..1 each (climb: +1 climbs), and when it last moved. */
+  mouseSteer = 0;
+  mouseClimb = 0;
+  mouseMovedAt = -Infinity;
+  /** Re-centre the trackpad stick (set by the mouse module). */
+  resetMouse = () => {};
   /** Any key held or finger down: the player is flying, so the autopilot stays off. */
   get active() {
-    return this.touching || FLY_KEYS.some((k) => this.down.has(k));
+    return this.touching || performance.now() - this.mouseMovedAt < 150 || FLY_KEYS.some((k) => this.down.has(k));
   }
   /** Touch bomb button: queue a drop exactly like a key press. */
   pressBomb() {
@@ -56,9 +62,9 @@ export class Input implements Controls {
   private axis(pos: string[], neg: string[]) {
     return (this.has(...pos) ? 1 : 0) - (this.has(...neg) ? 1 : 0);
   }
-  get steer() { return clamp1(this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']) + this.touchSteer); }
+  get steer() { return clamp1(this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']) + this.touchSteer + this.mouseSteer); }
   /** Flight-stick style everywhere: pull back (S/down) to climb, push forward (W/up) to dive. */
-  get climb() { return clamp1(this.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']) + this.touchClimb); }
+  get climb() { return clamp1(this.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']) + this.touchClimb + this.mouseClimb); }
   /** Auto fire: always shooting. */
   get fire() { return true; }
   /** One bomb per press: true once for a recent press, then consumed. Read it only when a bomb can drop. */

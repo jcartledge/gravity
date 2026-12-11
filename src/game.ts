@@ -8,6 +8,7 @@ import { Particles } from './fx';
 import { Hud } from './hud';
 import { type Controls, Input } from './input';
 import { setupTouch } from './touch';
+import { setupMouse } from './mouse';
 import { Autopilot, type DemoView } from './autopilot';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
@@ -224,6 +225,7 @@ export class Game {
     this.tfx = new TransferFx(this.scene, this.particles);
     this.radar.setBody(this.current);
     setupTouch(this.input);
+    setupMouse(this.input);
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
       if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen();
@@ -269,6 +271,8 @@ export class Game {
   private setDemo(on: boolean) {
     if (on === this.demo) return;
     this.demo = on;
+    // A stick left deflected when you walked away shouldn't yank the ship when you come back.
+    if (on) this.input.resetMouse();
     this.lastInput = performance.now();
     this.hud.autopilot(on ? '' : null);
     if (!on) this.hud.message('you have control', 1.2);
