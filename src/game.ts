@@ -284,7 +284,8 @@ export class Game {
   update(dt: number) {
     // Idle on the wall clock, not game time: frame-time caps and slow-mo must not delay the autopilot.
     const now = performance.now();
-    if (this.input.active) this.lastInput = now;
+    // The warp is on rails: sitting back in it isn't idling, so the timer starts over when you arrive.
+    if (this.input.active || this.mode === 'transit') this.lastInput = now;
     this.idle = (now - this.lastInput) / 1000;
     if (this.demo && this.input.active) this.setDemo(false);
     this.realDt = dt;
