@@ -36,8 +36,31 @@ export class Body {
   readonly gift?: Mod;
   readonly rings: THREE.Object3D | null = null;
   links: Link[] = [];
-  /** Been here this game: routes to it stop glowing. */
-  visited = false;
+  /** Been here this game: routes to it stop glowing, and it lights up to full brightness. */
+  private _visited = false;
+  get visited() { return this._visited; }
+  set visited(v: boolean) {
+    this._visited = v;
+    this.applyDim();
+  }
+
+  /**
+   * Unvisited planets are drawn duller. Scales every material colour in the planet's group (surface,
+   * ceiling dots, rings, structures) from a remembered base. Call again after adding meshes to the group.
+   */
+  applyDim() {
+    const k = this._visited ? 1 : 0.32; // linear: looks roughly 60% as bright
+    this.group.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (!mat) return;
+      for (const m of Array.isArray(mat) ? mat : [mat]) {
+        const c = (m as THREE.MeshBasicMaterial).color as THREE.Color | undefined;
+        if (!c) continue;
+        const base = (m.userData.baseColor ??= c.clone()) as THREE.Color;
+        c.copy(base).multiplyScalar(k);
+      }
+    });
+  }
   structures: Structure[] = [];
 
   constructor(def: BodyDef) {

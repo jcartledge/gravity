@@ -302,7 +302,8 @@ export class Game {
       // Near-frozen while out of body; time snaps back up during the return (never, on the final death).
       const back = this.ghostFinal ? 0 : 1 - Math.min(1, this.ghost / Game.GHOST_RETURN);
       dt *= THREE.MathUtils.lerp(0.04, 1, back * back);
-      this.lastInput = Math.max(this.lastInput, performance.now() - (CFG.autopilotIdle - 1) * 1000);
+      // Losing a ship isn't idling: the autopilot timer starts over once you're back in control.
+      if (!this.demo) this.lastInput = performance.now();
     }
     if (!this.demo && this.idle > CFG.autopilotIdle) this.setDemo(true);
     if (this.demo) {
@@ -790,7 +791,12 @@ export class Game {
     const side = tangentToward(near, f0, new THREE.Vector3()).applyAxisAngle(near, (Math.random() - 0.5) * 1.2);
     const swing = THREE.MathUtils.degToRad(T.windowAngleDeg + 14) + Math.random() * 0.15;
     const uB = near.clone().applyAxisAngle(new THREE.Vector3().crossVectors(near, side).normalize(), swing);
-    const p3 = target.worldPos(uB, target.altMax, new THREE.Vector3());
+    // Come in low, about a third of the way up the band (clear of anything standing there), so you
+    // arrive in the action rather than up at the ceiling.
+    let arriveAlt = THREE.MathUtils.lerp(target.altMin, target.altMax, 0.35);
+    const probe = new THREE.Vector3();
+    while (arriveAlt < target.altMax && this.structs.inside(target, target.worldPos(uB, arriveAlt, probe), 2)) arriveAlt += 1;
+    const p3 = target.worldPos(uB, Math.min(arriveAlt, target.altMax), new THREE.Vector3());
     // Heading on arrival carries on away from the window.
     const fArr = tangentToward(uB, near.clone().negate(), new THREE.Vector3());
 
@@ -951,6 +957,8 @@ export class Game {
     this.buildBeacon();
     this.radar.setBody(b);
     this.bombs = Math.max(this.bombs, CFG.bomb.minOnArrival);
+    // Same cover as a fresh ship: a moment to get your bearings before anything can hurt you.
+    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
     this.field.enter(b, b.roster, this.playerView);
     this.tfx.hideCapture();
     // Captured: the band rings out across the surface.
@@ -1120,6 +1128,7 @@ export class Game {
     for (const b of this.bodies) this.scene.add(b.group);
     this.startU = world.startU;
     world.start.visited = true;
+    for (const b of this.bodies) b.applyDim(); // structures are in the groups now
     return world.start;
   }
   private startU = new THREE.Vector3(0, 1, 0);
