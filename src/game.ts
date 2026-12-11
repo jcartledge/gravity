@@ -1362,7 +1362,7 @@ export class Game {
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
     this.shipMesh.visible = this.gameOver <= 0 && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
-    // Condition: a healthy hull is nearly see-through (stealthy); damage makes it solid and grey.
+    // Condition: a healthy hull is nearly see-through (stealthy); damage fills it in with the planet's colour.
     // Eased, so a hit reads as the cloak failing rather than snapping.
     // Ease toward the local colour, lifted toward white so the ship still stands out on its world.
     const where = this.mode === 'transit' && this.transit ? this.transit.target : this.current;
@@ -1371,14 +1371,13 @@ export class Game {
     const cond = THREE.MathUtils.clamp(this.hull / CFG.ship.hull, 0, 1);
     this.shipCond += (cond - this.shipCond) * damp(3, dt);
     const c = this.shipCond;
-    const sat = c * c; // 1 → 0.44 → 0.11
     const damage = 1 - c; // 0 → 0.33 → 0.67
-    this.shipEdge.color.setScalar(0.55).lerp(this.shipHue, sat);
+    this.shipEdge.color.copy(this.shipHue);
     this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
     this.shipEdge.color.lerp(COL.hurt, this.hitTint);
-    this.shipEdge.opacity = Math.min(1, 0.35 + 0.65 * damage + this.hitTint);
+    this.shipEdge.opacity = Math.min(1, 0.52 + 0.48 * damage + this.hitTint);
     const solid = Math.min(1, damage * 1.2 + this.hitTint * 0.5);
-    this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.15);
+    this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.22);
     this.shipFill.opacity = 0.06 + 0.84 * solid;
 
     // engine trail

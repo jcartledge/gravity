@@ -66,7 +66,17 @@ export class Bombs {
     this.arcPos = new Float32Array(Bombs.ARC_POINTS * 3);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.arcPos, 3));
-    this.arc = new THREE.Points(g, new THREE.PointsMaterial({ color: SIGHT.clone().multiplyScalar(0.5), size: 0.16 }));
+    // Fade in from the nose: the dots nearest the ship are drawn biggest, so at full strength the first one
+    // sits on the ship like a stray light. Additive, so a dimmed dot simply disappears.
+    const N = Bombs.ARC_POINTS;
+    const cols = new Float32Array(N * 3);
+    for (let i = 0; i < N; i++) {
+      const k = THREE.MathUtils.smoothstep(i / (N - 1), 0.08, 0.45);
+      const c = SIGHT.clone().multiplyScalar(0.5 * k);
+      cols.set([c.r, c.g, c.b], i * 3);
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    this.arc = new THREE.Points(g, new THREE.PointsMaterial({ vertexColors: true, size: 0.16, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
     this.arc.frustumCulled = false;
     scene.add(this.marker, this.arc);
   }
