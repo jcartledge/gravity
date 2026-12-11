@@ -10,24 +10,33 @@ const DEAD = 0.1;
  */
 const RETURN_RATE = 4.5;
 const RETURN_DELAY = 80;
+/** A click shorter than this (ms) that moves less than TAP_MOVE (px) is a tap: it drops a bomb. Anything
+ *  longer is a hold, which pins the stick where it is until you let go. */
+const TAP_MS = 220;
+const TAP_MOVE = 6;
 /** Drawn knob travel on screen (px), independent of STICK_R. */
 const DRAW_R = 40;
 
 /**
  * Trackpad/mouse stick. Click the game to capture the pointer; from then on pointer movement pushes a
  * virtual stick (shown low in the middle of the screen) that drifts back to centre once you stop moving:
- * sideways steers, pull back (move down) climbs, push forward dives. Click to bomb, Esc to let go of the
- * pointer.
+ * sideways steers, pull back (move down) climbs, push forward dives.
+ *  - tap: bomb.
+ *  - click and hold: the stick stays put while the click is down (a resting finger is invisible to the
+ *    browser; a held click isn't), for a long bank. Let go any time and carry on moving.
+ *  - force click while holding (Safari): bomb without letting go.
+ * Esc lets go of the pointer.
  */
 export function setupMouse(input: Input) {
   const el = document.createElement('div');
   el.id = 'mstick';
-  el.innerHTML = '<div class="knob"></div><div class="hint">click bomb &middot; esc release</div>';
+  el.innerHTML = '<div class="knob"></div><div class="hint">tap bomb &middot; click-hold to hold &middot; esc release</div>';
   document.body.appendChild(el);
   const knob = el.querySelector<HTMLDivElement>('.knob')!;
   const canvas = () => document.querySelector('canvas');
 
   let x = 0, y = 0;
+  let held = false, downAt = 0, travel = 0, forced = false;
   const locked = () => document.pointerLockElement === canvas();
   const shape = (v: number) => {
     const a = Math.abs(v) / STICK_R;
@@ -53,13 +62,34 @@ export function setupMouse(input: Input) {
       Promise.resolve(canvas()?.requestPointerLock()).catch(() => {});
       return;
     }
-    input.pressBomb();
+    held = true;
+    downAt = performance.now();
+    travel = 0;
+    forced = false;
     input.onPress?.('Mouse');
+  });
+  addEventListener('mouseup', (e) => {
+    if (e.button !== 0 || !held) return;
+    held = false;
+    // Releasing a hold carries on the gesture: the drift waits as if you'd just moved.
+    input.mouseMovedAt = performance.now();
+    if (!forced && performance.now() - downAt < TAP_MS && travel < TAP_MOVE) input.pressBomb();
+  });
+  // Force click (Safari, Force Touch trackpads): bomb while holding. Suppress the system's own
+  // force-click actions (look up, previews) while the pointer is captured.
+  addEventListener('webkitmouseforcewillbegin', (e) => {
+    if (locked()) e.preventDefault();
+  });
+  addEventListener('webkitmouseforcedown', () => {
+    if (!locked() || !held) return;
+    forced = true;
+    input.pressBomb();
   });
   addEventListener('mousemove', (e) => {
     if (!locked()) return;
     x += e.movementX;
     y += e.movementY;
+    if (held) travel += Math.abs(e.movementX) + Math.abs(e.movementY);
     const len = Math.hypot(x, y);
     if (len > STICK_R) (x *= STICK_R / len), (y *= STICK_R / len);
     apply();
@@ -71,7 +101,8 @@ export function setupMouse(input: Input) {
   const tick = (now: number) => {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
-    if (locked() && (x || y) && now - input.mouseMovedAt > RETURN_DELAY) {
+    if (held) input.mouseMovedAt = now; // holding counts as flying: no drift, no autopilot
+    else if (locked() && (x || y) && now - input.mouseMovedAt > RETURN_DELAY) {
       const k = Math.exp(-RETURN_RATE * dt);
       x *= k;
       y *= k;
@@ -83,6 +114,7 @@ export function setupMouse(input: Input) {
   requestAnimationFrame(tick);
 
   document.addEventListener('pointerlockchange', () => {
+    held = false;
     el.classList.toggle('on', locked());
     input.resetMouse();
   });
