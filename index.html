@@ -27,6 +27,7 @@
     #demo .sub { font-size: 11px; color: #4aa; letter-spacing: 0.15em; margin-top: 4px; }
     @keyframes blink { 50% { opacity: 0.55; } }
     #hit { position: absolute; inset: 0; opacity: 0; }
+    #flash { position: absolute; inset: 0; opacity: 0; background: #ff1030; mix-blend-mode: screen; pointer-events: none; }
     #ships { position: absolute; top: 38%; width: 100%; text-align: center; opacity: 0; transition: opacity 0.35s; }
     #ships.on { opacity: 1; }
     #ships svg { width: 46px; height: 46px; margin: 0 12px; overflow: visible; }
@@ -51,6 +52,7 @@
 <body>
   <div id="hud">
     <div id="hit"></div>
+    <div id="flash"></div>
     <div id="ships"><div class="row"></div><div class="over">GAME OVER</div></div>
     <div id="pointers"></div>
     <div class="panel" id="tl">
@@ -73,7 +75,7 @@
     </div>
     <div id="radar-label">RADAR</div>
     <div class="panel" id="bl">
-      A/D steer &middot; W/S climb/dive &middot; auto fire &middot; space bomb &middot; I invert &middot; M demo &middot; hold shift in launch window to warp
+      A/D steer &middot; W/S climb/dive &middot; auto fire &middot; space bomb &middot; I invert &middot; M demo &middot; F fullscreen &middot; fly into a warp gate to launch
     </div>
     <div id="demo"></div>
     <div id="msg"></div>

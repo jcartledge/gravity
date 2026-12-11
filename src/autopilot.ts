@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Body } from './body';
 import { CFG } from './config';
 import type { Controls } from './input';
-import { type Link, windowAxis } from './structures';
+import { keyShielded, type Link, type Structure, windowAxis } from './structures';
 import { tangentToward } from './sphere';
 
 /**
@@ -26,7 +26,7 @@ export interface DemoView {
   pickups: readonly { pos: V3 }[];
   bombs: number;
   bombImpact: V3;
-  launch: { state: 'none' | 'locked' | 'face' | 'ready'; link: Link | null };
+  launch: { state: 'none' | 'locked' | 'ready'; link: Link | null };
   transit: null | {
     pos: V3;
     tan: V3;
@@ -35,6 +35,11 @@ export interface DemoView {
     rocks: readonly { pos: V3; radius: number }[];
     rings: readonly { pos: V3; passed: boolean }[];
   };
+}
+
+/** How much a route moves the demo forward: new worlds first, then deeper ones. */
+function progress(l: Link) {
+  return (l.to.visited ? 0 : 10) + (l.to.tier - l.from.tier);
 }
 
 const DWELL = 22; // seconds of fighting on each planet before heading for a launch window
@@ -51,7 +56,8 @@ export class Autopilot implements Controls {
   steer = 0;
   climb = 0;
   fire = false;
-  charge = false;
+  /** Burning for a launch (not a control: it pulls up into the ceiling, as a player would). */
+  private burning = false;
   bomb = false;
 
   private body: Body | null = null;
@@ -62,7 +68,7 @@ export class Autopilot implements Controls {
   intent = '';
 
   update(dt: number, v: DemoView) {
-    this.bomb = this.charge = false;
+    this.bomb = this.burning = false;
     this.fire = true;
     if (v.mode === 'transit') {
       this.body = null;
@@ -87,20 +93,43 @@ export class Autopilot implements Controls {
 
     const key = this.nearestKey(v);
     const open = b.links.filter((l) => l.open);
-    const leaving = open.length > 0 && (this.time > DWELL || (!key && this.time > DWELL * 0.5) || (key && v.bombs === 0));
+    // Head deeper into the system: hold out for a forward route's key rather than leave by a
+    // worse route, unless it drags on (or there's no way to crack it).
+    const bestOpen = Math.max(-Infinity, ...open.map(progress));
+    const forwardKey = key !== null && this.keyScore > bestOpen;
+    const stuck = key !== null && v.bombs === 0 && !this.nearestDepot(v);
+    const patience = forwardKey && !stuck ? DWELL * 2.5 : DWELL;
+    const leaving = open.length > 0 && (this.time > patience || (!key && this.time > DWELL * 0.5) || stuck);
 
     let steer = 0;
+    let target: V3 | null = null; // ground target being attacked (not avoided)
     if (leaving) {
-      // Pick a route once, at random, and head for its window.
-      if (!this.route || !this.route.open) this.route = open[Math.floor(Math.random() * open.length)];
+      // Pick a route once, preferring new worlds and deeper ones, and head for its window.
+      if (!this.route || !this.route.open) {
+        const best = Math.max(...open.map(progress));
+        const top = open.filter((l) => progress(l) === best);
+        this.route = top[Math.floor(Math.random() * top.length)];
+      }
       const axis = windowAxis(b, this.route.to, n);
       steer = this.steerToward(v, tangentToward(v.u, axis, want));
       const here = v.launch.link === this.route;
-      this.charge = here && v.launch.state === 'ready';
-      this.intent = this.charge ? `burn → ${this.route.to.name}` : `route → ${this.route.to.name}`;
-      if (this.charge) this.fire = false;
+      this.burning = here && v.launch.state === 'ready';
+      this.intent = this.burning ? `burn → ${this.route.to.name}` : `route → ${this.route.to.name}`;
+      // Climb to the top of the band on the approach: the gate floats just under the ceiling.
+      const win = THREE.MathUtils.degToRad(CFG.transfer.windowAngleDeg);
+      if (this.burning || v.u.angleTo(axis) < win * 1.8) this.altTarget = b.altMax + 4;
+    } else if (key && keyShielded(key)) {
+      // Shielded: take out the guard ring first. Fly low so auto-fire hits them.
+      const g = this.nearestGuard(v, key);
+      steer = this.attack(v, g.u);
+      target = g.u;
+      this.altTarget = b.altMin + 0.6;
+      this.intent = 'breaking shield';
     } else if (key && v.bombs > 0) {
-      steer = this.steerToward(v, this.dirTo(v, key.u));
+      // Bombs land well ahead (further on light worlds): leave room to line up behind that lead.
+      ground.copy(v.bombImpact).sub(b.center).normalize();
+      steer = this.attack(v, key.u, ground.angleTo(v.u) * b.radius);
+      target = key.u;
       // Fly over keys rather than round them, low enough for a short, accurate drop.
       this.altTarget = Math.min(b.altMax - 0.5, key.height + 2.5);
       // Compare along the surface: the predicted impact may be on the key's top, well above ground.
@@ -110,7 +139,8 @@ export class Autopilot implements Controls {
     } else if (key && v.bombs === 0 && this.nearestDepot(v)) {
       // Out of bombs with a key to crack: shoot a depot open. Fly low so auto-fire hits it.
       const d = this.nearestDepot(v)!;
-      steer = this.steerToward(v, this.dirTo(v, d.u));
+      steer = this.attack(v, d.u);
+      target = d.u;
       this.altTarget = b.altMin + 0.6;
       this.intent = 'raiding depot';
     } else {
@@ -121,7 +151,7 @@ export class Autopilot implements Controls {
     }
 
     // Pickups nearby beat everything except burning.
-    if (!this.charge) {
+    if (!this.burning) {
       const p = this.nearest(v, v.pickups, 45);
       if (p) {
         steer = this.steerToward(v, this.dirTo(v, n.copy(p.pos).sub(b.center).normalize()));
@@ -129,7 +159,7 @@ export class Autopilot implements Controls {
       }
     }
 
-    steer = this.avoidStructures(v, steer, key?.u ?? null);
+    steer = this.avoidStructures(v, steer, target);
     steer = this.dodge(v, steer);
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
@@ -147,14 +177,32 @@ export class Autopilot implements Controls {
     return best;
   }
 
+  /** Progress score of the best remaining key (set by nearestKey). */
+  private keyScore = -Infinity;
+
+  /** The key to go for: the one opening the most forward route, nearest first among equals. */
   private nearestKey(v: DemoView) {
-    let best: { u: V3; height: number } | null = null;
+    let best: Structure | null = null;
+    let bestScore = -Infinity;
     let bestD = -2;
     for (const l of v.body.links) {
       const s = l.key;
       if (l.open || !s?.alive) continue;
+      const score = progress(l);
       const d = s.u.dot(v.u);
-      if (d > bestD) { bestD = d; best = s; }
+      if (score > bestScore || (score === bestScore && d > bestD)) { bestScore = score; bestD = d; best = s; }
+    }
+    this.keyScore = bestScore;
+    return best;
+  }
+
+  private nearestGuard(v: DemoView, key: Structure) {
+    let best = key.guards![0];
+    let bestD = -2;
+    for (const g of key.guards!) {
+      if (!g.alive) continue;
+      const d = g.u.dot(v.u);
+      if (d > bestD) { bestD = d; best = g; }
     }
     return best;
   }
@@ -173,6 +221,28 @@ export class Autopilot implements Controls {
   private dirTo(v: DemoView, target: V3) {
     return tangentToward(v.u, target, want);
   }
+
+  /**
+   * Line up a run on a ground target. The ship can't turn tighter than speed / turnRate, so a
+   * target close by and off to the side can't be reached by turning: fly on to open the range,
+   * then come round for a straight run (instead of orbiting it forever).
+   */
+  private attack(v: DemoView, u: V3, lead = 0) {
+    const dir = this.dirTo(v, u);
+    const bearing = Math.abs(Math.atan2(dir.dot(right), dir.dot(v.f)));
+    const dist = v.u.angleTo(u) * v.body.radius;
+    const turnR = v.speed / CFG.ship.turnRate;
+    if (this.extending) {
+      if (dist > turnR * 2.6 + lead) this.extending = false;
+      else return 0;
+    } else if (dist < turnR * 1.8 + lead * 0.5 && bearing > 0.8) {
+      this.extending = true;
+      return 0;
+    }
+    return this.steerToward(v, dir);
+  }
+
+  private extending = false;
 
   private steerToward(v: DemoView, dir: V3) {
     return Math.atan2(dir.dot(right), dir.dot(v.f)) * 2.5;

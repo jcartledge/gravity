@@ -27,6 +27,12 @@ export function createWorld() {
       features: { pylonClusters: 5, turrets: 12, depots: 6 } }),
     new Body({ name: 'Crown', center: new THREE.Vector3(560, 240, -1250), radius: 60, gravity: 3.0, color: 0xff4a6a, detail: 6,
       tier: 3,
+      // The goal: broad rings with dark gaps, visible far off from the start and looming larger as you get closer.
+      rings: { tilt: 0.9, heading: -0.4, dust: 1500, seed: 11, bands: [ // tilted to open toward Kettle
+        { inner: 1.45, outer: 1.85, hoops: 22, strength: 0.12 },
+        { inner: 1.95, outer: 2.45, hoops: 30, strength: 0.18 },
+        { inner: 2.55, outer: 2.7, hoops: 6, strength: 0.08 },
+      ] },
       roster: { count: 10, weights: { spinner: 2, dasher: 2, lancer: 2, leech: 2, minelayer: 2, splitter: 1 } },
       features: { pylonClusters: 2, turrets: 12, depots: 4 } }),
   ];

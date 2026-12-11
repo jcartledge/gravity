@@ -21,7 +21,12 @@ export const CFG = {
   // Altitude band: [min, base + scale / gravity]. Heavier bodies squeeze the band.
   band: { min: 1.5, base: 4, scale: 14 },
   transfer: {
-    chargeTime: 1.1,
+    // Warp gate: a hoop floating at the top of the band over each open window. Fly into it to launch.
+    // Its size follows the band (30% of its height, within these limits), and its centre sits half
+    // a radius below the ceiling, so you have to be up high to go through it on any world.
+    gateMin: 2.2,
+    gateMax: 4.5,
+    gateReach: 1.5, // extra horizontal capture beyond the hoop's radius
     windowAngleDeg: 35, // launch window: angular radius around the point facing each linked body
     railSpeed: 90,
     rampDist: 140, // distance over which speed ramps and the corridor opens/closes at each end
@@ -68,7 +73,7 @@ export const CFG = {
     drop: {
       drone: 0.1, lancer: 0.3, spinner: 0.6, dasher: 0.2,
       leech: 0.04, minelayer: 0.35, splitter: 0.2, splitter2: 0.08, splitter3: 0.03,
-      turret: 0.35, depot: 0, key: 1,
+      turret: 0.35, flak: 0.4, depot: 0, key: 1,
     } as Record<string, number>,
     tierDrop: [0.45, 0.7, 0.9, 1], // drop chances × this, by body tier
     spreadAngle: 0.13, // rad between spread streams

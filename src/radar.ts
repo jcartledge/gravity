@@ -186,7 +186,7 @@ export class Radar {
       if (!s.alive) continue;
       const d = this.dim(s.u);
       if (s.kind === 'key') this.big.add(s.u, 0.32, s.base, d);
-      else if (s.kind === 'turret') this.small.add(s.u, 0.02, COL.turret, d, false);
+      else if (s.kind === 'turret' || s.kind === 'flak') this.small.add(s.u, 0.02, COL.turret, d, false);
       else if (s.kind === 'depot') this.small.add(s.u, 0.02, COL.depot, d, false);
       else this.tiny.add(s.u, 0.01, COL.pylon, d, false);
     }

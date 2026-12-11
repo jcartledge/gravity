@@ -11,18 +11,18 @@ import { orient, tangentToward } from './sphere';
 //
 //  turret  low, shootable if you dive to the floor of the band, or bomb it. Fires aimed bursts.
 //  pylon   tall and indestructible. Obstacle; some reach above the band so you must go round.
-//  key     warp key, shielded against shots. Bomb it to open the route it's coloured for.
+//  key     warp key at the centre of its launch window, under a shield held up by a ring of guard
+//          turrets. Destroy the guards to drop the shield, then bomb the key to open the route.
 //  depot   low dome. Destroy it for bombs.
+//  flak    squat emplacement round key forts. Lobs orbs that burst into rings near you.
 
-export type StructKind = 'turret' | 'pylon' | 'key' | 'depot';
+export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak';
 
 export interface Link {
   from: Body;
   to: Body;
   open: boolean;
   key: Structure | null;
-  /** Flown at least once, in either direction. Untravelled open routes glow. */
-  traveled?: boolean;
 }
 
 export interface Structure {
@@ -42,6 +42,12 @@ export interface Structure {
   burst: number;
   head?: THREE.Object3D; // turret head (aims) / key crown (spins)
   link?: Link;
+  /** Key: the turrets holding its shield up, and the shield dome. */
+  guards?: Structure[];
+  shield?: THREE.Object3D;
+  /** Guard turret: the key it protects, and its tether line (a child of the key's mesh). */
+  guardOf?: Structure;
+  tether?: THREE.Object3D;
 }
 
 interface Spec {
@@ -58,15 +64,24 @@ export const SPECS: Record<StructKind, Spec> = {
   pylon: { radius: 1.4, height: 0, hp: Infinity, score: 0, shielded: true, bombDamage: 0 },
   key: { radius: 2.6, height: 7, hp: 2, score: 1000, shielded: true, bombDamage: 1 },
   depot: { radius: 2.0, height: 1.8, hp: 2, score: 100, shielded: false, bombDamage: 2 },
+  flak: { radius: 2.0, height: 2.6, hp: 5, score: 250, shielded: false, bombDamage: 5 },
 };
 
 export const COLORS = {
   turret: 0xff5a3c,
   depot: 0xffe066,
+  flak: 0xff9a30,
 };
 
 export interface StructEvents {
   destroyed(s: Structure, at: THREE.Vector3): void;
+  /** A key's last guard fell: its shield is down and it can be bombed. */
+  shieldDown(key: Structure): void;
+}
+
+/** A key is protected while any of its guards still stands. */
+export function keyShielded(s: Structure) {
+  return !!s.guards?.some((g) => g.alive);
 }
 
 const WHITE = new THREE.Color(0xffffff);
@@ -126,6 +141,19 @@ function keyMesh(color: THREE.Color) {
   );
   g.add(beam);
   return { g, crown };
+}
+
+function flakMesh() {
+  const g = new THREE.Group();
+  g.add(wire(new THREE.BoxGeometry(3, 1.2, 3).translate(0, 0.6, 0), COLORS.flak, 0.1));
+  const head = new THREE.Group();
+  head.position.y = 1.4;
+  // twin stubby barrels angled up: it lobs rather than aims flat
+  for (const x of [-0.5, 0.5]) {
+    head.add(wire(new THREE.CylinderGeometry(0.28, 0.38, 1.8, 5).translate(0, 0.9, 0).rotateX(-0.6).translate(x, 0, 0), COLORS.flak, 0.15));
+  }
+  g.add(head);
+  return { g, head };
 }
 
 function depotMesh() {
@@ -210,6 +238,7 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     if (kind === 'turret') ({ g: mesh, head } = turretMesh()), (base = new THREE.Color(COLORS.turret));
     else if (kind === 'key') ({ g: mesh, crown: head } = keyMesh(color!)), (base = color!.clone());
     else if (kind === 'depot') (mesh = depotMesh()), (base = new THREE.Color(COLORS.depot));
+    else if (kind === 'flak') ({ g: mesh, head } = flakMesh()), (base = new THREE.Color(COLORS.flak));
     else (mesh = pylonMesh(height, color!)), (base = color!.clone());
     const f = tangentToward(u, randUnit(r), new THREE.Vector3());
     mesh.position.copy(u).multiplyScalar(R);
@@ -223,26 +252,68 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     return s;
   };
 
-  // Warp keys, one per outgoing link, away from their own window and guarded by turrets.
-  const keyCos = Math.cos(THREE.MathUtils.degToRad(75));
+  // Warp keys sit at the centre of their own launch window: the warp gate opens right where the
+  // key stood. Each is shielded by a ring of guard turrets (more on deeper worlds), tethered to it.
+  const guardCount = Math.min(6, 3 + body.tier);
   for (const link of body.links) {
     const axis = windowAxis(body, link.to);
-    // Candidates near the window are rejected by mapping them into it (zones never fit).
-    const placed = tryPlace(() => {
-      const c = randUnit(r);
-      return c.dot(axis) < keyCos ? c : axis.clone();
-    }, 16);
-    if (!placed) continue;
-    const key = make('key', placed, SPECS.key.height, link.to.color);
+    const key = make('key', axis, SPECS.key.height, link.to.color);
     key.link = link;
     link.key = key;
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2 + r();
-      const dir = tangentToward(placed, randUnit(r), new THREE.Vector3()).applyAxisAngle(placed, a);
-      const axis2 = new THREE.Vector3().crossVectors(placed, dir).normalize();
-      const tu = placed.clone().applyAxisAngle(axis2, 11 / R);
-      make('turret', tu);
+    key.guards = [];
+    const shield = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(SPECS.key.height * 0.95, 1),
+      new THREE.MeshBasicMaterial({ color: link.to.color, wireframe: true, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    shield.position.y = SPECS.key.height * 0.45;
+    key.mesh.add(shield);
+    key.shield = shield;
+    const e1 = tangentToward(axis, randUnit(r), new THREE.Vector3());
+    const phase = r() * Math.PI * 2;
+    for (let i = 0; i < guardCount; i++) {
+      const dir = e1.clone().applyAxisAngle(axis, phase + (i / guardCount) * Math.PI * 2);
+      const tu = axis.clone().applyAxisAngle(new THREE.Vector3().crossVectors(axis, dir).normalize(), 15 / R);
+      const g = make('turret', tu);
+      g.guardOf = key;
+      key.guards.push(g);
+      // Tether from the key's crown to the guard, in the key's local frame.
+      // (body-local, then into the key mesh's frame; matrices aren't built yet at layout time)
+      const to = tu.clone().multiplyScalar(R + 1.6).sub(key.mesh.position).applyQuaternion(key.mesh.quaternion.clone().invert());
+      const tether = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 4.2, 0), to]),
+        new THREE.LineBasicMaterial({ color: link.to.color, transparent: true, opacity: 0.5 }),
+      );
+      key.mesh.add(tether);
+      g.tether = tether;
     }
+  }
+
+  // Outer defences round each key fort: a broken palisade of short pylons you can slalom through
+  // or hop over, a second ring of turrets, and flak that lobs bursting orbs. More on deeper worlds.
+  const wallColor = body.color.clone().multiplyScalar(0.7);
+  for (const link of body.links) {
+    const key = link.key;
+    if (!key) continue;
+    const axis = key.u;
+    const e1 = tangentToward(axis, randUnit(r), new THREE.Vector3());
+    const ring = (arc: number, angle: number) => {
+      const dir = e1.clone().applyAxisAngle(axis, angle);
+      return axis.clone().applyAxisAngle(new THREE.Vector3().crossVectors(axis, dir).normalize(), arc / R);
+    };
+    // Palisade at 24: 14 posts with three gaps.
+    const posts = 14;
+    const gaps = new Set<number>();
+    while (gaps.size < 3) gaps.add(Math.floor(r() * posts));
+    for (let i = 0; i < posts; i++) {
+      if (gaps.has(i)) continue;
+      make('pylon', ring(24, (i / posts) * Math.PI * 2), body.altMax * (0.35 + r() * 0.2), wallColor);
+    }
+    // Outer turrets at 32, flak at 28 between them.
+    const outer = 2 + body.tier;
+    const ph = r() * Math.PI * 2;
+    for (let i = 0; i < outer; i++) make('turret', ring(32, ph + (i / outer) * Math.PI * 2));
+    const flak = 1 + body.tier;
+    for (let i = 0; i < flak; i++) make('flak', ring(28, ph + ((i + 0.5) / flak) * Math.PI * 2));
   }
 
   // Pylon clusters: tall columns, some above the band ceiling.
@@ -287,6 +358,25 @@ export class StructureSystem {
 
       if (s.kind === 'key') {
         s.head!.rotation.y = t * 1.2;
+        if (s.shield) {
+          s.shield.rotation.y = -t * 0.4;
+          ((s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.25 + 0.12 * Math.sin(t * 3);
+        }
+        continue;
+      }
+      if (s.kind === 'flak') {
+        const arc = Math.acos(THREE.MathUtils.clamp(s.u.dot(player.u), -1, 1)) * body.radius;
+        if (arc > 75) continue;
+        const aim = tangentToward(s.u, player.u, v1);
+        local.copy(aim).applyQuaternion(q.copy(s.mesh.quaternion).invert());
+        s.head!.rotation.y = Math.atan2(-local.x, -local.z);
+        if (!field.canFire) continue;
+        s.cd -= dt;
+        if (s.cd > 0) continue;
+        s.cd = 3 + Math.random() * 1.5;
+        // Lob an orb that slows and bursts roughly where you are now.
+        const fuse = THREE.MathUtils.clamp(arc / 26, 0.6, 2.2);
+        field.fireFrom(-s.id, s.u, aim, 2, { speed: arc / fuse + 6, accel: -6, fuse, prox: 5, burst: { n: 9, speed: 15 } });
         continue;
       }
       if (s.kind !== 'turret') continue;
@@ -355,7 +445,14 @@ export class StructureSystem {
       if (!s.alive || !SPECS[s.kind].bombDamage) continue;
       if (alt > s.height + radius) continue;
       const arc = Math.acos(THREE.MathUtils.clamp(v1.dot(s.u), -1, 1)) * body.radius;
-      if (arc < radius + s.radius) this.damage(body, s, SPECS[s.kind].bombDamage, p);
+      if (arc >= radius + s.radius) continue;
+      if (s.kind === 'key' && keyShielded(s)) {
+        // Shield holds: the blast splashes off the dome.
+        s.flash = 0.12;
+        this.particles.burst(body.worldPos(s.u, s.height * 0.6, new THREE.Vector3()), s.base, 30, 12, 0.5);
+        continue;
+      }
+      this.damage(body, s, SPECS[s.kind].bombDamage, p);
     }
   }
 
@@ -368,6 +465,15 @@ export class StructureSystem {
     }
     s.alive = false;
     body.group.remove(s.mesh);
+    const key = s.guardOf;
+    if (key && key.alive) {
+      if (s.tether) key.mesh.remove(s.tether);
+      if (!keyShielded(key) && key.shield) {
+        key.mesh.remove(key.shield);
+        key.shield = undefined;
+        this.events.shieldDown(key);
+      }
+    }
     const centre = body.worldPos(s.u, s.height * 0.5, new THREE.Vector3());
     this.particles.burst(centre, s.base, s.kind === 'key' ? 160 : 50, s.kind === 'key' ? 24 : 14, s.kind === 'key' ? 1.4 : 0.9);
     this.events.destroyed(s, centre);

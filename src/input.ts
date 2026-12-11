@@ -9,7 +9,6 @@ export interface Controls {
   readonly steer: number;
   readonly climb: number;
   readonly fire: boolean;
-  readonly charge: boolean;
   readonly bomb: boolean;
 }
 
@@ -46,9 +45,8 @@ export class Input implements Controls {
   }
   get steer() { return this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']); }
   get climb() { return this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) * (this.invert ? -1 : 1); }
-  /** Auto fire: always shooting, except while holding the burn. */
-  get fire() { return !this.charge; }
-  get charge() { return this.has('ShiftLeft', 'ShiftRight'); }
+  /** Auto fire: always shooting. */
+  get fire() { return true; }
   /** One bomb per press: true once for a recent press, then consumed. Read it only when a bomb can drop. */
   get bomb() {
     const fresh = performance.now() - this.bombAt < BOMB_BUFFER_MS;

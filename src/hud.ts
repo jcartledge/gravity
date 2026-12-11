@@ -1,6 +1,8 @@
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 export interface HudState {
+  /** Unscaled frame time; screen flashes fade on this so slow motion doesn't hold them. */
+  realDt?: number;
   bodyName: string;
   bodyInfo: string;
   alt: number;
@@ -45,6 +47,7 @@ export class Hud {
     demo: $('demo'),
     hit: $('hit'),
     pointers: $('pointers'),
+    flash: $('flash'),
     ships: $('ships'),
   };
   private shipsTimer = 0;
@@ -57,6 +60,17 @@ export class Hud {
   }
 
   /** Screen-edge flash. `hull` also makes the hull readout flare. */
+  /** Whole-screen flash that fades out over `duration` seconds (ease-out). */
+  flash(color: string, strength: number, duration: number) {
+    this.flashColor = color;
+    this.flashK = strength;
+    this.flashT = this.flashDur = duration;
+  }
+  private flashColor = '#ff1030';
+  private flashK = 0;
+  private flashT = 0;
+  private flashDur = 1;
+
   hit(color: string, strength: number, hull = false) {
     this.hitColor = color;
     this.hitK = Math.max(this.hitK, strength);
@@ -156,6 +170,12 @@ export class Hud {
         .join('') + '<span style="opacity:0.3">' + '·'.repeat(Math.max(0, s.modsMax - s.mods.length)) + '</span>';
     }
     e.charge.style.width = `${Math.min(1, s.charge) * 100}%`;
+    if (this.flashT > 0) {
+      this.flashT = Math.max(0, this.flashT - (s.realDt ?? dt));
+      const k = this.flashT / this.flashDur;
+      e.flash.style.background = this.flashColor;
+      e.flash.style.opacity = String(this.flashK * k * k);
+    }
     if (this.shipsTimer > 0) {
       this.shipsTimer -= dt;
       if (this.shipsTimer <= 0) this.els.ships.classList.remove('on');

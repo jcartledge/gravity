@@ -3,6 +3,7 @@ import { CFG } from './config';
 import { wire } from './meshes';
 import type { Roster } from './enemies';
 import type { Mod } from './powerups';
+import { buildRings, type RingDef } from './rings';
 import type { Features, Link, Structure } from './structures';
 
 export interface BodyDef {
@@ -18,6 +19,7 @@ export interface BodyDef {
   tier: number;
   /** Weapon type this world introduces: it joins the drop pool here, and its keys always drop it. */
   gift?: Mod;
+  rings?: RingDef;
 }
 
 /** A spheroid with its own gravity well and altitude band. */
@@ -32,7 +34,10 @@ export class Body {
   readonly features: Features;
   readonly tier: number;
   readonly gift?: Mod;
+  readonly rings: THREE.Object3D | null = null;
   links: Link[] = [];
+  /** Been here this game: routes to it stop glowing. */
+  visited = false;
   structures: Structure[] = [];
 
   constructor(def: BodyDef) {
@@ -49,6 +54,10 @@ export class Body {
 
     this.group.add(wire(new THREE.IcosahedronGeometry(this.radius, def.detail), def.color, 0.025));
     this.group.add(this.ceilingPoints());
+    if (def.rings) {
+      this.rings = buildRings(this.radius, this.color, def.rings);
+      this.group.add(this.rings);
+    }
   }
 
   get altMin() { return CFG.band.min; }
