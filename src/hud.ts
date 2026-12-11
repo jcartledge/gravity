@@ -177,7 +177,7 @@ export class Hud {
       e.flash.style.opacity = String(this.flashK * k * k);
     }
     if (this.shipsTimer > 0) {
-      this.shipsTimer -= dt;
+      this.shipsTimer -= s.realDt ?? dt;
       if (this.shipsTimer <= 0) this.els.ships.classList.remove('on');
     }
     if (this.msgTimer > 0) {

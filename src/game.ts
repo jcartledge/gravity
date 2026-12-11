@@ -152,6 +152,8 @@ export class Game {
   private ghost = 0;
   private static readonly GHOST = 3.4;
   private static readonly GHOST_RETURN = 0.75;
+  /** Game over: float away and keep rising, no return. */
+  private ghostFinal = false;
   bloomBoost = 0;
   private tfx: TransferFx;
   private hitTint = 0;
@@ -285,9 +287,9 @@ export class Game {
     this.slowmo = Math.max(0, this.slowmo - dt);
     dt *= THREE.MathUtils.lerp(1, 0.25, Math.min(1, this.slowmo / 0.5));
     if (this.ghost > 0) {
-      this.ghost = Math.max(0, this.ghost - dt);
-      // Near-frozen while out of body; time snaps back up during the return.
-      const back = 1 - Math.min(1, this.ghost / Game.GHOST_RETURN);
+      this.ghost = Math.max(0, this.ghost - this.realDt);
+      // Near-frozen while out of body; time snaps back up during the return (never, on the final death).
+      const back = this.ghostFinal ? 0 : 1 - Math.min(1, this.ghost / Game.GHOST_RETURN);
       dt *= THREE.MathUtils.lerp(0.04, 1, back * back);
       this.idle = Math.min(this.idle, CFG.demoIdle - 1);
     }
@@ -302,7 +304,7 @@ export class Game {
 
     if (this.gameOver > 0) {
       // Wreck is gone: hold the camera on the spot while the world carries on, then start over.
-      this.gameOver -= dt;
+      this.gameOver -= this.realDt;
       this.invuln = 1;
       if (this.gameOver <= 0) this.reset();
     } else if (this.mode === 'surface') this.updateSurface(dt);
@@ -1073,6 +1075,9 @@ export class Game {
         this.charge = 0;
         this.tfx.hideCharge();
         this.gameOver = CFG.ship.gameOverTime;
+        this.ghost = CFG.ship.gameOverTime;
+        this.ghostFinal = true;
+        this.slowmo = 0;
         this.hud.ships(0, CFG.ship.lives, CFG.ship.gameOverTime, 0, true);
       }
     }
@@ -1103,6 +1108,7 @@ export class Game {
   /** Out of lives: everything back to how a new game starts. */
   private reset() {
     this.ghost = 0;
+    this.ghostFinal = false;
     if (this.transit) {
       const tr = this.transit;
       for (const r of tr.rocks) this.scene.remove(r.mesh);
@@ -1382,9 +1388,10 @@ export class Game {
    * chase seat with a little overshoot. Blends the normal camera pose (already set) toward the ghost pose.
    */
   private ghostCamera(look: THREE.Vector3) {
-    const G = Game.GHOST, R = Game.GHOST_RETURN;
+    const final = this.ghostFinal;
+    const G = final ? CFG.ship.gameOverTime : Game.GHOST, R = Game.GHOST_RETURN;
     const t = G - this.ghost; // real seconds since death
-    const out = G - R;
+    const out = final ? G : G - R;
     let w: number;
     if (t < out) {
       const k = Math.min(1, t / 0.9);
@@ -1395,7 +1402,8 @@ export class Game {
       w = 1 - (1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2);
     }
     const rise = Math.min(1, t / out);
-    const h = 10 + 20 * (1 - (1 - rise) ** 2); // keeps drifting upward while you hang there
+    // Keeps drifting upward while you hang there; on the final death it carries on, pulling right away.
+    const h = 10 + (final ? 45 : 20) * (1 - (1 - rise) ** 2);
     const ghostPos = tmp3.copy(this.pos).addScaledVector(this.up, h).addScaledVector(this.fwd, -h * 0.25);
     this.camera.position.lerp(ghostPos, w);
     look.lerp(this.pos, Math.min(1, Math.max(0, w)));

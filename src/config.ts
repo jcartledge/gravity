@@ -14,7 +14,7 @@ export const CFG = {
     hull: 3,
     lives: 3,
     respawnInvuln: 2.5,
-    gameOverTime: 3.5,
+    gameOverTime: 5,
     invuln: 1.2,
     rollMax: 0.7,
   },
