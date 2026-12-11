@@ -17,6 +17,8 @@ interface Bomb {
 }
 
 const COLOR = new THREE.Color(0xffe066);
+/** Bomb sight: cool white, apart from the yellow bullets and bombs. */
+const SIGHT = new THREE.Color(0xdcecff);
 const axis = new THREE.Vector3();
 const vt = new THREE.Vector3();
 const p = new THREE.Vector3();
@@ -30,30 +32,41 @@ export class Bombs {
   /** A bomb is still in the air. */
   get active() { return this.list.length > 0; }
   readonly marker = new THREE.Group();
+  private sight: THREE.LineSegments;
   private arc: THREE.Points;
   private arcPos: Float32Array;
   private static readonly ARC_POINTS = 24;
 
   constructor(private scene: THREE.Scene, private particles: Particles) {
-    const ring: THREE.Vector3[] = [];
-    for (let i = 0; i < 48; i++) {
-      const t = (i / 48) * Math.PI * 2;
-      ring.push(new THREE.Vector3(Math.cos(t), 0, Math.sin(t)));
+    // Sight: cool white (bullets are pale yellow), drawn as four arcs with gaps and inward ticks that turn
+    // slowly, so its shape reads apart from shots and pickups without being any brighter.
+    const ringMat = new THREE.LineBasicMaterial({ color: SIGHT, transparent: true, opacity: 0.6 });
+    const segs: THREE.Vector3[] = [];
+    const R = CFG.bomb.radius;
+    for (let q = 0; q < 4; q++) {
+      const a0 = (q / 4) * Math.PI * 2 + 0.22, a1 = ((q + 1) / 4) * Math.PI * 2 - 0.22;
+      const steps = 10;
+      for (let i = 0; i < steps; i++) {
+        const t0 = a0 + ((a1 - a0) * i) / steps, t1 = a0 + ((a1 - a0) * (i + 1)) / steps;
+        segs.push(new THREE.Vector3(Math.cos(t0) * R, 0, Math.sin(t0) * R), new THREE.Vector3(Math.cos(t1) * R, 0, Math.sin(t1) * R));
+      }
+      // Tick pointing in from the middle of each arc.
+      const tm = (a0 + a1) / 2;
+      segs.push(new THREE.Vector3(Math.cos(tm) * R, 0, Math.sin(tm) * R), new THREE.Vector3(Math.cos(tm) * R * 0.72, 0, Math.sin(tm) * R * 0.72));
     }
-    const ringMat = new THREE.LineBasicMaterial({ color: COLOR, transparent: true, opacity: 0.55 });
-    const ringLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(ring), ringMat);
-    ringLine.scale.setScalar(CFG.bomb.radius);
+    this.sight = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(segs), ringMat);
+    // Small centre cross marks the exact point.
     const cross = new THREE.LineSegments(
       new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(-1, 0, 0), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 0, -1), new THREE.Vector3(0, 0, 1),
+        new THREE.Vector3(-0.6, 0, 0), new THREE.Vector3(0.6, 0, 0), new THREE.Vector3(0, 0, -0.6), new THREE.Vector3(0, 0, 0.6),
       ]),
       ringMat,
     );
-    this.marker.add(ringLine, cross);
+    this.marker.add(this.sight, cross);
     this.arcPos = new Float32Array(Bombs.ARC_POINTS * 3);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(this.arcPos, 3));
-    this.arc = new THREE.Points(g, new THREE.PointsMaterial({ color: COLOR.clone().multiplyScalar(0.6), size: 0.18 }));
+    this.arc = new THREE.Points(g, new THREE.PointsMaterial({ color: SIGHT.clone().multiplyScalar(0.5), size: 0.16 }));
     this.arc.frustumCulled = false;
     scene.add(this.marker, this.arc);
   }
@@ -119,6 +132,7 @@ export class Bombs {
     n.copy(p).sub(body.center).normalize();
     this.marker.position.copy(n).multiplyScalar(body.radius + 0.25).add(body.center);
     orient(this.marker, n, tangentToward(n, vel, v));
+    this.sight.rotation.y = performance.now() * 0.0006;
     const N = Bombs.ARC_POINTS;
     for (let i = 0; i < N; i++) {
       const s = samples[Math.min(samples.length - 1, Math.floor((i / N) * samples.length))] ?? p;
