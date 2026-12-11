@@ -7,6 +7,7 @@ import { CFG } from './config';
 import { Particles } from './fx';
 import { Hud } from './hud';
 import { type Controls, Input } from './input';
+import { setupTouch } from './touch';
 import { Autopilot, type DemoView } from './autopilot';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
@@ -220,10 +221,11 @@ export class Game {
     this.blasts = new Blasts(this.scene);
     this.tfx = new TransferFx(this.scene, this.particles);
     this.radar.setBody(this.current);
+    setupTouch(this.input);
     this.input.onInvert = (v) => this.hud.message(v ? 'controls: inverted' : 'controls: normal', 1.2);
     this.input.onPress = (code) => {
       this.idle = 0;
-      if (code === 'KeyF') toggleFullscreen(); // leaves the demo running
+      if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen(); // leaves the demo running
       else if (code === 'KeyM') this.setDemo(!this.demo);
       else if (this.demo) this.setDemo(false);
     };
@@ -1378,7 +1380,7 @@ export class Game {
     if (this.ghost > 0) this.ghostCamera(look);
     this.camera.lookAt(look);
 
-    const fov = this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9;
+    const fov = portraitFov(this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9, this.camera.aspect);
     this.camera.fov += (fov - this.camera.fov) * damp(3, dt);
     this.camera.updateProjectionMatrix();
   }
@@ -1461,4 +1463,15 @@ export class Game {
 function toggleFullscreen() {
   if (document.fullscreenElement) void document.exitFullscreen();
   else void document.documentElement.requestFullscreen().catch(() => {});
+}
+
+/**
+ * Vertical FOV is fixed, so a tall phone screen sees a thin slice to the sides. Below aspect 0.85, open the
+ * vertical FOV so the sides stay usable, capped short of fish-eye.
+ */
+function portraitFov(fov: number, aspect: number) {
+  const k = Math.max(1, 0.85 / aspect);
+  if (k === 1) return fov;
+  const opened = THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(fov) / 2) * k));
+  return Math.min(108, opened);
 }

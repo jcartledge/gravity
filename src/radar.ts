@@ -17,7 +17,8 @@ export interface RadarBlip {
   alt: number;
 }
 
-const SIZE = 210; // px
+/** Radar square in px: 210 on desktop, a third of the short side on phones (matches the CSS in index.html). */
+const radarSize = (w: number, h: number) => Math.min(210, Math.round(0.34 * Math.min(w, h)));
 const ALT_SCALE = 3; // altitude exaggeration, in body radii per body radius
 const VIEW = new THREE.Vector3(0, 1, 1.25).normalize(); // direction toward the camera, radar space
 // Radar-space basis matching the screen: right, up, toward camera.
@@ -200,6 +201,7 @@ export class Radar {
     if (!this.visible || !this.body) return;
     const w = renderer.domElement.clientWidth;
     const pad = 14;
+    const SIZE = radarSize(w, renderer.domElement.clientHeight);
     const x = w - SIZE - pad;
     const y = pad;
     renderer.autoClear = false;

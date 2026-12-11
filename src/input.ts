@@ -18,8 +18,15 @@ export class Input implements Controls {
   /** Flight-sim style: up/W dives, down/S climbs. Toggled with I, remembered across reloads. */
   invert = localStorage.getItem('gravity.invert') === '1';
   onInvert?: (inverted: boolean) => void;
-  /** Every fresh key press (not auto-repeat). */
+  /** Every fresh key press (not auto-repeat). Touch controls report 'Touch' and 'TouchFullscreen'. */
   onPress?: (code: string) => void;
+  /** Analogue stick from the touch controls, -1..1 each (climb: up is +1 before invert). */
+  touchSteer = 0;
+  touchClimb = 0;
+  /** Touch bomb button: queue a drop exactly like a key press. */
+  pressBomb() {
+    this.bombAt = performance.now();
+  }
 
   constructor() {
     addEventListener('keydown', (e) => {
@@ -43,8 +50,8 @@ export class Input implements Controls {
   private axis(pos: string[], neg: string[]) {
     return (this.has(...pos) ? 1 : 0) - (this.has(...neg) ? 1 : 0);
   }
-  get steer() { return this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']); }
-  get climb() { return this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) * (this.invert ? -1 : 1); }
+  get steer() { return clamp1(this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']) + this.touchSteer); }
+  get climb() { return clamp1(this.axis(['KeyW', 'ArrowUp'], ['KeyS', 'ArrowDown']) + this.touchClimb) * (this.invert ? -1 : 1); }
   /** Auto fire: always shooting. */
   get fire() { return true; }
   /** One bomb per press: true once for a recent press, then consumed. Read it only when a bomb can drop. */
@@ -54,3 +61,5 @@ export class Input implements Controls {
     return fresh;
   }
 }
+
+const clamp1 = (v: number) => Math.max(-1, Math.min(1, v));

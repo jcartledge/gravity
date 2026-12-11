@@ -2,9 +2,21 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>gravity</title>
   <style>
-    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    /* Touch controls: hidden until the screen is touched. */
+    #touch { position: fixed; inset: 0; pointer-events: none; display: none; font: 12px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #8ff; }
+    body.touch #touch { display: block; }
+    body.touch #bl { display: none; }
+    @media (pointer: coarse) { #bl { display: none; } }
+    #touch .stick { position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 2px solid rgba(136,255,255,0.6); background: rgba(0,20,30,0.25); box-shadow: 0 0 14px rgba(68,255,255,0.3) inset; opacity: 0; transition: opacity 0.15s; }
+    #touch .stick.on { opacity: 1; }
+    #touch .knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(136,255,255,0.3); border: 2px solid #8ff; box-shadow: 0 0 10px #4ff; }
+    #touch .bomb { position: absolute; right: 22px; bottom: calc(min(210px, 34vmin) + 40px); width: 78px; height: 78px; line-height: 78px; text-align: center; border-radius: 50%; border: 1.5px solid rgba(255,200,90,0.7); color: #ffc85a; background: rgba(255,200,90,0.08); box-shadow: 0 0 12px rgba(255,200,90,0.35); pointer-events: auto; }
+    #touch .bomb.on { background: rgba(255,200,90,0.35); }
+    #touch .fs { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: 36px; height: 36px; line-height: 36px; text-align: center; font-size: 18px; border-radius: 8px; border: 1px solid rgba(136,255,255,0.3); opacity: 0.6; pointer-events: auto; }
     canvas { display: block; }
     #hud { position: fixed; inset: 0; pointer-events: none; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #8ff; letter-spacing: 0.08em; }
     .panel { position: absolute; padding: 14px 18px; text-transform: uppercase; }
@@ -15,7 +27,7 @@
     #bombs { color: #ffe066; margin-top: 2px; }
     #mods { margin-top: 4px; letter-spacing: 4px; font-weight: bold; }
     #routes span { margin-right: 10px; }
-    #radar-label { position: absolute; right: 24px; bottom: 214px; color: #4aa; opacity: 0.7; }
+    #radar-label { position: absolute; right: 24px; bottom: calc(min(210px, 34vmin) + 4px); color: #4aa; opacity: 0.7; }
     #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
     .bar { height: 4px; background: #0a2a2a; margin-top: 4px; }
     .bar > div { height: 100%; background: #8ff; width: 0; }
