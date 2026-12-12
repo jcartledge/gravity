@@ -49,7 +49,44 @@ export class Hud {
     pointers: $('pointers'),
     flash: $('flash'),
     ships: $('ships'),
+    objective: $('objective'),
+    mission: $('mission'),
   };
+  private objKey = '';
+  private missionTimer = 0;
+  private missionQueue: { title: string; text: string }[] = [];
+
+  /** Standing objective under the routes: the goal, and the next step. Blinks when the step changes. */
+  objective(goal: string, step: string) {
+    const k = goal + '|' + step;
+    if (k === this.objKey) return;
+    const stepChanged = !this.objKey.endsWith('|' + step);
+    this.objKey = k;
+    const e = this.els.objective;
+    (e.firstElementChild as HTMLElement).textContent = goal;
+    (e.lastElementChild as HTMLElement).textContent = step;
+    if (stepChanged) {
+      e.classList.remove('fresh');
+      void e.offsetWidth; // restart the blink
+      e.classList.add('fresh');
+    }
+  }
+
+  /** Mission banner near the top: held a few seconds, longer for longer text. Queued if one is up. */
+  mission(title: string, text: string) {
+    if (this.missionTimer > 0) { this.missionQueue.push({ title, text }); return; }
+    const e = this.els.mission;
+    (e.firstElementChild as HTMLElement).textContent = title;
+    (e.lastElementChild as HTMLElement).textContent = text;
+    e.classList.add('on');
+    this.missionTimer = 2.5 + text.length * 0.035;
+  }
+
+  clearMission() {
+    this.missionQueue = [];
+    this.missionTimer = 0;
+    this.els.mission.classList.remove('on');
+  }
   private shipsTimer = 0;
 
   /** null hides the autopilot banner; otherwise shows it with what the autopilot is up to. */
@@ -186,6 +223,15 @@ export class Hud {
     if (this.shipsTimer > 0) {
       this.shipsTimer -= s.realDt ?? dt;
       if (this.shipsTimer <= 0) this.els.ships.classList.remove('on');
+    }
+    if (this.missionTimer > 0) {
+      this.missionTimer -= s.realDt ?? dt;
+      if (this.missionTimer <= 0) {
+        this.els.mission.classList.remove('on');
+        const next = this.missionQueue.shift();
+        // A beat between banners so the fade reads.
+        if (next) setTimeout(() => this.mission(next.title, next.text), 600);
+      }
     }
     if (this.msgTimer > 0) {
       this.msgTimer -= dt;

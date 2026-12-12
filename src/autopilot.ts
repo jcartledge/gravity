@@ -105,6 +105,8 @@ export class Autopilot implements Controls {
     let steer = 0;
     let target: V3 | null = null; // ground target being attacked (not avoided)
     const exit = b.inverted ? b.holes.find((h) => h.open) : undefined;
+    // A world with a hollow not yet seen: the demo goes and shows it off.
+    const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
     const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
     if (exit && (!cache || this.time > DWELL * 2)) {
       // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
@@ -117,6 +119,16 @@ export class Autopilot implements Controls {
       target = cache.u;
       this.altTarget = b.altMin + 0.6;
       this.intent = 'raiding cache';
+    } else if (hollow && hollow.open) {
+      // The hatch is open and what's under it hasn't been seen: line up and skim the floor over the hole.
+      steer = this.attack(v, hollow.u);
+      target = hollow.u;
+      if (v.u.angleTo(hollow.u) * b.radius < 35 && !this.extending) this.altTarget = b.altMin;
+      this.intent = `diving → ${hollow.to.name}`;
+    } else if (hollow?.hatch?.alive && v.bombs > 0) {
+      steer = this.bombRun(v, hollow.hatch);
+      target = hollow.hatch.u;
+      this.intent = 'bombing hatch';
     } else if (leaving) {
       // Pick a route once, preferring new worlds and deeper ones, and head for its window.
       if (!this.route || !this.route.open) {
@@ -145,15 +157,8 @@ export class Autopilot implements Controls {
       this.weave = !this.extending;
       this.intent = 'breaking shield';
     } else if (key && v.bombs > 0) {
-      // Bombs land well ahead (further on light worlds): leave room to line up behind that lead.
-      b.locate(v.bombImpact, ground);
-      steer = this.attack(v, key.u, ground.angleTo(v.u) * b.radius);
+      steer = this.bombRun(v, key);
       target = key.u;
-      // Fly over keys rather than round them, low enough for a short, accurate drop.
-      this.altTarget = Math.min(b.altMax - 0.5, key.height + 2.5);
-      // Compare along the surface: the predicted impact may be on the key's top, well above ground.
-      b.locate(v.bombImpact, ground);
-      this.bomb = ground.angleTo(key.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = 'bombing key';
     } else if (key && v.bombs === 0 && this.nearestDepot(v)) {
       // Out of bombs with a key to crack: shoot a depot open. Fly low so auto-fire hits it.
@@ -187,6 +192,19 @@ export class Autopilot implements Controls {
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * 0.6, -1, 1);
+  }
+
+  /** Line up over a structure and drop when the predicted impact is on it. */
+  private bombRun(v: DemoView, s: Structure) {
+    const b = v.body;
+    // Bombs land well ahead (further on light worlds): leave room to line up behind that lead.
+    b.locate(v.bombImpact, ground);
+    const steer = this.attack(v, s.u, ground.angleTo(v.u) * b.radius);
+    // Fly over it rather than round it, low enough for a short, accurate drop.
+    this.altTarget = Math.min(b.altMax - 0.5, s.height + 2.5);
+    // Compare along the surface: the predicted impact may be on its top, well above ground.
+    this.bomb = ground.angleTo(s.u) * b.radius < CFG.bomb.radius * 0.55;
+    return steer;
   }
 
   private nearestDepot(v: DemoView) {
