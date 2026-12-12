@@ -108,10 +108,12 @@ export class Autopilot implements Controls {
     // A world with a hollow not yet seen: the demo goes and shows it off.
     const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
     // Crown's ring: the nearest woken socket still standing.
-    let ringTarget: Structure | null = null;
-    if (b.ring) {
+    // Stick with one until it falls, or its guards just rebuild behind us.
+    let ringTarget: Structure | null = this.ringLock?.alive && b.ring?.sockets.includes(this.ringLock) ? this.ringLock : null;
+    if (b.ring && !ringTarget) {
       for (const x of b.ring.sockets) if (x.alive && x.live && (!ringTarget || x.u.dot(v.u) > ringTarget.u.dot(v.u))) ringTarget = x;
     }
+    this.ringLock = ringTarget;
     const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
     if (exit && (!cache || this.time > DWELL * 2)) {
       // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
@@ -257,6 +259,7 @@ export class Autopilot implements Controls {
 
   /** Progress score of the best remaining key (set by nearestKey). */
   private keyScore = -Infinity;
+  private ringLock: Structure | null = null;
 
   /** The key to go for: the one opening the most forward route, nearest first among equals. */
   private nearestKey(v: DemoView) {
