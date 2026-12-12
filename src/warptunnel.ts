@@ -23,6 +23,9 @@ const frag = /* glsl */ `
   uniform float uTime;
   uniform float uLen;
   uniform float uOpacity;
+  uniform float uGap;
+  uniform float uSpeed;
+  uniform vec2 uFade;
   varying float vDist;
   void main() {
     float rel = vDist - uShip;
@@ -30,10 +33,10 @@ const frag = /* glsl */ `
     float near = smoothstep(-6.0, 14.0, rel);
     float far = 1.0 - smoothstep(260.0, 520.0, rel);
     // Pulses travelling toward the destination.
-    float p = fract((vDist - uTime * 160.0) / 90.0);
+    float p = fract((vDist - uTime * uSpeed) / uGap);
     float pulse = 0.45 + 0.9 * pow(1.0 - p, 6.0);
     // Ends fade into the beam / the arrival.
-    float ends = smoothstep(0.0, 25.0, vDist) * (1.0 - smoothstep(uLen - 60.0, uLen, vDist));
+    float ends = smoothstep(0.0, uFade.x, vDist) * (1.0 - smoothstep(uLen - uFade.y, uLen, vDist));
     gl_FragColor = vec4(uColor * pulse, uOpacity * near * far * ends);
   }
 `;
@@ -42,7 +45,8 @@ export class WarpTunnel {
   readonly group = new THREE.Group();
   private mats: THREE.ShaderMaterial[] = [];
 
-  constructor(rail: Rail, color: THREE.ColorRepresentation, opts: { radius: number; neck: number; ramp: number }) {
+  /** `gap` and `speed`: spacing of the light pulses running down the tube, and how fast they go. */
+  constructor(rail: Rail, color: THREE.ColorRepresentation, opts: { radius: number; neck: number; ramp: number; gap?: number; speed?: number; hoops?: number; fade?: [number, number] }) {
     const len = rail.length;
     const fr = newFrame();
     const right = new THREE.Vector3();
@@ -78,6 +82,9 @@ export class WarpTunnel {
           uTime: { value: 0 },
           uLen: { value: len },
           uOpacity: { value: opacity },
+          uGap: { value: opts.gap ?? 90 },
+          uSpeed: { value: opts.speed ?? 160 },
+          uFade: { value: new THREE.Vector2(...(opts.fade ?? [25, 60])) },
         },
         transparent: true,
         blending: THREE.AdditiveBlending,
@@ -96,7 +103,7 @@ export class WarpTunnel {
       ld.push(da, db);
     };
     for (let i = 0; i <= n; i++) {
-      if (i % 4 === 0) for (let s = 0; s < SIDES; s++) seg(rows[i][s], dists[i], rows[i][(s + 1) % SIDES], dists[i]);
+      if (i % (opts.hoops ?? 4) === 0) for (let s = 0; s < SIDES; s++) seg(rows[i][s], dists[i], rows[i][(s + 1) % SIDES], dists[i]);
       if (i < n) for (let s = 0; s < SIDES; s += 2) seg(rows[i][s], dists[i], rows[i + 1][s], dists[i + 1]);
     }
     const lg = new THREE.BufferGeometry();

@@ -8,10 +8,19 @@ export interface RailFrame {
 
 const SAMPLES = 400;
 
+export interface RailOpts {
+  /** -1 when arriving inside a hollow, where up points at the centre. */
+  arrivalSign?: number;
+  /** Stretch of the rail (0..1 of the curve) over which up rolls round to the arrival's. */
+  roll?: [number, number];
+  /** Extra whole turns of barrel roll thrown in over that stretch, radians (a multiple of 2π). */
+  extraRoll?: number;
+}
+
 /**
- * Cubic Bezier rail with arc-length lookup and a smooth "up" frame
- * (parallel-transported from the launch normal, blended into the arrival
- * body's radial up near the end so the handoff to surface flight is seamless).
+ * A rail along any curve, with arc-length lookup and a smooth "up" frame: parallel-transported
+ * from the launch normal, and rolled round to the arrival body's radial up over `roll`, so the
+ * handoff to surface flight is seamless.
  */
 export class Rail {
   readonly length: number;
@@ -20,11 +29,17 @@ export class Rail {
   private up: THREE.Vector3[] = [];
   private cum: number[] = [];
 
-  /** `arrivalSign` is -1 when arriving inside a hollow, where up points at the centre. */
-  constructor(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, upStart: THREE.Vector3, arrivalCenter: THREE.Vector3, arrivalSign = 1) {
-    const curve = new THREE.CubicBezierCurve3(p0.clone(), p1.clone(), p2.clone(), p3.clone());
+  static bezier(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, upStart: THREE.Vector3, arrivalCenter: THREE.Vector3, opts: RailOpts = {}) {
+    return new Rail(new THREE.CubicBezierCurve3(p0.clone(), p1.clone(), p2.clone(), p3.clone()), upStart, arrivalCenter, opts);
+  }
+
+  constructor(curve: THREE.Curve<THREE.Vector3>, upStart: THREE.Vector3, arrivalCenter: THREE.Vector3, opts: RailOpts = {}) {
+    const sign = opts.arrivalSign ?? 1;
+    const [r0, r1] = opts.roll ?? [0.1, 0.97];
+    const extra = opts.extraRoll ?? 0;
     let total = 0;
     let prevUp = upStart.clone();
+    let prevAngle = 0;
     const radial = new THREE.Vector3();
     const cross = new THREE.Vector3();
     for (let i = 0; i <= SAMPLES; i++) {
@@ -34,13 +49,16 @@ export class Rail {
       // parallel transport (projection approximation — fine at this sample density)
       const up = prevUp.clone().addScaledVector(tg, -prevUp.dot(tg)).normalize();
       prevUp = up.clone();
-      // Roll (about the tangent) toward the arrival body's radial up, spread over most of the
-      // rail. Rotating rather than lerping avoids flips when the two ups are nearly opposite.
-      radial.copy(p).sub(arrivalCenter).multiplyScalar(arrivalSign);
+      // Roll (about the tangent) toward the arrival body's radial up. Rotating rather than lerping
+      // avoids flips when the two ups are nearly opposite; the angle is unwrapped so a half turn
+      // never jumps between +π and -π partway through.
+      radial.copy(p).sub(arrivalCenter).multiplyScalar(sign);
       radial.addScaledVector(tg, -radial.dot(tg)).normalize();
-      const angle = Math.atan2(cross.crossVectors(up, radial).dot(tg), up.dot(radial));
-      const w = THREE.MathUtils.smoothstep(t, 0.1, 0.97);
-      const blended = up.clone().applyAxisAngle(tg, angle * w);
+      let angle = Math.atan2(cross.crossVectors(up, radial).dot(tg), up.dot(radial));
+      if (i > 0) angle += Math.round((prevAngle - angle) / (Math.PI * 2)) * Math.PI * 2;
+      prevAngle = angle;
+      const w = THREE.MathUtils.smoothstep(t, r0, r1);
+      const blended = up.clone().applyAxisAngle(tg, (angle + extra) * w);
       if (i > 0) total += p.distanceTo(this.pos[i - 1]);
       this.pos.push(p);
       this.tan.push(tg);
@@ -48,6 +66,12 @@ export class Rail {
       this.cum.push(total);
     }
     this.length = total;
+  }
+
+  /** Distance along the rail of the first sample where `test` holds, or -1. */
+  distWhere(test: (p: THREE.Vector3) => boolean) {
+    for (let i = 0; i <= SAMPLES; i++) if (test(this.pos[i])) return this.cum[i];
+    return -1;
   }
 
   frameAt(dist: number, out: RailFrame) {

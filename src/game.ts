@@ -75,6 +75,8 @@ interface Transit {
   ramp: number;
   /** Strafing room in the corridor (none down a hole). */
   strafe: number;
+  /** Set-pieces at distances along the rail, in order; each fires once as you pass it. */
+  events?: { at: number; fn: () => void }[];
   dist: number;
   speed: number;
   startSpeed: number;
@@ -167,6 +169,8 @@ export class Game {
   private ghostFinal = false;
   bloomBoost = 0;
   private tfx: TransferFx;
+  /** Extra FOV punched in by a set-piece; eases back out. */
+  private fovKick = 0;
   private hitTint = 0;
   /** Eased hull condition, 0..1, driving the ship's fade. */
   private shipCond = 1;
@@ -424,6 +428,7 @@ export class Game {
     }
     // Holes through the shell: skim the floor over an open one and you drop through.
     const hole = this.nearestHole(b);
+    this.updateHoles(dt, hole);
     if (hole && this.alt < b.altMin + 2.2 && this.u.angleTo(hole.u) * b.radius < HOLE_R + 1) {
       this.startDive(hole);
       return;
@@ -532,7 +537,7 @@ export class Game {
         x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
         rot: bearing,
         color: `#${h.to.color.getHexString()}`,
-        label: `${h.to.inverted ? 'down' : 'out'} → ${h.to.name} ${Math.round(this.u.angleTo(h.u) * b.radius)}`,
+        label: `${h.to.inverted ? '↓' : '↑'} ${Math.round(this.u.angleTo(h.u) * b.radius)}`,
         ahead: Math.abs(bearing) < 0.12,
       });
     }
@@ -668,9 +673,75 @@ export class Game {
     const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, b.altMax * 2.5, 0)]),
       add(new THREE.LineBasicMaterial({ color: c, opacity: 0.4 })));
     g.add(beam);
-    g.userData.swirl = swirl;
+    // Funnel: rings stepping down into the hole, drawn through the ground so you can see it goes somewhere.
+    const funnel = new THREE.Group();
+    const funnelMats: THREE.LineBasicMaterial[] = [];
+    for (let k = 1; k <= 6; k++) {
+      const m = add(new THREE.LineBasicMaterial({ color: c, opacity: 0.5 }));
+      m.depthTest = false;
+      funnelMats.push(m);
+      const ring = new THREE.LineLoop(loop(HOLE_R * (1 - k * 0.12)), m);
+      ring.position.y = -k * 1.7;
+      ring.renderOrder = 2;
+      funnel.add(ring);
+    }
+    g.add(funnel);
+    // Chevrons on the ground, drawing in toward the hole.
+    const chevrons: { obj: THREE.Object3D; mat: THREE.LineBasicMaterial; phase: number }[] = [];
+    for (let i = 0; i < 8; i++) {
+      const pivot = new THREE.Group();
+      pivot.rotation.y = (i / 8) * Math.PI * 2;
+      const mat = add(new THREE.LineBasicMaterial({ color: c, opacity: 0 }));
+      const v = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0.6, 0.06, -0.9), new THREE.Vector3(-0.3, 0.06, 0), new THREE.Vector3(-0.3, 0.06, 0), new THREE.Vector3(0.6, 0.06, 0.9),
+      ]), mat);
+      pivot.add(v);
+      g.add(pivot);
+      chevrons.push({ obj: v, mat, phase: (i % 2) * 0.5 });
+    }
+    g.userData = { swirl, funnel, funnelMats, chevrons, spin: 0, flow: 0 };
     this.beacon.add(g);
     hole.mesh = g;
+  }
+
+  /**
+   * Open holes turn and draw in, and wind up as you come in low over one: the funnel tightens and
+   * brightens, the chevrons race, and sparks get sucked down, so you know you're about to drop.
+   */
+  private updateHoles(dt: number, near: Hole | null) {
+    const b = this.current;
+    for (const h of b.holes) {
+      const m = h.mesh;
+      if (!m) continue;
+      const d = this.u.angleTo(h.u) * b.radius;
+      const low = 1 - THREE.MathUtils.smoothstep(this.alt, b.altMin + 2.2, b.altMin + 9);
+      const k = h === near ? THREE.MathUtils.clamp(1 - d / 30, 0, 1) * low : 0;
+      const vis = 1 - THREE.MathUtils.smoothstep(d, 50, 110);
+      const ud = m.userData as { swirl: THREE.Object3D; funnel: THREE.Object3D; funnelMats: THREE.LineBasicMaterial[];
+        chevrons: { obj: THREE.Object3D; mat: THREE.LineBasicMaterial; phase: number }[]; spin: number; flow: number };
+      ud.spin += dt * (1.6 + 7 * k);
+      ud.flow += dt * (0.5 + 1.5 * k);
+      ud.swirl.rotation.y = -ud.spin;
+      ud.funnel.rotation.y = ud.spin * 0.5;
+      ud.funnel.scale.setScalar(1 - 0.25 * k);
+      ud.funnelMats.forEach((mat, i) => (mat.opacity = vis * (0.25 + 0.6 * k) * (1 - i * 0.12) * (0.75 + 0.25 * Math.sin(ud.spin * 3 - i))));
+      for (const c of ud.chevrons) {
+        const p = (ud.flow + c.phase) % 1; // 0 outside → 1 at the rim
+        c.obj.position.x = THREE.MathUtils.lerp(11, HOLE_R + 0.6, p);
+        c.mat.opacity = vis * Math.sin(p * Math.PI) * (0.35 + 0.65 * k);
+      }
+      if (k > 0.15) {
+        this.bloomBoost = Math.max(this.bloomBoost, 0.35 * k);
+        if (Math.random() < k) {
+          // A spark from round the rim, pulled down into the hole.
+          const up = b.upAt(h.u, tmp);
+          const side = randomUnit(tmp2).addScaledVector(up, -tmp2.dot(up)).normalize();
+          const at = b.worldPos(h.u, 0.4, tmp3).addScaledVector(side, HOLE_R * 2.2);
+          const vel = side.multiplyScalar(-HOLE_R * 3).addScaledVector(up, -6);
+          this.particles.emit(at, vel, h.to.color, 0.5, 0.5);
+        }
+      }
+    }
   }
 
   /** The nearest open hole through this body's shell, if one's close. */
@@ -698,7 +769,6 @@ export class Game {
   /** Gates turn to face you and throb. */
   private updateGates() {
     const t = performance.now() / 1000;
-    for (const h of this.current.holes) if (h.mesh) (h.mesh.userData.swirl as THREE.Object3D).rotation.y = -t * 1.6;
     for (const g of this.gates) {
       // Face the ship across the surface: normal is the horizontal direction from gate to ship.
       const n = tmp.copy(this.pos).sub(g.center);
@@ -861,7 +931,6 @@ export class Game {
         this.blasts.ring(g, s.u, hole.to.color, 30, 1);
         this.particles.burst(at, hole.to.color, 200, 20, 1.2);
         this.addRumble(0.8);
-        this.hud.message('the ground gives way · skim low over the hole', 2.5);
       }
     }
     if (s.kind === 'key' && s.link) {
@@ -890,36 +959,81 @@ export class Game {
   }
 
   /**
-   * Drop through a hole in the shell: a short, steep plunge down a narrow tube, rolling over on the way
-   * through, so you come out on the other face the right way up (the hollow's floor, or back on top).
+   * Drop through a hole in the shell. The rail dips into the hole and corkscrews down through the crust
+   * (one turn, rolling over as it goes, so you come out the right way up on the far face), then pulls out
+   * level and carries on the way you were heading. Punching through each face is a set-piece.
    */
   private startDive(hole: Hole) {
     const from = this.current;
     const to = hole.to;
     this.leaveSurface(to);
-    const p0 = this.pos.clone();
     const up0 = this.up.clone();
     const f0 = this.f.clone();
-    // Come out a little way on along your heading, straight through the shell from where you went in.
-    const axis = new THREE.Vector3().crossVectors(this.u, f0).normalize();
-    const { uB, alt } = this.clearArrival(to, this.u, axis, 40);
-    const p3 = to.worldPos(uB, alt, new THREE.Vector3());
+    const u0 = this.u.clone();
+    // Surface direction `s` units on along the heading from where you are.
+    const axis = new THREE.Vector3().crossVectors(u0, f0).normalize();
+    const along = (s: number) => u0.clone().applyAxisAngle(axis, s / from.radius);
+    const { uB, alt } = this.clearArrival(to, u0, axis, 60);
+
+    // Corkscrew: one turn round a column just ahead, starting and ending on your line, sinking from the
+    // near face to the far one. The turn is to the side, starting out along your heading.
+    const HELIX = 6;
+    const cu = along(5);
+    const e1 = tangentToward(cu, f0, new THREE.Vector3());
+    const e2 = new THREE.Vector3().crossVectors(e1, from.upAt(cu, new THREE.Vector3())).normalize();
+    const r0 = from.orbit(0), r1 = to.orbit(0);
+    const pts: THREE.Vector3[] = [this.pos.clone(), from.worldPos(along(2.5), 1, new THREE.Vector3())];
+    const N = 14;
+    const first = pts.length;
+    for (let i = 0; i <= N; i++) {
+      const th = (i / N) * Math.PI * 2;
+      const off = e1.clone().multiplyScalar(Math.sin(th) * HELIX).addScaledVector(e2, (1 - Math.cos(th)) * HELIX);
+      const dir = cu.clone().multiplyScalar(r0).add(off).normalize();
+      pts.push(dir.multiplyScalar(THREE.MathUtils.lerp(r0, r1, i / N)).add(from.center));
+    }
+    const last = pts.length - 1;
     const fArr = tangentToward(uB, f0, new THREE.Vector3());
-    const p1 = p0.clone().addScaledVector(f0, 16).addScaledVector(up0, -12);
-    const p2 = p3.clone().addScaledVector(fArr, -16).addScaledVector(to.upAt(uB, new THREE.Vector3()), -12);
-    const rail = new Rail(p0, p1, p2, p3, up0, to.center, to.sign);
-    const ramp = 14;
-    const tunnel = new WarpTunnel(rail, to.color, { radius: 3.4, neck: 1.4, ramp });
+    const p3 = to.worldPos(uB, alt, new THREE.Vector3());
+    pts.push(to.worldPos(along(14), 1.5, new THREE.Vector3()), to.worldPos(along(30), alt * 0.6, new THREE.Vector3()));
+    pts.push(p3.clone().addScaledVector(fArr, -10), p3);
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
+    const rail = new Rail(curve, up0, to.center, {
+      arrivalSign: to.sign,
+      roll: [first / (pts.length - 1), last / (pts.length - 1)],
+    });
+    const ramp = 30;
+    const tunnel = new WarpTunnel(rail, to.color.clone().lerp(WHITE_C, 0.45), { radius: 2.8, neck: 1.6, ramp: 10, gap: 14, speed: 140, hoops: 2, fade: [8, 40] });
     this.scene.add(tunnel.group);
+    const events: { at: number; fn: () => void }[] = [];
     this.transit = { kind: 'hole', rail, from, target: to, ramp, strafe: 0, dist: 0, speed: this.speed, startSpeed: this.speed,
-      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnel };
+      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnel, events };
+
+    // Punch-throughs: where the rail crosses the near face, and where it breaks out of the far one.
+    let inside = false;
+    const dIn = rail.distWhere((p) => from.locate(p) < 0);
+    const dOut = rail.distWhere((p) => (inside ||= from.locate(p) < 0) && to.locate(p) > 0);
+    const punch = (body: Body, big: boolean) => () => {
+      const u = new THREE.Vector3();
+      body.locate(this.pos, u);
+      const g = body.worldPos(u, 0.1, new THREE.Vector3());
+      const c = to.color;
+      // A ripple racing out across the face you've just broken, a spray of sparks, a kick of FOV.
+      this.blasts.ring(g, u, c, big ? 55 : 40, 0.9);
+      this.blasts.ring(g, u, 0xffffff, big ? 16 : 12, 0.35, 0.04);
+      this.particles.burst(g, c, big ? 120 : 70, 22, 0.7);
+      this.particles.burst(g, new THREE.Color(0xffffff), 30, 14, 0.35);
+      this.hud.flash('#ffffff', big ? 0.18 : 0.12, 0.2);
+      this.fovKick = big ? 16 : 10;
+      this.addShake(big ? 0.6 : 0.4);
+      this.bloomBoost = Math.max(this.bloomBoost, big ? 0.3 : 0.2);
+    };
+    if (dIn >= 0) events.push({ at: dIn, fn: punch(from, false) });
+    if (dOut >= 0) events.push({ at: dOut, fn: punch(to, true) });
+
     const g = from.worldPos(hole.u, 0.2, new THREE.Vector3());
-    this.blasts.ring(g, hole.u, to.color, 22, 0.8);
-    this.blasts.flash(this.pos, to.color, 10, 0.4);
-    this.particles.burst(this.pos, to.color, 80, 14, 0.8);
-    this.addShake(0.4);
-    this.bloomBoost = Math.max(this.bloomBoost, 0.4);
-    this.hud.message(to.inverted ? `down into ${to.name}` : `up to ${to.name}`, 1.5);
+    this.blasts.ring(g, hole.u, to.color, 14, 0.5);
+    this.particles.burst(this.pos, to.color, 60, 10, 0.6);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.3);
   }
 
   /**
@@ -975,7 +1089,7 @@ export class Game {
 
     const p1 = p0.clone().addScaledVector(f0, L * 0.6);
     const p2 = p3.clone().addScaledVector(fArr, -L * 0.75);
-    const rail = new Rail(p0, p1, p2, p3, uA, target.center);
+    const rail = Rail.bezier(p0, p1, p2, p3, uA, target.center);
 
     const tr: Transit = { kind: 'warp', rail, from: this.current, target, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed, endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [],
       tunnel: new WarpTunnel(rail, target.color, { radius: T.strafeRadius + 3, neck: 1.5, ramp: T.rampDist }) };
@@ -1029,11 +1143,12 @@ export class Game {
     const len = tr.rail.length;
     const inK = THREE.MathUtils.smoothstep(tr.dist, 0, tr.ramp);
     const outK = THREE.MathUtils.smoothstep(tr.dist, len - tr.ramp, len);
-    const cruise = tr.kind === 'warp' ? T.railSpeed : tr.startSpeed;
+    const cruise = tr.kind === 'warp' ? T.railSpeed : 72;
     const targetSpeed = THREE.MathUtils.lerp(THREE.MathUtils.lerp(tr.startSpeed, cruise, inK), tr.endSpeed, outK);
     tr.speed += (targetSpeed - tr.speed) * damp(4, dt);
     const railSpeed = tr.speed;
     tr.dist += railSpeed * dt;
+    while (tr.events?.length && tr.dist >= tr.events[0].at) tr.events.shift()!.fn();
     const fr = tr.rail.frameAt(tr.dist, this.frame);
     tr.tunnel.update(tr.dist, performance.now() / 1000);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
@@ -1131,6 +1246,11 @@ export class Game {
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
     this.field.enter(b, b.roster, this.playerView);
     this.tfx.hideCapture();
+    if (tr.kind === 'hole') {
+      // The punch-through already made the noise; just the name.
+      this.hud.message(b.name.toUpperCase());
+      return;
+    }
     // Captured: the band rings out across the surface.
     const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
     this.blasts.ring(g, this.u, b.color, 80, 1.6);
@@ -1140,7 +1260,7 @@ export class Game {
     this.particles.burst(this.pos, b.color, 90, 16);
     this.addShake(0.35);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
-    this.hud.message(tr.kind === 'hole' ? (b.inverted ? `inside ${b.shell?.name}: ${b.name}` : `back out on ${b.name}`) : `captured: ${b.name}`);
+    this.hud.message(`captured: ${b.name}`);
   }
 
   // ---------------------------------------------------------------- bullets
@@ -1614,7 +1734,8 @@ export class Game {
     if (this.ghost > 0) this.ghostCamera(look);
     this.camera.lookAt(look);
 
-    const fov = portraitFov(this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9, this.camera.aspect);
+    this.fovKick *= Math.exp(-3 * dt);
+    const fov = portraitFov((this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9) + this.fovKick, this.camera.aspect);
     this.camera.fov += (fov - this.camera.fov) * damp(3, dt);
     this.camera.updateProjectionMatrix();
   }
@@ -1691,7 +1812,7 @@ export class Game {
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: this.charge,
         windowText:
-          atHole ? `hole → ${hole.to.name} · skim low over it`
+          atHole ? `${hole.to.inverted ? '↓' : '↑'} ${hole.to.name}`
           : ls.state === 'ready' ? `warp gate → ${to} · fly through it`
           : ls.state === 'locked' ? (ls.link?.key && keyShielded(ls.link.key) ? `${to} locked · destroy the guards` : `${to} locked · bomb the key`)
           : '',
@@ -1700,8 +1821,8 @@ export class Game {
     } else {
       const tr = this.transit!;
       this.hud.update(dt, {
-        bodyName: `→ ${tr.target.name}`,
-        bodyInfo: tr.kind === 'hole' ? 'through the shell' : `transfer ${Math.round((tr.dist / tr.rail.length) * 100)}%`,
+        bodyName: `${tr.kind === 'hole' ? (tr.target.inverted ? '↓' : '↑') : '→'} ${tr.target.name}`,
+        bodyInfo: tr.kind === 'hole' ? '' : `transfer ${Math.round((tr.dist / tr.rail.length) * 100)}%`,
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: tr.dist / tr.rail.length,
