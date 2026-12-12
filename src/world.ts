@@ -26,16 +26,16 @@ export function createWorld() {
       tier: 2, gift: 'seek',
       roster: { count: 9, weights: { lancer: 3, spinner: 2, dasher: 2, minelayer: 1, leech: 1 } },
       features: { pylonClusters: 5, turrets: 12, depots: 6 } }),
-    new Body({ name: 'Crown', center: new THREE.Vector3(560, 240, -1250), radius: 76, gravity: 3.0, color: 0xff4a6a, detail: 6,
+    new Body({ name: 'Crown', center: new THREE.Vector3(894, 445, -1443), radius: 240, gravity: 3.0, color: 0xff4a6a, detail: 26,
       tier: 3,
-      // The goal: broad rings with dark gaps, visible far off from the start and looming larger as you get closer.
+      // The goal, a giant: broad rings with dark gaps, visible far off from the start and looming larger as you get closer.
       rings: { tilt: 0.9, heading: -0.4, dust: 1500, seed: 11, bands: [ // tilted to open toward Kettle
-        { inner: 1.45, outer: 1.85, hoops: 22, strength: 0.12 },
-        { inner: 1.95, outer: 2.45, hoops: 30, strength: 0.18 },
-        { inner: 2.55, outer: 2.7, hoops: 6, strength: 0.08 },
+        { inner: 1.3, outer: 1.6, hoops: 26, strength: 0.12 },
+        { inner: 1.67, outer: 2.0, hoops: 34, strength: 0.18 },
+        { inner: 2.06, outer: 2.15, hoops: 8, strength: 0.08 },
       ] },
-      roster: { count: 10, weights: { spinner: 2, dasher: 2, lancer: 2, leech: 2, minelayer: 2, splitter: 1 } },
-      features: { pylonClusters: 2, turrets: 12, depots: 4 } }),
+      roster: { count: 12, weights: { spinner: 2, dasher: 2, lancer: 2, leech: 2, minelayer: 2, splitter: 1 } },
+      features: { pylonClusters: 6, turrets: 30, depots: 10 } }),
   ];
   const by = Object.fromEntries(bodies.map((b) => [b.name, b]));
   const routes: [string, string][] = [
@@ -59,7 +59,7 @@ export function createWorld() {
   // is cleared away.
   const crown = by.Crown;
   const pole = windowAxis(crown, by.Vane).negate();
-  const angle = THREE.MathUtils.degToRad(42);
+  const angle = THREE.MathUtils.degToRad(22);
   const e1 = tangentToward(pole, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
   const spots = routes.map((_, i) => {
     const dir = e1.clone().applyAxisAngle(pole, (i / routes.length) * Math.PI * 2);
