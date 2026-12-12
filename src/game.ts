@@ -15,7 +15,6 @@ import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
-import { type Banner, Mission, type MissionView } from './mission';
 import { WarpTunnel } from './warptunnel';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
@@ -204,17 +203,6 @@ export class Game {
   /** Weapon types collected at least once this game: they stay in the drop pool everywhere. */
   private earned = new Set<Mod>();
   private pickups: Pickups;
-  private mission = new Mission();
-  private missionView: MissionView = (() => {
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const g = this;
-    return {
-      get body() { return g.current; },
-      get bodies() { return g.bodies; },
-      get bombs() { return g.bombs; },
-      get heading() { return g.transit?.target ?? null; },
-    };
-  })();
   private seekCd = 0;
   private seekSide = 1;
 
@@ -256,11 +244,6 @@ export class Game {
     };
     this.hud.message(`orbit: ${this.current.name}`);
     this.hud.ships(this.lives, CFG.ship.lives, 2.5);
-    this.announce(this.mission.start());
-  }
-
-  private announce(b: Banner | null) {
-    if (b) this.hud.mission(b.title, b.text);
   }
 
   /** Live view of the ship for enemies (getters so altitude is never stale). */
@@ -879,7 +862,6 @@ export class Game {
         this.particles.burst(at, hole.to.color, 200, 20, 1.2);
         this.addRumble(0.8);
         this.hud.message('the ground gives way · skim low over the hole', 2.5);
-        this.announce(this.mission.once('hatch', { title: 'a way in', text: `Something lies under ${this.current.name}’s crust. Skim the floor over the hole to drop through.` }));
       }
     }
     if (s.kind === 'key' && s.link) {
@@ -887,7 +869,6 @@ export class Game {
       this.buildBeacon();
       this.radar.setBody(this.current);
       this.hud.message(`route open → ${s.link.to.name}`, 2);
-      this.announce(this.mission.routeOpened(s.link, this.missionView));
     }
   }
 
@@ -1159,7 +1140,6 @@ export class Game {
     this.particles.burst(this.pos, b.color, 90, 16);
     this.addShake(0.35);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
-    this.announce(this.mission.arrived(b, this.missionView));
     this.hud.message(tr.kind === 'hole' ? (b.inverted ? `inside ${b.shell?.name}: ${b.name}` : `back out on ${b.name}`) : `captured: ${b.name}`);
   }
 
@@ -1392,8 +1372,6 @@ export class Game {
     this.field.enter(this.current, this.current.roster, this.playerView);
     this.hud.message(`orbit: ${this.current.name}`);
     this.hud.ships(this.lives, CFG.ship.lives, 2.5);
-    this.hud.clearMission();
-    this.announce(this.mission.start());
   }
 
   // ---------------------------------------------------------------- powerups
@@ -1700,8 +1678,6 @@ export class Game {
   }
 
   private updateHud(dt: number) {
-    const o = this.mission.objective(this.missionView);
-    this.hud.objective(o.goal, o.step);
     if (this.mode === 'surface') {
       const b = this.current;
       const ls = this.launchState();

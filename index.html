@@ -39,17 +39,6 @@
     .bar > div { height: 100%; background: #8ff; width: 0; }
     #charge > div { background: #ff6; }
     #window { color: #ff6; min-height: 1.4em; }
-    #objective { margin-top: 10px; max-width: 260px; text-transform: none; letter-spacing: 0.04em; }
-    #objective .goal { color: #ff6; text-transform: uppercase; letter-spacing: 0.08em; }
-    #objective .goal::before { content: 'mission · '; opacity: 0.6; }
-    #objective .step { color: #cff; margin-top: 2px; }
-    #objective .step:not(:empty)::before { content: '▸ '; color: #ff6; }
-    #objective.fresh .step { animation: blink 0.5s steps(2, end) 3; }
-    #mission { position: absolute; top: 15%; left: 50%; transform: translateX(-50%); width: min(560px, 86vw); text-align: center; opacity: 0; transition: opacity 0.5s; }
-    #mission.on { opacity: 1; }
-    #mission .title { color: #ff6; font-size: 13px; letter-spacing: 0.4em; text-transform: uppercase; text-shadow: 0 0 10px #ff6; }
-    #mission .text { color: #fff; font-size: 15px; line-height: 1.5; margin-top: 8px; letter-spacing: 0.04em; text-shadow: 0 0 10px #8ff; }
-    body.touch #mission { top: 22%; }
     #msg { position: absolute; top: 30%; width: 100%; text-align: center; font-size: 22px; color: #fff; text-shadow: 0 0 12px #8ff; opacity: 0; transition: opacity 0.25s; }
     #demo { display: none; position: absolute; top: 18px; width: 100%; text-align: center; font-size: 16px; color: #fff; letter-spacing: 0.4em; text-transform: uppercase; animation: blink 1.6s steps(2) infinite; }
     #demo .ap { position: relative; display: inline-block; }
@@ -98,7 +87,6 @@
       <div style="margin-top:8px">alt <span id="alt-val"></span></div>
       <div class="bar" style="width:140px"><div id="alt-bar"></div></div>
       <div id="routes" style="margin-top:10px"></div>
-      <div id="objective"><div class="goal"></div><div class="step"></div></div>
     </div>
     <div class="panel" id="tr">
       <div class="big" id="score">0</div>
@@ -117,7 +105,6 @@
     </div>
     <div id="demo"></div>
     <div id="msg"></div>
-    <div id="mission"><div class="title"></div><div class="text"></div></div>
   </div>
   <script type="module" src="/src/main.ts"></script>
 </body>
