@@ -384,7 +384,7 @@ class EnemyBullets {
         b.f.applyQuaternion(this.q);
       }
       b.alt += (b.altTarget - b.alt) * damp(5, dt);
-      moveAlong(b.u, b.f, b.speed * dt, body.radius + b.alt);
+      moveAlong(b.u, b.f, b.speed * dt, body.orbit(b.alt));
       body.worldPos(b.u, b.alt, b.pos);
     }
     for (const b of pending) {
@@ -497,9 +497,9 @@ export class EnemyField {
         e.mesh.rotation.y += dt * 2;
         e.mesh.rotation.x += dt * 1.3;
       } else if (e.kind.name !== 'spinner') {
-        orient(e.mesh, e.u, e.f);
+        orient(e.mesh, body.upAt(e.u, v1), e.f);
       } else if (e.age < dt * 1.5) {
-        orient(e.mesh, e.u, e.f);
+        orient(e.mesh, body.upAt(e.u, v1), e.f);
       }
       e.mesh.scale.setScalar(Math.min(1, e.age * 2));
 
@@ -589,7 +589,7 @@ export class EnemyField {
   /** Arc distance to the player along the surface. */
   arc(e: Enemy) {
     const c = THREE.MathUtils.clamp(e.u.dot(this.player.u), -1, 1);
-    return Math.acos(c) * (this.body!.radius + e.alt);
+    return Math.acos(c) * this.body!.orbit(e.alt);
   }
 
   inRange(e: Enemy) {
@@ -602,7 +602,7 @@ export class EnemyField {
   }
 
   move(e: Enemy, speed: number, dt: number) {
-    moveAlong(e.u, e.f, speed * dt, this.body!.radius + e.alt);
+    moveAlong(e.u, e.f, speed * dt, this.body!.orbit(e.alt));
   }
 
   /** Rotate a tangent direction at e.u by `angle` (positive = left). */
@@ -616,7 +616,7 @@ export class EnemyField {
       const a = ((k + 0.5) / n - 0.5) * 2.2 + (Math.random() - 0.5) * 0.4;
       const f = e.f.clone().applyAxisAngle(e.u, a + Math.PI / 2 * (k % 2 ? 1 : -1) * 0.5);
       const u = e.u.clone();
-      moveAlong(u, f.clone(), KINDS[kind].radius * 1.2, this.body!.radius + e.alt);
+      moveAlong(u, f.clone(), KINDS[kind].radius * 1.2, this.body!.orbit(e.alt));
       this.spawnAt(KINDS[kind], u, tangentToward(u, f, new THREE.Vector3()), e.alt, 0.35);
     }
   }
@@ -716,7 +716,7 @@ export class EnemyField {
     for (let k = 0; k < pack; k++) {
       // Pack members bunch up around the spawn point, all heading roughly the same way.
       const pu = u.clone();
-      if (k > 0) moveAlong(pu, tangentToward(pu, randomUnit(new THREE.Vector3()), new THREE.Vector3()), 2 + Math.random() * 6, body.radius + alt);
+      if (k > 0) moveAlong(pu, tangentToward(pu, randomUnit(new THREE.Vector3()), new THREE.Vector3()), 2 + Math.random() * 6, body.orbit(alt));
       this.spawnAt(kind, pu, tangentToward(pu, f, new THREE.Vector3()), alt);
     }
   }

@@ -88,7 +88,8 @@ export class Autopilot implements Controls {
 
   private flySurface(v: DemoView) {
     const b = v.body;
-    right.crossVectors(v.f, v.u).normalize();
+    // Right of the heading, by local up (which is -u inside a hollow).
+    right.crossVectors(v.f, b.upAt(v.u, rel)).normalize();
     this.altTarget = (b.altMin + b.altMax) * 0.5;
 
     const key = this.nearestKey(v);
@@ -103,7 +104,20 @@ export class Autopilot implements Controls {
 
     let steer = 0;
     let target: V3 | null = null; // ground target being attacked (not avoided)
-    if (leaving) {
+    const exit = b.inverted ? b.holes.find((h) => h.open) : undefined;
+    const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
+    if (exit && (!cache || this.time > DWELL * 2)) {
+      // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
+      steer = this.steerToward(v, this.dirTo(v, exit.u));
+      target = exit.u;
+      if (v.u.angleTo(exit.u) * b.radius < 35) this.altTarget = b.altMin;
+      this.intent = `out → ${exit.to.name}`;
+    } else if (cache) {
+      steer = this.attack(v, cache.u);
+      target = cache.u;
+      this.altTarget = b.altMin + 0.6;
+      this.intent = 'raiding cache';
+    } else if (leaving) {
       // Pick a route once, preferring new worlds and deeper ones, and head for its window.
       if (!this.route || !this.route.open) {
         const best = Math.max(...open.map(progress));
@@ -132,13 +146,13 @@ export class Autopilot implements Controls {
       this.intent = 'breaking shield';
     } else if (key && v.bombs > 0) {
       // Bombs land well ahead (further on light worlds): leave room to line up behind that lead.
-      ground.copy(v.bombImpact).sub(b.center).normalize();
+      b.locate(v.bombImpact, ground);
       steer = this.attack(v, key.u, ground.angleTo(v.u) * b.radius);
       target = key.u;
       // Fly over keys rather than round them, low enough for a short, accurate drop.
       this.altTarget = Math.min(b.altMax - 0.5, key.height + 2.5);
       // Compare along the surface: the predicted impact may be on the key's top, well above ground.
-      ground.copy(v.bombImpact).sub(b.center).normalize();
+      b.locate(v.bombImpact, ground);
       this.bomb = ground.angleTo(key.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = 'bombing key';
     } else if (key && v.bombs === 0 && this.nearestDepot(v)) {
@@ -151,7 +165,7 @@ export class Autopilot implements Controls {
     } else {
       // Fight: chase the nearest enemy, or just patrol forward.
       const e = this.nearest(v, v.enemies, 90);
-      if (e) steer = this.steerToward(v, this.dirTo(v, n.copy(e.pos).sub(b.center).normalize()));
+      if (e) { b.locate(e.pos, n); steer = this.steerToward(v, this.dirTo(v, n)); }
       this.intent = e ? 'engaging' : 'patrol';
     }
 
@@ -159,7 +173,8 @@ export class Autopilot implements Controls {
     if (!this.burning) {
       const p = this.nearest(v, v.pickups, 45);
       if (p) {
-        steer = this.steerToward(v, this.dirTo(v, n.copy(p.pos).sub(b.center).normalize()));
+        b.locate(p.pos, n);
+        steer = this.steerToward(v, this.dirTo(v, n));
         this.intent = 'pickup';
       }
     }
@@ -175,10 +190,14 @@ export class Autopilot implements Controls {
   }
 
   private nearestDepot(v: DemoView) {
+    return this.nearestOf(v, 'depot');
+  }
+
+  private nearestOf(v: DemoView, kind: Structure['kind']) {
     let best: { u: V3 } | null = null;
     let bestD = -2;
     for (const s of v.body.structures) {
-      if (s.kind !== 'depot' || !s.alive) continue;
+      if (s.kind !== kind || !s.alive) continue;
       const d = s.u.dot(v.u);
       if (d > bestD) { bestD = d; best = s; }
     }

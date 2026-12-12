@@ -79,9 +79,8 @@ export class Pickups {
   }
 
   spawn(body: Body, at: THREE.Vector3, kind: PickupKind, keep = false) {
-    const u = tmp.copy(at).sub(body.center);
-    const alt = THREE.MathUtils.clamp(u.length() - body.radius, body.altMin + 0.5, body.altMax);
-    u.normalize();
+    const u = tmp;
+    const alt = THREE.MathUtils.clamp(body.locate(at, u), body.altMin + 0.5, body.altMax);
     const info = PICKUP_INFO[kind];
     const mesh = wire(info.geo(), info.color, 0.2);
     this.scene.add(mesh);
@@ -116,7 +115,7 @@ export class Pickups {
           // Glide along the surface toward the player and match their altitude.
           tangentToward(p.u, tmp.copy(player.u), p.f);
           const pull = P.magnetSpeed * (1 - d / P.magnetRadius) + 4;
-          moveAlong(p.u, p.f, pull * dt, b.radius + p.alt);
+          moveAlong(p.u, p.f, pull * dt, b.orbit(p.alt));
           p.alt += (player.alt - p.alt) * damp(4, dt);
         }
       }

@@ -20,7 +20,8 @@ export class Rail {
   private up: THREE.Vector3[] = [];
   private cum: number[] = [];
 
-  constructor(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, upStart: THREE.Vector3, arrivalCenter: THREE.Vector3) {
+  /** `arrivalSign` is -1 when arriving inside a hollow, where up points at the centre. */
+  constructor(p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, upStart: THREE.Vector3, arrivalCenter: THREE.Vector3, arrivalSign = 1) {
     const curve = new THREE.CubicBezierCurve3(p0.clone(), p1.clone(), p2.clone(), p3.clone());
     let total = 0;
     let prevUp = upStart.clone();
@@ -35,7 +36,7 @@ export class Rail {
       prevUp = up.clone();
       // Roll (about the tangent) toward the arrival body's radial up, spread over most of the
       // rail. Rotating rather than lerping avoids flips when the two ups are nearly opposite.
-      radial.copy(p).sub(arrivalCenter);
+      radial.copy(p).sub(arrivalCenter).multiplyScalar(arrivalSign);
       radial.addScaledVector(tg, -radial.dot(tg)).normalize();
       const angle = Math.atan2(cross.crossVectors(up, radial).dot(tg), up.dot(radial));
       const w = THREE.MathUtils.smoothstep(t, 0.1, 0.97);

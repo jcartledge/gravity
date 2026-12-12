@@ -15,8 +15,11 @@ import { orient, tangentToward } from './sphere';
 //          turrets. Destroy the guards to drop the shield, then bomb the key to open the route.
 //  depot   low dome. Destroy it for bombs.
 //  flak    squat emplacement round key forts. Lobs orbs that burst into rings near you.
+//  hatch   sealed lid over a hole through the shell, tucked beside a pylon cluster. Shots bounce
+//          off; bomb it open, then fly low over the hole to drop through into the hollow inside.
+//  cache   crystal in a hollow. Shoot it open for a weapon of any kind.
 
-export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak';
+export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache';
 
 export interface Link {
   from: Body;
@@ -67,13 +70,19 @@ export const SPECS: Record<StructKind, Spec> = {
   key: { radius: 2.6, height: 7, hp: 2, score: 1000, shielded: true, bombDamage: 1 },
   depot: { radius: 2.0, height: 1.8, hp: 2, score: 100, shielded: false, bombDamage: 2 },
   flak: { radius: 2.0, height: 2.6, hp: 5, score: 250, shielded: false, bombDamage: 5 },
+  hatch: { radius: 3.2, height: 0.9, hp: 1, score: 500, shielded: true, bombDamage: 1 },
+  cache: { radius: 1.8, height: 3.6, hp: 5, score: 300, shielded: false, bombDamage: 5 },
 };
 
 export const COLORS = {
   turret: 0xff5a3c,
   depot: 0xffe066,
   flak: 0xff9a30,
+  cache: 0xffffff,
 };
+
+/** Radius of the opening a hatch covers. */
+export const HOLE_R = 3.4;
 
 export interface StructEvents {
   destroyed(s: Structure, at: THREE.Vector3): void;
@@ -165,6 +174,31 @@ function flakMesh() {
   return { g, head };
 }
 
+/** Octagonal lid with a lattice of bars, sitting nearly flush with the ground. */
+function hatchMesh(color: THREE.Color) {
+  const g = new THREE.Group();
+  g.add(wire(new THREE.CylinderGeometry(HOLE_R * 0.95, HOLE_R, 0.5, 8).translate(0, 0.25, 0), color, 0.12));
+  const bars: THREE.Vector3[] = [];
+  for (const k of [-0.5, 0, 0.5]) {
+    const w = HOLE_R * Math.sqrt(1 - k * k) * 0.9;
+    bars.push(new THREE.Vector3(-w, 0.55, k * HOLE_R), new THREE.Vector3(w, 0.55, k * HOLE_R));
+    bars.push(new THREE.Vector3(k * HOLE_R, 0.55, -w), new THREE.Vector3(k * HOLE_R, 0.55, w));
+  }
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(bars), new THREE.LineBasicMaterial({ color })));
+  return g;
+}
+
+/** A crystal on a low plinth; the crystal turns. */
+function cacheMesh(color: THREE.Color) {
+  const g = new THREE.Group();
+  g.add(wire(new THREE.CylinderGeometry(1.3, 1.8, 0.6, 6).translate(0, 0.3, 0), color, 0.08));
+  const head = new THREE.Group();
+  head.position.y = 2.2;
+  head.add(wire(new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.5, 1), COLORS.cache, 0.25));
+  g.add(head);
+  return { g, head };
+}
+
 function depotMesh() {
   return wire(new THREE.SphereGeometry(1.9, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), COLORS.depot, 0.12);
 }
@@ -210,6 +244,10 @@ export interface Features {
   pylonClusters: number;
   turrets: number;
   depots: number;
+  /** Crystal caches (hollows). */
+  caches?: number;
+  /** A sealed hatch down into the hollow, beside the first pylon cluster. */
+  hatch?: boolean;
 }
 
 /**
@@ -248,10 +286,12 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     else if (kind === 'key') ({ g: mesh, crown: head } = keyMesh(color!)), (base = color!.clone());
     else if (kind === 'depot') (mesh = depotMesh()), (base = new THREE.Color(COLORS.depot));
     else if (kind === 'flak') ({ g: mesh, head } = flakMesh()), (base = new THREE.Color(COLORS.flak));
+    else if (kind === 'hatch') (mesh = hatchMesh(color!)), (base = color!.clone());
+    else if (kind === 'cache') ({ g: mesh, head } = cacheMesh(color!)), (base = color!.clone());
     else (mesh = pylonMesh(height, color!)), (base = color!.clone());
     const f = tangentToward(u, randUnit(r), new THREE.Vector3());
-    mesh.position.copy(u).multiplyScalar(R);
-    orient(mesh, u, f);
+    mesh.position.copy(u).multiplyScalar(body.orbit(0));
+    orient(mesh, body.upAt(u, new THREE.Vector3()), f);
     body.group.add(mesh);
     const s: Structure = {
       id: nextId++, kind, u: u.clone(), f, radius: spec.radius, height, hp: spec.hp, alive: true,
@@ -287,7 +327,7 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
       key.guards.push(g);
       // Tether from the key's crown to the guard, in the key's local frame.
       // (body-local, then into the key mesh's frame; matrices aren't built yet at layout time)
-      const to = tu.clone().multiplyScalar(R + 1.6).sub(key.mesh.position).applyQuaternion(key.mesh.quaternion.clone().invert());
+      const to = tu.clone().multiplyScalar(body.orbit(1.6)).sub(key.mesh.position).applyQuaternion(key.mesh.quaternion.clone().invert());
       const tether = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 4.2, 0), to]),
         new THREE.LineBasicMaterial({ color: link.to.color, transparent: true, opacity: 0.5 }),
@@ -330,6 +370,11 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
   for (let c = 0; c < features.pylonClusters; c++) {
     const centre = tryPlace(() => randUnit(r), 14);
     if (!centre) continue;
+    // The hatch hides in the lee of the first cluster: just outside it, so there's room to dive in.
+    if (c === 0 && features.hatch) {
+      const u = tryPlace(() => offset(centre, 34 + r() * 6, R, r), HOLE_R + 6);
+      if (u) make('hatch', u, SPECS.hatch.height, body.color.clone().multiplyScalar(0.75));
+    }
     const n = 5 + Math.floor(r() * 5);
     for (let i = 0; i < n; i++) {
       const u = tryPlace(() => offset(centre, r() * 26, R, r), SPECS.pylon.radius);
@@ -346,6 +391,11 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     // Depots may sit in launch windows: handy to restock right before a burn.
     const u = tryPlace(() => randUnit(r), SPECS.depot.radius + 4, true);
     if (u) make('depot', u);
+  }
+
+  for (let i = 0; i < (features.caches ?? 0); i++) {
+    const u = tryPlace(() => randUnit(r), SPECS.cache.radius + 8);
+    if (u) make('cache', u, SPECS.cache.height, body.color);
   }
 
   body.structures = out;
@@ -375,6 +425,19 @@ export class StructureSystem {
           mat.opacity = 0.25 + 0.12 * Math.sin(t * 3) + 0.6 * h;
           mat.color.copy(s.base).lerp(WHITE, 0.7 * h);
           s.shield.scale.setScalar(1 + 0.05 * h);
+        }
+        continue;
+      }
+      if (s.kind === 'cache') {
+        s.head!.rotation.y = t * 1.5 + s.id;
+        continue;
+      }
+      if (s.kind === 'hatch') {
+        // Something stirs underneath: a thin wisp of vapour leaks out through the bars.
+        if (Math.random() < dt * 5) {
+          body.worldPos(s.u, 0.6, v2);
+          body.upAt(s.u, v3).multiplyScalar(2 + Math.random() * 2);
+          this.particles.emit(v2, v3, s.base, 1.4, 0.5);
         }
         continue;
       }
@@ -414,10 +477,7 @@ export class StructureSystem {
 
   /** Is world point `p` inside a structure's volume (plus margin)? */
   inside(body: Body, p: THREE.Vector3, margin = 0): Structure | null {
-    v1.copy(p).sub(body.center);
-    const r = v1.length();
-    const alt = r - body.radius;
-    v1.divideScalar(r);
+    const alt = body.locate(p, v1);
     for (const s of body.structures) {
       if (!s.alive || alt > s.height + margin) continue;
       const lim = (s.radius + margin) / body.radius;
@@ -449,9 +509,7 @@ export class StructureSystem {
 
   /** Shot splash: chips unshielded structures (bombs are still the only way through shields). */
   splash(body: Body, p: THREE.Vector3, radius: number) {
-    v1.copy(p).sub(body.center);
-    const alt = v1.length() - body.radius;
-    v1.normalize();
+    const alt = body.locate(p, v1);
     for (const s of body.structures) {
       if (!s.alive || SPECS[s.kind].shielded || alt > s.height + radius) continue;
       const arc = Math.acos(THREE.MathUtils.clamp(v1.dot(s.u), -1, 1)) * body.radius;
@@ -461,9 +519,7 @@ export class StructureSystem {
 
   /** Bomb blast at world point p. Damages structures whose footprint is within `radius` (horizontal). */
   blast(body: Body, p: THREE.Vector3, radius: number) {
-    v1.copy(p).sub(body.center);
-    const alt = v1.length() - body.radius;
-    v1.normalize();
+    const alt = body.locate(p, v1);
     for (const s of body.structures) {
       if (!s.alive || !SPECS[s.kind].bombDamage) continue;
       if (alt > s.height + radius) continue;

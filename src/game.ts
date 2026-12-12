@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Body } from './body';
+import type { Body, Hole } from './body';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -12,13 +12,13 @@ import { setupMouse } from './mouse';
 import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
 import { EnemyField } from './enemies';
-import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
+import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
-import { type Link, type Structure, StructureSystem, windowAxis, keyShielded } from './structures';
+import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R } from './structures';
 import { createWorld } from './world';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
@@ -66,8 +66,15 @@ interface Ring {
 }
 
 interface Transit {
+  /** A warp between worlds, or a drop through a hole in a shell. */
+  kind: 'warp' | 'hole';
   rail: Rail;
+  from: Body;
   target: Body;
+  /** Distance over which speed eases and the corridor opens and closes at each end. */
+  ramp: number;
+  /** Strafing room in the corridor (none down a hole). */
+  strafe: number;
   dist: number;
   speed: number;
   startSpeed: number;
@@ -296,6 +303,18 @@ export class Game {
     this.shake *= Math.exp(-5 * dt);
     this.rumble *= Math.exp(-1.8 * dt);
     for (const b of this.bodies) if (b.rings) spinRings(b.rings, dt);
+    // A world's shell turns to glass while you're inside it (or on your way through), so the rest of the
+    // system stays in view from the hollow.
+    const tr = this.transit;
+    const within = (b: Body) => this.current === b || (!!tr && (tr.target === b || tr.from === b));
+    for (const b of this.bodies) {
+      if (b.interior) b.setSolid(!within(b.interior));
+      const core = b.userData.core as THREE.Object3D | undefined;
+      if (core) {
+        core.rotation.y += dt * 0.15;
+        core.scale.setScalar(1 + 0.04 * Math.sin(this.rumbleT * 1.3));
+      }
+    }
     this.rumbleT += dt;
     this.bloomBoost *= Math.exp(-4 * dt);
     this.slowmo = Math.max(0, this.slowmo - dt);
@@ -351,9 +370,9 @@ export class Game {
     const inp = this.ctl;
     const S = CFG.ship;
 
-    turn(this.u, this.f, -inp.steer * S.turnRate * dt);
+    turn(this.u, this.f, -inp.steer * S.turnRate * dt * b.sign);
     this.speed += (S.speed - this.speed) * damp(S.speedLerp, dt);
-    moveAlong(this.u, this.f, this.speed * dt, b.radius + this.alt);
+    moveAlong(this.u, this.f, this.speed * dt, b.orbit(this.alt));
 
     // Launch windows: the cap of the body facing each linked body. Open once its key is destroyed.
     const win = this.launchState();
@@ -367,7 +386,7 @@ export class Game {
     if (this.alt < b.altMin) { this.alt = b.altMin; this.vAlt = Math.max(0, this.vAlt); }
     if (this.alt > b.altMax) { this.alt = b.altMax; this.vAlt = Math.min(0, this.vAlt); }
 
-    this.up.copy(this.u);
+    b.upAt(this.u, this.up);
     this.fwd.copy(this.f);
     b.worldPos(this.u, this.alt, this.pos);
 
@@ -403,13 +422,19 @@ export class Game {
       this.startTransit(launchTo);
       return;
     }
+    // Holes through the shell: skim the floor over an open one and you drop through.
+    const hole = this.nearestHole(b);
+    if (hole && this.alt < b.altMin + 2.2 && this.u.angleTo(hole.u) * b.radius < HOLE_R + 1) {
+      this.startDive(hole);
+      return;
+    }
 
     // Flying into structures hurts (pylons are walls you go round or over).
     if (this.invuln <= 0 && this.structs.inside(b, this.pos, 0.7)) this.hurt();
 
     // Bombs: drop with K, impact predicted on the ground.
     this.bombCd -= dt;
-    const bombVel = Bombs.launchVelocity(this.f, this.u, this.speed, tmp2);
+    const bombVel = Bombs.launchVelocity(this.f, this.up, this.speed, tmp2);
     if (this.bombCd <= 0 && this.bombs > 0 && inp.bomb) {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
@@ -471,7 +496,7 @@ export class Game {
     this.stranded = 0;
     this.supplyAmount = need - this.bombs;
     const u = this.u.clone(), f = this.f.clone();
-    moveAlong(u, f, CFG.bomb.supplyDist, b.radius);
+    moveAlong(u, f, CFG.bomb.supplyDist, b.orbit(0));
     const at = b.worldPos(u, (b.altMin + b.altMax) / 2, new THREE.Vector3());
     this.pickups.spawn(b, at, 'bomb', true);
     this.blasts.ring(b.worldPos(u, 0.2, new THREE.Vector3()), u, 0xffe066, 14, 0.8);
@@ -482,7 +507,7 @@ export class Game {
 
   private updatePointers() {
     const b = this.current;
-    const right = tmp3.crossVectors(this.f, this.u).normalize();
+    const right = tmp3.crossVectors(this.f, this.up).normalize();
     const list: Parameters<Hud['pointers']>[0] = [];
     for (const l of b.links) {
       const k = l.key;
@@ -496,6 +521,18 @@ export class Game {
         rot: bearing,
         color: `#${l.to.color.getHexString()}`,
         label: `key → ${l.to.name} ${Math.round(dist)}`,
+        ahead: Math.abs(bearing) < 0.12,
+      });
+    }
+    for (const h of b.holes) {
+      if (!h.open) continue;
+      const dir = tangentToward(this.u, h.u, tmp);
+      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
+      list.push({
+        x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
+        rot: bearing,
+        color: `#${h.to.color.getHexString()}`,
+        label: `${h.to.inverted ? 'down' : 'out'} → ${h.to.name} ${Math.round(this.u.angleTo(h.u) * b.radius)}`,
         ahead: Math.abs(bearing) < 0.12,
       });
     }
@@ -520,6 +557,7 @@ export class Game {
     this.routeGlows = [];
     this.gates = [];
     for (const link of this.current.links) this.buildWindow(link);
+    for (const h of this.current.holes) if (h.open) this.buildHole(this.current, h);
     this.beacon.position.copy(this.current.center);
     this.beacon.visible = this.mode === 'surface';
   }
@@ -588,6 +626,65 @@ export class Game {
     this.gates.push({ link, axis: axis.clone(), center, alt, r: R, hoop, glow });
   }
 
+  /**
+   * An open hole: a dark well in the floor with a swirl turning in it, in the colour of where it leads,
+   * and a thin beam so you can find it again.
+   */
+  private buildHole(b: Body, hole: Hole) {
+    if (b !== this.current) return;
+    const c = hole.to.color;
+    const add = <M extends THREE.Material>(m: M) => {
+      m.transparent = true;
+      m.blending = THREE.AdditiveBlending;
+      m.depthWrite = false;
+      return m;
+    };
+    const g = new THREE.Group();
+    g.position.copy(hole.u).multiplyScalar(b.orbit(0.12));
+    orient(g, b.upAt(hole.u, new THREE.Vector3()), tangentToward(hole.u, new THREE.Vector3(0, 1, 0), new THREE.Vector3()));
+    const well = new THREE.Mesh(new THREE.CircleGeometry(HOLE_R, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: c.clone().multiplyScalar(0.04), side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    g.add(well);
+    const loop = (r: number, n = 48) => new THREE.BufferGeometry().setFromPoints(
+      Array.from({ length: n }, (_, i) => new THREE.Vector3(Math.cos((i / n) * Math.PI * 2) * r, 0.05, Math.sin((i / n) * Math.PI * 2) * r)),
+    );
+    g.add(new THREE.LineLoop(loop(HOLE_R), add(new THREE.LineBasicMaterial({ color: c }))));
+    g.add(new THREE.LineLoop(loop(HOLE_R * 1.25), add(new THREE.LineBasicMaterial({ color: c, opacity: 0.35 }))));
+    const swirl = new THREE.Group();
+    const arms: THREE.Vector3[] = [];
+    for (let a = 0; a < 6; a++) {
+      for (let i = 0; i < 12; i++) {
+        const k0 = i / 12, k1 = (i + 1) / 12;
+        const at = (k: number) => {
+          const t = (a / 6) * Math.PI * 2 + k * 2.4;
+          const r = HOLE_R * (1 - k) * 0.95;
+          return new THREE.Vector3(Math.cos(t) * r, 0.08, Math.sin(t) * r);
+        };
+        arms.push(at(k0), at(k1));
+      }
+    }
+    swirl.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(arms), add(new THREE.LineBasicMaterial({ color: c, opacity: 0.8 }))));
+    g.add(swirl);
+    const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, b.altMax * 2.5, 0)]),
+      add(new THREE.LineBasicMaterial({ color: c, opacity: 0.4 })));
+    g.add(beam);
+    g.userData.swirl = swirl;
+    this.beacon.add(g);
+    hole.mesh = g;
+  }
+
+  /** The nearest open hole through this body's shell, if one's close. */
+  private nearestHole(b: Body) {
+    let best: Hole | null = null;
+    let bestDot = Math.cos(40 / b.radius);
+    for (const h of b.holes) {
+      if (!h.open) continue;
+      const d = this.u.dot(h.u);
+      if (d > bestDot) { bestDot = d; best = h; }
+    }
+    return best;
+  }
+
   private nearestGate() {
     let best: (typeof this.gates)[number] | null = null;
     let bestDot = -2;
@@ -601,6 +698,7 @@ export class Game {
   /** Gates turn to face you and throb. */
   private updateGates() {
     const t = performance.now() / 1000;
+    for (const h of this.current.holes) if (h.mesh) (h.mesh.userData.swirl as THREE.Object3D).rotation.y = -t * 1.6;
     for (const g of this.gates) {
       // Face the ship across the surface: normal is the horizontal direction from gate to ship.
       const n = tmp.copy(this.pos).sub(g.center);
@@ -652,8 +750,10 @@ export class Game {
 
   private explode(at: THREE.Vector3) {
     const R = CFG.bomb.radius;
-    const n = tmp3.copy(at).sub(this.current.center).normalize();
-    const ground = this.current.worldPos(n, 0.15, new THREE.Vector3());
+    const u = tmp;
+    this.current.locate(at, u);
+    const ground = this.current.worldPos(u, 0.15, new THREE.Vector3());
+    const n = this.current.upAt(u, tmp3);
     this.blasts.flash(at, 0xfff0b0, R * 3.2, 0.4);
     this.blasts.shell(at, COL.bomb, R, 0.45);
     this.blasts.ring(ground, n, COL.bomb, R * 2, 0.6);
@@ -679,8 +779,8 @@ export class Game {
   /** Staged blast for destroyed structures; keys get the full set-piece. */
   private structureBlast(s: Structure, at: THREE.Vector3) {
     const b = this.current;
-    const n = s.u;
-    const ground = b.worldPos(n, 0.2, new THREE.Vector3());
+    const n = b.upAt(s.u, new THREE.Vector3());
+    const ground = b.worldPos(s.u, 0.2, new THREE.Vector3());
     const near = Math.max(0, 1 - at.distanceTo(this.pos) / 120);
     if (s.kind === 'key') {
       const c = s.link ? s.link.to.color.getHex() : 0xffffff;
@@ -745,11 +845,24 @@ export class Game {
     if (s.kind === 'turret' || s.kind === 'flak') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
-    this.score += { turret: 150, depot: 100, key: 1000, flak: 250 }[s.kind];
+    this.score += { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300 }[s.kind];
     if (s.kind === 'depot') {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
       if (this.bombs > before) this.hud.message(`+${this.bombs - before} bombs`, 0.8);
+    }
+    if (s.kind === 'hatch') {
+      const hole = this.current.holes.find((h) => h.hatch === s);
+      if (hole) {
+        hole.open = true;
+        this.buildHole(this.current, hole);
+        const g = this.current.worldPos(s.u, 0.2, new THREE.Vector3());
+        this.blasts.pillar(g, s.u, hole.to.color, 120, 2.5, 1.2);
+        this.blasts.ring(g, s.u, hole.to.color, 30, 1);
+        this.particles.burst(at, hole.to.color, 200, 20, 1.2);
+        this.addRumble(0.8);
+        this.hud.message('the ground gives way · skim low over the hole', 2.5);
+      }
     }
     if (s.kind === 'key' && s.link) {
       s.link.open = true;
@@ -761,9 +874,9 @@ export class Game {
 
   // ---------------------------------------------------------------- transit
 
-  private startTransit(target: Body) {
+  /** Everything on the surface stops when you leave it, by warp or by hole. */
+  private leaveSurface(target: Body) {
     this.pickups.clear();
-    const T = CFG.transfer;
     this.charge = 0;
     this.mode = 'transit';
     this.hud.pointers([]);
@@ -774,6 +887,63 @@ export class Game {
     this.radar.setBody(target);
     this.tfx.hideCharge();
     this.lastWin = 'none';
+  }
+
+  /**
+   * Drop through a hole in the shell: a short, steep plunge down a narrow tube, rolling over on the way
+   * through, so you come out on the other face the right way up (the hollow's floor, or back on top).
+   */
+  private startDive(hole: Hole) {
+    const from = this.current;
+    const to = hole.to;
+    this.leaveSurface(to);
+    const p0 = this.pos.clone();
+    const up0 = this.up.clone();
+    const f0 = this.f.clone();
+    // Come out a little way on along your heading, straight through the shell from where you went in.
+    const axis = new THREE.Vector3().crossVectors(this.u, f0).normalize();
+    const { uB, alt } = this.clearArrival(to, this.u, axis, 40);
+    const p3 = to.worldPos(uB, alt, new THREE.Vector3());
+    const fArr = tangentToward(uB, f0, new THREE.Vector3());
+    const p1 = p0.clone().addScaledVector(f0, 16).addScaledVector(up0, -12);
+    const p2 = p3.clone().addScaledVector(fArr, -16).addScaledVector(to.upAt(uB, new THREE.Vector3()), -12);
+    const rail = new Rail(p0, p1, p2, p3, up0, to.center, to.sign);
+    const ramp = 14;
+    const tunnel = new WarpTunnel(rail, to.color, { radius: 3.4, neck: 1.4, ramp });
+    this.scene.add(tunnel.group);
+    this.transit = { kind: 'hole', rail, from, target: to, ramp, strafe: 0, dist: 0, speed: this.speed, startSpeed: this.speed,
+      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnel };
+    const g = from.worldPos(hole.u, 0.2, new THREE.Vector3());
+    this.blasts.ring(g, hole.u, to.color, 22, 0.8);
+    this.blasts.flash(this.pos, to.color, 10, 0.4);
+    this.particles.burst(this.pos, to.color, 80, 14, 0.8);
+    this.addShake(0.4);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.4);
+    this.hud.message(to.inverted ? `down into ${to.name}` : `up to ${to.name}`, 1.5);
+  }
+
+  /**
+   * Where to come out on `to`: surface direction `out` swung `ahead` units on about `axis` (the way you were heading), a
+   * third of the way up the band. If something stands there, try other headings round the spot.
+   */
+  private clearArrival(to: Body, out: THREE.Vector3, axis: THREE.Vector3, ahead: number) {
+    const probe = new THREE.Vector3();
+    const alt = THREE.MathUtils.lerp(to.altMin, to.altMax, 0.35);
+    let uB = new THREE.Vector3();
+    for (let i = 0; i < 12; i++) {
+      // 0, +30°, -30°, +60°, ...: nearest to straight ahead first.
+      const a = Math.ceil(i / 2) * (i % 2 ? 1 : -1) * (Math.PI / 6);
+      const ax = axis.clone().applyAxisAngle(out, a);
+      uB = out.clone().applyAxisAngle(ax, ahead / to.radius);
+      to.worldPos(uB, alt, probe);
+      if (!this.structs.inside(to, probe, 4)) break;
+    }
+    return { uB, alt };
+  }
+
+  private startTransit(target: Body) {
+    const T = CFG.transfer;
+    this.leaveSurface(target);
     // Burn: a flash and shockwave left behind as the ship slingshots off.
     this.blasts.flash(this.pos, target.color, 16, 0.5);
     this.blasts.shell(this.pos, target.color, 12, 0.6);
@@ -807,7 +977,7 @@ export class Game {
     const p2 = p3.clone().addScaledVector(fArr, -L * 0.75);
     const rail = new Rail(p0, p1, p2, p3, uA, target.center);
 
-    const tr: Transit = { rail, target, dist: 0, speed: this.speed, startSpeed: this.speed, endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [],
+    const tr: Transit = { kind: 'warp', rail, from: this.current, target, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed, endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [],
       tunnel: new WarpTunnel(rail, target.color, { radius: T.strafeRadius + 3, neck: 1.5, ramp: T.rampDist }) };
     this.scene.add(tr.tunnel.group);
 
@@ -857,9 +1027,9 @@ export class Game {
 
     // Speed eases from launch speed up to cruise, and back down to orbit speed on approach.
     const len = tr.rail.length;
-    const inK = THREE.MathUtils.smoothstep(tr.dist, 0, T.rampDist);
-    const outK = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist, len);
-    const cruise = T.railSpeed;
+    const inK = THREE.MathUtils.smoothstep(tr.dist, 0, tr.ramp);
+    const outK = THREE.MathUtils.smoothstep(tr.dist, len - tr.ramp, len);
+    const cruise = tr.kind === 'warp' ? T.railSpeed : tr.startSpeed;
     const targetSpeed = THREE.MathUtils.lerp(THREE.MathUtils.lerp(tr.startSpeed, cruise, inK), tr.endSpeed, outK);
     tr.speed += (targetSpeed - tr.speed) * damp(4, dt);
     const railSpeed = tr.speed;
@@ -875,10 +1045,9 @@ export class Game {
     tr.ox += tr.vx * dt;
     tr.oy += tr.vy * dt;
     // Corridor opens after launch and closes on approach so both ends meet the rail exactly.
-    const maxR = T.strafeRadius * Math.min(inK, 1 - outK);
+    const maxR = tr.strafe * Math.min(inK, 1 - outK);
     // Capture rings start closing well before the corridor does.
-    const capK = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist * 2.2, len);
-    this.tfx.capture(tr.target, this.pos, capK);
+    if (tr.kind === 'warp') this.tfx.capture(tr.target, this.pos, THREE.MathUtils.smoothstep(tr.dist, len - tr.ramp * 2.2, len));
     const r = Math.hypot(tr.ox, tr.oy);
     if (r > maxR) {
       const s = maxR / Math.max(r, 1e-6);
@@ -947,14 +1116,12 @@ export class Game {
     this.current = b;
     b.visited = true;
     this.mode = 'surface';
-    this.u.copy(this.pos).sub(b.center);
-    this.alt = THREE.MathUtils.clamp(this.u.length() - b.radius, b.altMin, b.altMax);
-    this.u.normalize();
+    this.alt = THREE.MathUtils.clamp(b.locate(this.pos, this.u), b.altMin, b.altMax);
     tangentToward(this.u, this.fwd, this.f);
     this.speed = tr.speed;
     // carry this frame's overshoot past the rail end so there's no stutter
-    moveAlong(this.u, this.f, Math.max(0, tr.dist - tr.rail.length), b.radius + this.alt);
-    this.vAlt = THREE.MathUtils.clamp(this.fwd.dot(this.u) * tr.speed, -CFG.ship.maxClimbSpeed, CFG.ship.maxClimbSpeed);
+    moveAlong(this.u, this.f, Math.max(0, tr.dist - tr.rail.length), b.orbit(this.alt));
+    this.vAlt = THREE.MathUtils.clamp(this.fwd.dot(b.upAt(this.u, tmp)) * tr.speed, -CFG.ship.maxClimbSpeed, CFG.ship.maxClimbSpeed);
     b.worldPos(this.u, this.alt, this.pos);
 
     this.buildBeacon();
@@ -973,7 +1140,7 @@ export class Game {
     this.particles.burst(this.pos, b.color, 90, 16);
     this.addShake(0.35);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
-    this.hud.message(`captured: ${b.name}`);
+    this.hud.message(tr.kind === 'hole' ? (b.inverted ? `inside ${b.shell?.name}: ${b.name}` : `back out on ${b.name}`) : `captured: ${b.name}`);
   }
 
   // ---------------------------------------------------------------- bullets
@@ -994,9 +1161,9 @@ export class Game {
       b.life -= dt;
       if (b.seek) this.home(b, dt);
       if (b.kind === 'surface') {
-        moveAlong(b.u, b.f, b.speed * dt, b.body.radius + b.alt);
+        moveAlong(b.u, b.f, b.speed * dt, b.body.orbit(b.alt));
         b.body.worldPos(b.u, b.alt, b.mesh.position);
-        orient(b.mesh, b.u, b.f);
+        orient(b.mesh, b.body.upAt(b.u, tmp3), b.f);
       } else {
         b.pos.addScaledVector(b.vel, dt);
         b.mesh.position.copy(b.pos);
@@ -1043,7 +1210,7 @@ export class Game {
       const ang = Math.acos(THREE.MathUtils.clamp(b.f.dot(want), -1, 1));
       const sgn = Math.sign(want.dot(tmp.crossVectors(b.u, b.f)));
       turn(b.u, b.f, sgn * Math.min(ang, b.seek * dt));
-      const tAlt = tmp2.distanceTo(b.body.center) - b.body.radius;
+      const tAlt = b.body.locate(tmp2);
       b.alt = THREE.MathUtils.clamp(b.alt + (tAlt - b.alt) * damp(5, dt), b.body.altMin * 0.5, b.body.altMax);
     } else {
       const dir = tmp.copy(b.vel).normalize();
@@ -1131,10 +1298,23 @@ export class Game {
     for (const b of this.bodies) this.scene.add(b.group);
     this.startU = world.startU;
     world.start.visited = true;
+    for (const b of this.bodies) if (b.inverted) this.buildCore(b);
     for (const b of this.bodies) b.applyDim(); // structures are in the groups now
     return world.start;
   }
   private startU = new THREE.Vector3(0, 1, 0);
+
+  /** Something dim turns slowly at the heart of a hollow, far overhead. */
+  private buildCore(b: Body) {
+    const core = new THREE.Group();
+    core.add(wire(new THREE.IcosahedronGeometry(9, 1), b.color, 0.05));
+    core.add(wire(new THREE.IcosahedronGeometry(5, 0), 0xffffff, 0.1));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: b.color, opacity: 0.5, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    glow.scale.setScalar(70);
+    core.add(glow);
+    b.group.add(core);
+    b.userData.core = core;
+  }
 
   private placeAtStart() {
     this.mode = 'surface';
@@ -1208,6 +1388,12 @@ export class Game {
   private drop(kind: string, at: THREE.Vector3) {
     if (this.mode !== 'surface') return;
     const b = this.current;
+    if (kind === 'cache') {
+      // Caches hold any weapon, found or not; a patch-up now and then if you're hurt.
+      const hurt = this.hull < CFG.ship.hull && Math.random() < 0.25;
+      this.pickups.spawn(b, at, hurt ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
+      return;
+    }
     if (kind === 'key' && b.gift) {
       // A world's keys always give up its weapon.
       this.pickups.spawn(b, at, b.gift);
@@ -1262,7 +1448,7 @@ export class Game {
       const bu = this.u.clone();
       const bf = this.f.clone();
       // sidestep the muzzle by rotating around f (positive side = right)
-      bu.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(bf, (side * 0.7) / (b.radius + this.alt)));
+      bu.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(bf, (side * 0.7) / b.orbit(this.alt)));
       orthonormalize(bu, bf);
       if (yaw) turn(bu, bf, yaw);
       const mods = this.mods();
@@ -1332,7 +1518,7 @@ export class Game {
       for (const e of this.field.enemies) consider(e.pos);
       const b = this.current;
       for (const s of b.structures) {
-        if (s.alive && (s.kind === 'turret' || s.kind === 'depot' || s.kind === 'flak')) consider(b.worldPos(s.u, s.height * 0.5, tmp3));
+        if (s.alive && (s.kind === 'turret' || s.kind === 'depot' || s.kind === 'flak' || s.kind === 'cache')) consider(b.worldPos(s.u, s.height * 0.5, tmp3));
       }
     } else if (this.transit) {
       for (const r of this.transit.rocks) consider(r.pos);
@@ -1496,6 +1682,8 @@ export class Game {
       const b = this.current;
       const ls = this.launchState();
       const to = ls.link?.to.name ?? '';
+      const hole = this.nearestHole(b);
+      const atHole = hole && this.u.angleTo(hole.u) * b.radius < 25;
       this.hud.update(dt, {
         bodyName: b.name,
         bodyInfo: `g ${b.gravity.toFixed(1)} · band ${b.altMin.toFixed(0)}–${b.altMax.toFixed(0)}`,
@@ -1503,7 +1691,8 @@ export class Game {
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: this.charge,
         windowText:
-          ls.state === 'ready' ? `warp gate → ${to} · fly through it`
+          atHole ? `hole → ${hole.to.name} · skim low over it`
+          : ls.state === 'ready' ? `warp gate → ${to} · fly through it`
           : ls.state === 'locked' ? (ls.link?.key && keyShielded(ls.link.key) ? `${to} locked · destroy the guards` : `${to} locked · bomb the key`)
           : '',
         ...this.hudCommon(),
@@ -1512,7 +1701,7 @@ export class Game {
       const tr = this.transit!;
       this.hud.update(dt, {
         bodyName: `→ ${tr.target.name}`,
-        bodyInfo: `transfer ${Math.round((tr.dist / tr.rail.length) * 100)}%`,
+        bodyInfo: tr.kind === 'hole' ? 'through the shell' : `transfer ${Math.round((tr.dist / tr.rail.length) * 100)}%`,
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: tr.dist / tr.rail.length,

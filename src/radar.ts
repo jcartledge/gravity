@@ -160,20 +160,25 @@ export class Radar {
 
   /** Far-side dimming: brightness from how much a radar-space point faces the camera. */
   private dim(u: THREE.Vector3) {
-    const d = this.v.copy(u).applyQuaternion(this.q).dot(VIEW);
+    // Seen from inside a hollow, the near side is the far face of the globe.
+    const d = this.v.copy(u).applyQuaternion(this.q).dot(VIEW) * (this.body?.sign ?? 1);
     return d > -0.15 ? 1 : 0.28;
   }
 
   update(dt: number, player: { u: THREE.Vector3; f: THREE.Vector3; alt: number } | null, enemies: RadarBlip[], items: (RadarBlip & { kind: PickupKind })[] = []) {
     const body = this.body;
     if (!body) return;
-    const altK = ALT_SCALE / body.radius;
+    // Altitude stalks point up: inward on a hollow.
+    const altK = (ALT_SCALE / body.radius) * body.sign;
 
     if (player) {
       // Rotate so the player's surface point faces the camera (centre of the globe's disc)
       // and their heading points up-screen.
-      const right = this.w.crossVectors(player.f, player.u).normalize();
-      this.m.makeBasis(right, player.f, player.u).invert();
+      // In a hollow, look from the centre out through the globe to your spot on the far face, so left
+      // and right match the view.
+      const up = this.v.copy(player.u).multiplyScalar(body.sign);
+      const right = this.w.crossVectors(player.f, up).normalize();
+      this.m.makeBasis(right, player.f, up).invert();
       this.qTarget.setFromRotationMatrix(this.m2.multiplyMatrices(SCREEN, this.m));
       this.q.slerp(this.qTarget, 1 - Math.exp(-12 * dt));
     } else {
@@ -189,6 +194,7 @@ export class Radar {
       if (s.kind === 'key') this.big.add(s.u, 0.32, s.base, d);
       else if (s.kind === 'turret' || s.kind === 'flak') this.small.add(s.u, 0.02, COL.turret, d, false);
       else if (s.kind === 'depot') this.small.add(s.u, 0.02, COL.depot, d, false);
+      else if (s.kind === 'cache') this.small.add(s.u, 0.02, s.base, d, false);
       else this.tiny.add(s.u, 0.01, COL.pylon, d, false);
     }
     for (const e of enemies) this.units.add(e.u, e.alt * altK, COL.enemy, this.dim(e.u));

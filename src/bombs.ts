@@ -117,7 +117,8 @@ export class Bombs {
       n.applyAxisAngle(axis, ang);
       vt.applyAxisAngle(axis, ang);
     }
-    vr -= body.gravity * CFG.bomb.gravity * dt;
+    // Gravity pulls toward the floor: inward on a world, outward inside a hollow.
+    vr -= (body.inverted ? -1 : 1) * body.gravity * CFG.bomb.gravity * dt;
     pos.copy(n).multiplyScalar(r + vr * dt).add(body.center);
     vel.copy(vt).addScaledVector(n, vr);
   }
@@ -135,13 +136,13 @@ export class Bombs {
     for (; step < maxSteps; step++) {
       Bombs.step(body, p, v, dt);
       if (step % 4 === 0) samples.push(p.clone());
-      if (p.distanceTo(body.center) <= body.radius || inside(p)) break;
+      if (body.locate(p) <= 0 || inside(p)) break;
     }
     this.impact.copy(p);
     // Ground point under the impact.
-    n.copy(p).sub(body.center).normalize();
-    this.marker.position.copy(n).multiplyScalar(body.radius + 0.25).add(body.center);
-    orient(this.marker, n, tangentToward(n, vel, v));
+    body.locate(p, n);
+    body.worldPos(n, 0.25, this.marker.position);
+    orient(this.marker, body.upAt(n, axis), tangentToward(n, vel, v));
     this.sight.rotation.y = performance.now() * 0.0006;
     const N = Bombs.ARC_POINTS;
     for (let i = 0; i < N; i++) {
@@ -160,7 +161,7 @@ export class Bombs {
       b.mesh.rotation.x += dt * 9;
       b.mesh.rotation.y += dt * 6;
       if (Math.random() < 0.6) this.particles.emit(b.pos, v.set(0, 0, 0), COLOR.clone().multiplyScalar(0.4), 0.25, 0);
-      if (b.pos.distanceTo(body.center) <= body.radius + 0.2 || inside(b.pos)) {
+      if (body.locate(b.pos) <= 0.2 || inside(b.pos)) {
         this.scene.remove(b.mesh);
         this.list.splice(i, 1);
         explode(b.pos);

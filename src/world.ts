@@ -20,7 +20,7 @@ export function createWorld() {
       tier: 1, gift: 'blast',
       // the minefield: mines, bursting orbs, things that split
       roster: { count: 8, weights: { minelayer: 3, splitter: 3, drone: 2, lancer: 1 } },
-      features: { pylonClusters: 6, turrets: 8, depots: 7 } }),
+      features: { pylonClusters: 6, turrets: 8, depots: 7, hatch: true } }),
     new Body({ name: 'Vane', center: new THREE.Vector3(40, -80, -950), radius: 100, gravity: 1.5, color: 0x5ad0ff, detail: 10,
       tier: 2, gift: 'seek',
       roster: { count: 9, weights: { lancer: 3, spinner: 2, dasher: 2, minelayer: 1, leech: 1 } },
@@ -52,5 +52,23 @@ export function createWorld() {
     const neighbours = bodies.filter((o) => o !== b && (o.links.some((l) => l.to === b) || b.links.some((l) => l.to === o)));
     populate(b, neighbours, b.features, b === start ? [startU] : []);
   }
+
+  // Mire is hollow. A hatch on the surface (see populate) seals a hole through the shell; under
+  // it, the inside face of the shell is a world of its own, with caches worth the detour.
+  const mire = by.Mire;
+  const hatch = mire.structures.find((s) => s.kind === 'hatch');
+  if (!hatch) return { bodies, start, startU };
+  const hollow = new Body({ name: 'Hollow', center: mire.center, radius: 128, gravity: 1.1, color: 0xff7ae0, detail: 9,
+    tier: 2, inverted: true,
+    roster: { count: 5, weights: { leech: 2, drone: 2, spinner: 1 } },
+    features: { pylonClusters: 3, turrets: 7, depots: 3, caches: 6 } });
+  mire.interior = hollow;
+  hollow.shell = mire;
+  // The way back out is right under the hatch, so you surface where you went in.
+  const exit = hatch.u.clone();
+  mire.holes.push({ u: hatch.u.clone(), to: hollow, open: false, hatch });
+  hollow.holes.push({ u: exit, to: mire, open: true });
+  populate(hollow, [], hollow.features, [exit]);
+  bodies.push(hollow);
   return { bodies, start, startU };
 }

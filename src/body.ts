@@ -20,6 +20,23 @@ export interface BodyDef {
   /** Weapon type this world introduces: it joins the drop pool here, and its keys always drop it. */
   gift?: Mod;
   rings?: RingDef;
+  /**
+   * The inside of another body: you fly on the inner face of its shell. "Up" points at the centre,
+   * gravity pulls outward, and the far side of the shell hangs overhead.
+   */
+  inverted?: boolean;
+}
+
+/**
+ * A way through a body's shell. Fly low over an open one and you drop through to `to` (the
+ * hollow inside, or back out). A hatch keeps it sealed until it's bombed.
+ */
+export interface Hole {
+  u: THREE.Vector3;
+  to: Body;
+  open: boolean;
+  hatch?: Structure;
+  mesh?: THREE.Group;
 }
 
 /** A spheroid with its own gravity well and altitude band. */
@@ -35,6 +52,14 @@ export class Body {
   readonly tier: number;
   readonly gift?: Mod;
   readonly rings: THREE.Object3D | null = null;
+  readonly inverted: boolean;
+  /** An inverted body's outer world, and a world's hollow interior. */
+  shell: Body | null = null;
+  interior: Body | null = null;
+  holes: Hole[] = [];
+  /** Per-game decoration and state hung on the body by the game. */
+  readonly userData: Record<string, unknown> = {};
+  private fill: THREE.Object3D | null = null;
   links: Link[] = [];
   /** Been here this game: routes to it stop glowing, and it lights up to full brightness. */
   private _visited = false;
@@ -49,7 +74,8 @@ export class Body {
    * ceiling dots, rings, structures) from a remembered base. Call again after adding meshes to the group.
    */
   applyDim() {
-    const k = this._visited ? 1 : 0.32; // linear: looks roughly 60% as bright
+    // linear: unvisited looks roughly 60% as bright; seen from the hollow inside, the shell recedes further
+    const k = (this._visited ? 1 : 0.32) * (this.glass ? 0.22 : 1);
     this.group.traverse((o) => {
       const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
       if (!mat) return;
@@ -72,10 +98,15 @@ export class Body {
     this.features = def.features;
     this.tier = def.tier;
     this.gift = def.gift;
+    this.inverted = !!def.inverted;
     this.color = new THREE.Color(def.color);
     this.group.position.copy(this.center);
 
-    this.group.add(wire(new THREE.IcosahedronGeometry(this.radius, def.detail), def.color, 0.025));
+    const shell = wire(new THREE.IcosahedronGeometry(this.radius, def.detail), def.color, 0.025);
+    // An interior's floor is lines only, so the whole system stays in view through it.
+    this.fill = shell.children[0];
+    if (this.inverted) this.fill.visible = false;
+    this.group.add(shell);
     this.group.add(this.ceilingPoints());
     if (def.rings) {
       this.rings = buildRings(this.radius, this.color, def.rings);
@@ -86,14 +117,48 @@ export class Body {
   get altMin() { return CFG.band.min; }
   get altMax() { return CFG.band.base + CFG.band.scale / this.gravity; }
 
-  worldPos(u: THREE.Vector3, alt: number, out: THREE.Vector3) {
-    return out.copy(u).multiplyScalar(this.radius + alt).add(this.center);
+  /**
+   * Positions on a body are a unit direction `u` from its centre plus an altitude. On an inverted body
+   * `u` still points outward (so all the sphere maths — headings, aiming, distances — is the same), but
+   * altitude is measured inward from the shell and "up" is -u. `sign` is that flip.
+   */
+  get sign() { return this.inverted ? -1 : 1; }
+
+  /** Distance from the centre at altitude `alt`. */
+  orbit(alt: number) {
+    return this.inverted ? this.radius - alt : this.radius + alt;
   }
+
+  worldPos(u: THREE.Vector3, alt: number, out: THREE.Vector3) {
+    return out.copy(u).multiplyScalar(this.orbit(alt)).add(this.center);
+  }
+
+  /** Local up at surface direction `u`. */
+  upAt(u: THREE.Vector3, out: THREE.Vector3) {
+    return out.copy(u).multiplyScalar(this.sign);
+  }
+
+  /** Altitude of world point `p`; writes its surface direction into `outU` if given. */
+  locate(p: THREE.Vector3, outU?: THREE.Vector3) {
+    const dx = p.x - this.center.x, dy = p.y - this.center.y, dz = p.z - this.center.z;
+    const r = Math.hypot(dx, dy, dz) || 1e-6;
+    if (outU) outU.set(dx / r, dy / r, dz / r);
+    return this.inverted ? this.radius - r : r - this.radius;
+  }
+
+  /** The solid shell hides the hollow inside; it's lifted while you're in there or passing through. */
+  setSolid(on: boolean) {
+    if (!this.fill || this.inverted || this.fill.visible === on) return;
+    this.fill.visible = on;
+    this.glass = !on;
+    this.applyDim();
+  }
+  private glass = false;
 
   /** Faint dots marking the top of the altitude band. */
   private ceilingPoints() {
     const n = Math.round(900 * (this.radius / 40) ** 2);
-    const r = this.radius + this.altMax;
+    const r = this.orbit(this.altMax);
     const pos = new Float32Array(n * 3);
     const golden = Math.PI * (3 - Math.sqrt(5));
     for (let i = 0; i < n; i++) {
