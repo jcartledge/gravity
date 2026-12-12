@@ -9,6 +9,7 @@ import { Hud } from './hud';
 import { type Controls, Input } from './input';
 import { setupTouch } from './touch';
 import { setupMouse } from './mouse';
+import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh } from './meshes';
@@ -226,6 +227,8 @@ export class Game {
     this.radar.setBody(this.current);
     setupTouch(this.input);
     setupMouse(this.input);
+    setupGamepad(this.input);
+    this.input.onPad = (text) => this.hud.message(text, 2.5);
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
       if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen();
