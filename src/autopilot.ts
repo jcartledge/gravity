@@ -123,7 +123,12 @@ export class Autopilot implements Controls {
       const g = this.nearestGuard(v, key);
       steer = this.attack(v, g.u);
       target = g.u;
-      this.altTarget = b.altMin + 0.6;
+      // Low enough for auto-fire to hit only on the final run in; otherwise cruise above the fort's
+      // palisade so turning and extending don't plough through it.
+      // Stay low and weave between the palisade posts on the way in (climbing over them leaves no room to
+      // get back down before the guards); go high only while swinging out to line up the next run.
+      this.altTarget = this.extending ? Math.min(b.altMax - 0.5, b.altMax * 0.6 + 1.8) : b.altMin + 0.6;
+      this.weave = !this.extending;
       this.intent = 'breaking shield';
     } else if (key && v.bombs > 0) {
       // Bombs land well ahead (further on light worlds): leave room to line up behind that lead.
@@ -159,8 +164,11 @@ export class Autopilot implements Controls {
       }
     }
 
-    steer = this.avoidStructures(v, steer, target);
+    // Bullets first, then structures: a post is a certain hit, a bullet only a likely one, so structure
+    // avoidance gets the last word on steering and sets a height floor that dodging can't undercut.
     steer = this.dodge(v, steer);
+    steer = this.avoidStructures(v, steer, target);
+    this.weave = false;
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * 0.6, -1, 1);
@@ -243,28 +251,54 @@ export class Autopilot implements Controls {
   }
 
   private extending = false;
+  /** Prefer steering round structures to climbing over them (low attack runs). */
+  private weave = false;
 
   private steerToward(v: DemoView, dir: V3) {
     return Math.atan2(dir.dot(right), dir.dot(v.f)) * 2.5;
   }
 
-  /** Steer round anything tall ahead (or climb over it, if the band allows). */
+  /**
+   * Structures ahead: climb over what we can clear in time, steer round what we can't. Looks about
+   * 1.3 s ahead; the closer and more head-on a structure is, the harder it steers away.
+   */
   private avoidStructures(v: DemoView, steer: number, target: V3 | null) {
     const b = v.body;
+    const look = Math.max(30, v.speed * 1.3);
+    const climbRate = CFG.ship.maxClimbSpeed * 0.5; // what we can rely on gaining, allowing for accel
+    let push = 0;
+    let floor = -Infinity;
+    // On an attack run, anything beyond the target doesn't matter yet: we pull up after the pass.
+    let limit = look;
+    if (target) {
+      b.worldPos(target, 0, ground);
+      const ta = rel.copy(ground).sub(v.pos).dot(v.f);
+      if (ta > 0) limit = Math.min(look, ta - 1);
+    }
     for (const s of b.structures) {
       if (!s.alive || s.u === target) continue;
       b.worldPos(s.u, 0, ground);
       rel.copy(ground).sub(v.pos);
       const ahead = rel.dot(v.f);
-      if (ahead < 0 || ahead > 28) continue;
+      if (ahead < -s.radius || ahead > limit) continue;
       const side = rel.dot(right);
-      if (Math.abs(side) > s.radius + 3) continue;
-      if (s.height < v.alt - 1) continue;
-      if (s.height + 1.5 < b.altMax) {
-        this.altTarget = Math.max(this.altTarget, s.height + 1.5);
-      } else {
-        steer = side > 0 ? -1 : 1;
-      }
+      const clear = s.radius + 2.4;
+      if (Math.abs(side) > clear + 2) continue;
+      const over = s.height + 1.8; // altitude that clears it
+      if (v.alt > over - 0.6) continue;
+      const t = Math.max(0, ahead) / Math.max(v.speed, 1);
+      // Weaving: only climb for things too wide to steer round in time (the key fort's own key).
+      const climbable = over < b.altMax - 0.3 && (!this.weave || s.radius > 2.2);
+      if (climbable) floor = Math.max(floor, over);
+      if (climbable && over - v.alt < climbRate * t) continue; // we'll make it over
+      // Can't clear it in time (or at all): steer away, harder the closer and more head-on it is.
+      const urgency = (1 - Math.max(0, ahead) / look) * (1 - Math.min(1, Math.abs(side) / (clear + 2)));
+      const dir = Math.abs(side) > 0.3 ? -Math.sign(side) : steer >= 0 ? 1 : -1;
+      push += dir * (0.8 + 3 * urgency);
+    }
+    if (floor > -Infinity) this.altTarget = Math.max(this.altTarget, floor);
+    if (Math.abs(push) > 0.3) {
+      return steer * 0.25 + push;
     }
     return steer;
   }
