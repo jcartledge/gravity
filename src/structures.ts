@@ -18,8 +18,9 @@ import { orient, tangentToward } from './sphere';
 //  hatch   sealed lid over a hole through the shell, tucked beside a pylon cluster. Shots bounce
 //          off; bomb it open, then fly low over the hole to drop through into the hollow inside.
 //  cache   crystal in a hollow. Shoot it open for a weapon of any kind.
-//  socket  one of Crown's ring, one per route in the system. Dim until its route opens, then lit in
-//          that route's colour; shielded until every route is open. Bomb them all to finish.
+//  socket  one of Crown's ring, one per route in the system. Dormant and sealed until its route
+//          opens; then it lights in that route's colour and a few guard turrets rise round it,
+//          holding its dome up. Guards rebuild while it stands. Bomb them all to finish.
 
 export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache' | 'socket';
 
@@ -55,6 +56,11 @@ export interface Structure {
   /** Guard turret: the key it protects, and its tether line (a child of the key's mesh). */
   guardOf?: Structure;
   tether?: THREE.Object3D;
+  /** Socket: its route is open and its guards are up (it can be fought). Guard: seconds since it fell. */
+  live?: boolean;
+  down?: number;
+  /** Socket: its dome, kept so it can go back up when a guard rebuilds. */
+  dome?: THREE.Object3D;
 }
 
 interface Spec {
@@ -93,6 +99,8 @@ export interface StructEvents {
   shieldDown(key: Structure): void;
   /** Something struck a key's shield at `at` (on the dome), outward normal `n`. `k` 0..1: shot small, bomb 1. */
   shieldHit(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number): void;
+  /** A socket's fallen guard rose again (and its dome with it). */
+  rebuilt(guard: Structure): void;
 }
 
 const SHIELD_R = SPECS.key.height * 0.95;
@@ -105,7 +113,7 @@ export function keyShielded(s: Structure) {
 
 /** Bombs splash off: a key under guard, or a socket with its dome still up. */
 export function sealed(s: Structure) {
-  return s.kind === 'key' ? keyShielded(s) : s.kind === 'socket' && !!s.shield;
+  return (s.kind === 'key' || s.kind === 'socket') && !!s.shield;
 }
 
 const SOCKET_SHIELD_R = 4.4;
@@ -246,17 +254,45 @@ export function addSocket(body: Body, u: THREE.Vector3, link: Link): Structure {
   body.group.add(g);
   const s: Structure = {
     id: nextId++, kind: 'socket', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
-    mesh: g, mats: mats(g), base: link.to.color.clone(), flash: 0, cd: 0, burst: 0, head, link, shield,
+    mesh: g, mats: mats(g), base: link.to.color.clone(), flash: 0, cd: 0, burst: 0, head, link, shield, dome: shield, guards: [],
   };
   body.structures.push(s);
   return s;
 }
 
-/** Take a socket's dome down. */
-export function dropSocketShield(s: Structure) {
-  if (!s.shield) return;
-  s.mesh.remove(s.shield);
-  s.shield = undefined;
+/** Seconds a socket's fallen guard stays down before it rebuilds. */
+export const GUARD_REBUILD = 22;
+/** How far a socket's guards stand from it. */
+export const SOCKET_GUARD_R = 8;
+
+/** A socket's route has opened: wake it, and raise its guard turrets round it (tethered, like a key's). */
+export function wakeSocket(body: Body, s: Structure, count = 3) {
+  if (s.live) return;
+  s.live = true;
+  const e1 = tangentToward(s.u, s.f, new THREE.Vector3());
+  for (let i = 0; i < count; i++) {
+    const dir = e1.clone().applyAxisAngle(s.u, (i / count) * Math.PI * 2 + Math.PI / count);
+    const u = s.u.clone().applyAxisAngle(new THREE.Vector3().crossVectors(s.u, dir).normalize(), SOCKET_GUARD_R / body.radius);
+    const { g: mesh, head } = turretMesh();
+    const f = tangentToward(u, s.u, new THREE.Vector3());
+    mesh.position.copy(u).multiplyScalar(body.orbit(0));
+    orient(mesh, body.upAt(u, new THREE.Vector3()), f);
+    body.group.add(mesh);
+    const spec = SPECS.turret;
+    const g: Structure = {
+      id: nextId++, kind: 'turret', u, f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
+      mesh, mats: mats(mesh), base: new THREE.Color(COLORS.turret), flash: 0, cd: 1.5 + i * 0.5, burst: 0, head, guardOf: s, down: 0,
+    };
+    const to = u.clone().multiplyScalar(body.orbit(1.6)).sub(s.mesh.position).applyQuaternion(s.mesh.quaternion.clone().invert());
+    const tether = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 3.2, 0), to]),
+      new THREE.LineBasicMaterial({ color: s.link!.to.color, transparent: true, opacity: 0.5 }),
+    );
+    s.mesh.add(tether);
+    g.tether = tether;
+    s.guards!.push(g);
+    body.structures.push(g);
+  }
 }
 
 function depotMesh() {
@@ -476,8 +512,25 @@ export class StructureSystem {
       for (const m of s.mats) m.color.copy(col);
 
       if (s.kind === 'socket') {
-        // Dim until its route opens; lit, it turns. Bare (armed), it throbs.
-        const lit = !!s.link?.open;
+        for (const g of s.guards!) {
+          if (g.alive) continue;
+          g.down = (g.down ?? 0) + dt;
+          if (g.down < GUARD_REBUILD) continue;
+          g.alive = true;
+          g.down = 0;
+          g.hp = SPECS.turret.hp;
+          g.flash = 0.3;
+          body.group.add(g.mesh);
+          if (g.tether) s.mesh.add(g.tether);
+          if (!s.shield && s.dome) {
+            s.shield = s.dome;
+            s.mesh.add(s.dome);
+            s.shieldHit = 1;
+          }
+          this.events.rebuilt(g);
+        }
+        // Dormant until its route opens; lit, it turns. Bare, it throbs.
+        const lit = !!s.live;
         const armed = !s.shield;
         s.base.copy(s.link!.to.color).multiplyScalar(lit ? (armed ? 0.75 + 0.25 * Math.sin(t * 6 + s.id) : 1) : 0.2);
         s.head!.rotation.y = lit ? t * (armed ? 3 : 1.2) + s.id : 0;

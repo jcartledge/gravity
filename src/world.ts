@@ -26,7 +26,7 @@ export function createWorld() {
       tier: 2, gift: 'seek',
       roster: { count: 9, weights: { lancer: 3, spinner: 2, dasher: 2, minelayer: 1, leech: 1 } },
       features: { pylonClusters: 5, turrets: 12, depots: 6 } }),
-    new Body({ name: 'Crown', center: new THREE.Vector3(560, 240, -1250), radius: 60, gravity: 3.0, color: 0xff4a6a, detail: 6,
+    new Body({ name: 'Crown', center: new THREE.Vector3(560, 240, -1250), radius: 76, gravity: 3.0, color: 0xff4a6a, detail: 6,
       tier: 3,
       // The goal: broad rings with dark gaps, visible far off from the start and looming larger as you get closer.
       rings: { tilt: 0.9, heading: -0.4, dust: 1500, seed: 11, bands: [ // tilted to open toward Kettle
@@ -68,7 +68,7 @@ export function createWorld() {
   const arc = (a: THREE.Vector3, b: THREE.Vector3) => a.angleTo(b) * crown.radius;
   for (const s of crown.structures) {
     const inRing = Math.abs(s.u.angleTo(pole) - angle) * crown.radius < 7;
-    if (inRing || arc(s.u, pole) < 14 || spots.some((p) => arc(s.u, p) < 9)) {
+    if (inRing || arc(s.u, pole) < 14 || spots.some((p) => arc(s.u, p) < 14)) {
       s.alive = false;
       crown.group.remove(s.mesh);
     }

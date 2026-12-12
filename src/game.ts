@@ -18,7 +18,7 @@ import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
-import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, dropSocketShield } from './structures';
+import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, wakeSocket } from './structures';
 import { createWorld } from './world';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
@@ -239,6 +239,7 @@ export class Game {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
       shieldDown: (key) => this.onShieldDown(key),
       shieldHit: (key, at, n, k) => this.onShieldHit(key, at, n, k),
+      rebuilt: (g) => this.onGuardRebuilt(g),
     });
     this.bombSys = new Bombs(this.scene, this.particles);
     this.blasts = new Blasts(this.scene);
@@ -445,8 +446,7 @@ export class Game {
       this.startTransit(launchTo);
       return;
     }
-    const ring = b.ring;
-    if (ring && !ring.armed && this.bodies.every((o) => o.links.every((l) => l.open))) this.armRing(ring);
+    this.wakeSockets();
     if (this.finalGate && this.won <= 0) {
       const g = this.finalGate;
       const horiz = this.u.angleTo(g.axis) * b.radius;
@@ -530,7 +530,7 @@ export class Game {
     for (const l of b.links) if (!l.open && l.key?.alive) need = Math.min(need, l.key.hp);
     let short = !b.links.some((l) => l.open) && need !== Infinity && this.bombs < need;
     // Crown's bared ring needs bombs too, whatever routes are open: a few at a time once you're out.
-    const left = b.ring?.armed ? b.ring.sockets.filter((x) => x.alive && !x.shield).length : 0;
+    const left = b.ring ? b.ring.sockets.filter((x) => x.alive && x.live).length : 0;
     if (left && this.bombs === 0) { need = Math.min(3, left); short = true; }
     const trapped = short
       && !b.structures.some((s) => s.kind === 'depot' && s.alive)
@@ -584,8 +584,8 @@ export class Game {
     // Crown: the nearest few bared sockets, then the final gate.
     const ring = b.ring;
     const marks: { u: THREE.Vector3; color: THREE.Color }[] = [];
-    if (ring?.armed && !ring.cleared) {
-      const live = ring.sockets.filter((x) => x.alive && !x.shield).sort((p, q) => q.u.dot(this.u) - p.u.dot(this.u));
+    if (ring && !ring.cleared) {
+      const live = ring.sockets.filter((x) => x.alive && x.live).sort((p, q) => q.u.dot(this.u) - p.u.dot(this.u));
       for (const x of live.slice(0, 3)) marks.push({ u: x.u, color: x.link!.to.color });
     }
     if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C });
@@ -818,38 +818,45 @@ export class Game {
   }
 
   /**
-   * Every route is open: the ring's domes come down one after another round the circle, the ring
-   * flares, Crown goes on alert (more of everything), and you're stocked up for the bombing run.
+   * Crown's sockets wake as their routes open, wherever you are: lit, with guard turrets risen
+   * round them. Seen happen (on Crown), it flares. With every one awake, Crown goes on alert.
    */
-  private armRing(ring: SocketRing) {
-    ring.armed = true;
+  private wakeSockets() {
+    const crown = this.bodies.find((o) => o.ring);
+    const ring = crown?.ring;
+    if (!crown || !ring) return;
+    for (const s of ring.sockets) {
+      if (s.live || !s.link!.open) continue;
+      wakeSocket(crown, s);
+      if (crown !== this.current) continue;
+      const c = s.link!.to.color;
+      const g = crown.worldPos(s.u, 0.2, new THREE.Vector3());
+      const up = crown.upAt(s.u, new THREE.Vector3());
+      this.blasts.ring(g, up, c, 20, 0.7);
+      this.blasts.pillar(g, up, c, 40, 1.2, 0.6);
+      this.particles.burst(g, c, 60, 14, 0.7);
+      for (const t of s.guards!) this.particles.burst(crown.worldPos(t.u, 1, new THREE.Vector3()), c, 30, 8, 0.5);
+      this.addRumble(0.35);
+    }
+    if (!ring.armed && ring.sockets.every((x) => x.live)) {
+      ring.armed = true;
+      crown.roster.count += 6;
+      if (crown === this.current) {
+        (ring.line.material as THREE.LineBasicMaterial).opacity = 0.9;
+        this.hud.flash('#ff4a6a', 0.25, 0.8);
+        this.addRumble(1);
+        this.addShake(0.6);
+      }
+    }
+  }
+
+  /** A socket's guard rose again: its dome snaps back up. */
+  private onGuardRebuilt(g: Structure) {
     const b = this.current;
-    const lineMat = ring.line.material as THREE.LineBasicMaterial;
-    ring.sockets.forEach((s, i) => {
-      this.beats.push({ t: 0.5 + i * 0.16, fn: () => {
-        if (b !== this.current) { dropSocketShield(s); return; }
-        const c = s.link!.to.color;
-        const g = b.worldPos(s.u, 0.2, new THREE.Vector3());
-        const up = b.upAt(s.u, new THREE.Vector3());
-        dropSocketShield(s);
-        this.blasts.shell(b.worldPos(s.u, 2, new THREE.Vector3()), c, 7, 0.5);
-        this.blasts.ring(g, up, c, 14, 0.6);
-        this.blasts.pillar(g, up, c, 40, 1.2, 0.6);
-        this.particles.burst(g, c, 60, 14, 0.7);
-        this.addRumble(0.35);
-        lineMat.opacity = 0.9;
-      } });
-    });
-    this.beats.push({ t: 0.6 + ring.sockets.length * 0.16, fn: () => {
-      if (b !== this.current) return;
-      lineMat.opacity = 0.6;
-      b.roster.count += 6;
-      this.bombs = CFG.bomb.max;
-      this.hud.flash('#ff4a6a', 0.25, 0.8);
-      this.addRumble(1);
-      this.addShake(0.6);
-      this.bloomBoost = Math.max(this.bloomBoost, 0.5);
-    } });
+    const s = g.guardOf!;
+    const c = s.base;
+    this.particles.burst(b.worldPos(g.u, 1, new THREE.Vector3()), new THREE.Color(0xff5a3c), 40, 10, 0.6);
+    this.blasts.shell(b.worldPos(s.u, 1.8, new THREE.Vector3()), c, 5, 0.4);
   }
 
   /** The last socket's gone: the ring burns out and the final gate rises on the pole. */
@@ -1074,7 +1081,7 @@ export class Game {
     this.blasts.ring(b.worldPos(key.u, 0.2, new THREE.Vector3()), key.u, c, 30, 0.8);
     this.particles.burst(at, c, 120, 18, 0.9);
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
-    this.hud.message(`shield down → ${key.link?.to.name ?? ''} · bomb the key`, 1.8);
+    if (key.kind === 'key') this.hud.message(`shield down → ${key.link?.to.name ?? ''} · bomb the key`, 1.8);
   }
 
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {

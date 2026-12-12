@@ -107,10 +107,10 @@ export class Autopilot implements Controls {
     const exit = b.inverted ? b.holes.find((h) => h.open) : undefined;
     // A world with a hollow not yet seen: the demo goes and shows it off.
     const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
-    // Crown's ring, bared: the nearest socket still standing.
+    // Crown's ring: the nearest woken socket still standing.
     let ringTarget: Structure | null = null;
-    if (b.ring?.armed) {
-      for (const x of b.ring.sockets) if (x.alive && !x.shield && (!ringTarget || x.u.dot(v.u) > ringTarget.u.dot(v.u))) ringTarget = x;
+    if (b.ring) {
+      for (const x of b.ring.sockets) if (x.alive && x.live && (!ringTarget || x.u.dot(v.u) > ringTarget.u.dot(v.u))) ringTarget = x;
     }
     const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
     if (exit && (!cache || this.time > DWELL * 2)) {
@@ -130,6 +130,13 @@ export class Autopilot implements Controls {
       if (v.u.angleTo(b.ring.axis) * b.radius < 40) this.altTarget = b.altMax + 4;
       this.burning = true;
       this.intent = 'final gate';
+    } else if (ringTarget && ringTarget.shield) {
+      // Guarded: knock its turrets down, low, so auto-fire lands.
+      const g = this.nearestGuard(v, ringTarget);
+      steer = this.attack(v, g.u);
+      target = g.u;
+      this.altTarget = this.extending ? b.altMax * 0.6 : b.altMin + 0.6;
+      this.intent = 'breaking guard';
     } else if (ringTarget && v.bombs > 0) {
       steer = this.bombRun(v, ringTarget);
       target = ringTarget.u;

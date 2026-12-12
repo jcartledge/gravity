@@ -28,8 +28,9 @@ export interface BodyDef {
 }
 
 /**
- * Crown's ring: a socket for every route in the system, round a pole on its far side. Shielded
- * until every route is open (`armed`); bomb them all (`cleared`) and the final gate opens on the pole.
+ * Crown's ring: a socket for every route in the system, round a pole on its far side. Each wakes,
+ * guarded, as its route opens (`armed` once all have); bomb them all (`cleared`) and the final gate
+ * opens on the pole.
  */
 export interface SocketRing {
   axis: THREE.Vector3;
