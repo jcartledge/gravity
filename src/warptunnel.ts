@@ -46,19 +46,23 @@ export class WarpTunnel {
   private mats: THREE.ShaderMaterial[] = [];
 
   /** `gap` and `speed`: spacing of the light pulses running down the tube, and how fast they go. */
-  constructor(rail: Rail, color: THREE.ColorRepresentation, opts: { radius: number; neck: number; ramp: number; gap?: number; speed?: number; hoops?: number; fade?: [number, number] }) {
+  constructor(rail: Rail, color: THREE.ColorRepresentation, opts: { radius: number; neck: number; ramp: number; gap?: number; speed?: number; hoops?: number; fade?: [number, number];
+    /** Only this stretch of the rail, and pushed off it sideways by `offset(d)` (a branch of a fork). */
+    range?: [number, number]; offset?: (d: number) => number; }) {
     const len = rail.length;
     const fr = newFrame();
     const right = new THREE.Vector3();
     const SIDES = 12;
     const STEP = 4; // distance between cross-sections
-    const n = Math.max(2, Math.ceil(len / STEP));
+    const [d0, d1] = opts.range ?? [0, len];
+    const n = Math.max(2, Math.ceil((d1 - d0) / STEP));
     const rows: THREE.Vector3[][] = [];
     const dists: number[] = [];
     for (let i = 0; i <= n; i++) {
-      const d = (i / n) * len;
+      const d = d0 + (i / n) * (d1 - d0);
       rail.frameAt(d, fr);
       right.crossVectors(fr.tan, fr.up).normalize();
+      if (opts.offset) fr.pos.addScaledVector(right, opts.offset(d));
       // Narrow neck at the launch point (matching the planet's beam), flaring to full width,
       // and closing again on approach.
       const open = Math.min(THREE.MathUtils.smoothstep(d, 0, opts.ramp), 1 - THREE.MathUtils.smoothstep(d, len - opts.ramp, len));
