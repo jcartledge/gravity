@@ -18,8 +18,10 @@ import { orient, tangentToward } from './sphere';
 //  hatch   sealed lid over a hole through the shell, tucked beside a pylon cluster. Shots bounce
 //          off; bomb it open, then fly low over the hole to drop through into the hollow inside.
 //  cache   crystal in a hollow. Shoot it open for a weapon of any kind.
+//  socket  one of Crown's ring, one per route in the system. Dim until its route opens, then lit in
+//          that route's colour; shielded until every route is open. Bomb them all to finish.
 
-export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache';
+export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache' | 'socket';
 
 export interface Link {
   from: Body;
@@ -72,6 +74,7 @@ export const SPECS: Record<StructKind, Spec> = {
   flak: { radius: 2.0, height: 2.6, hp: 5, score: 250, shielded: false, bombDamage: 5 },
   hatch: { radius: 3.2, height: 0.9, hp: 1, score: 500, shielded: true, bombDamage: 1 },
   cache: { radius: 1.8, height: 3.6, hp: 5, score: 300, shielded: false, bombDamage: 5 },
+  socket: { radius: 2.2, height: 4.6, hp: 1, score: 1500, shielded: true, bombDamage: 1 },
 };
 
 export const COLORS = {
@@ -99,6 +102,16 @@ const SHIELD_Y = SPECS.key.height * 0.45;
 export function keyShielded(s: Structure) {
   return !!s.guards?.some((g) => g.alive);
 }
+
+/** Bombs splash off: a key under guard, or a socket with its dome still up. */
+export function sealed(s: Structure) {
+  return s.kind === 'key' ? keyShielded(s) : s.kind === 'socket' && !!s.shield;
+}
+
+const SOCKET_SHIELD_R = 4.4;
+const SOCKET_SHIELD_Y = 1.8;
+const domeR = (s: Structure) => (s.kind === 'socket' ? SOCKET_SHIELD_R : SHIELD_R);
+const domeY = (s: Structure) => (s.kind === 'socket' ? SOCKET_SHIELD_Y : SHIELD_Y);
 
 const WHITE = new THREE.Color(0xffffff);
 const v1 = new THREE.Vector3();
@@ -197,6 +210,53 @@ function cacheMesh(color: THREE.Color) {
   head.add(wire(new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.5, 1), COLORS.cache, 0.25));
   g.add(head);
   return { g, head };
+}
+
+/**
+ * Socket: a low collar in the colour of the world the route leaves from, and a tall crystal in the
+ * colour of where it goes, under a small dome. The collar is a LineLoop so the flash/lighting pass
+ * (which recolours LineSegments) leaves it alone.
+ */
+function socketMesh(fromColor: THREE.Color, toColor: THREE.Color) {
+  const g = new THREE.Group();
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i < 6; i++) pts.push(new THREE.Vector3(Math.cos((i / 6) * Math.PI * 2) * 2.4, 0.15, Math.sin((i / 6) * Math.PI * 2) * 2.4));
+  g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: fromColor })));
+  g.add(wire(new THREE.CylinderGeometry(1.3, 1.9, 0.8, 6).translate(0, 0.4, 0), toColor, 0.08));
+  const head = new THREE.Group();
+  head.position.y = 2.8;
+  head.add(wire(new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.8, 1), toColor, 0.2));
+  g.add(head);
+  const shield = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(SOCKET_SHIELD_R, 1),
+    new THREE.MeshBasicMaterial({ color: toColor, wireframe: true, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  shield.position.y = SOCKET_SHIELD_Y;
+  g.add(shield);
+  return { g, head, shield };
+}
+
+/** Put one of Crown's ring sockets at `u` for `link` (a route anywhere in the system). */
+export function addSocket(body: Body, u: THREE.Vector3, link: Link): Structure {
+  const spec = SPECS.socket;
+  const { g, head, shield } = socketMesh(link.from.color, link.to.color);
+  const f = tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  g.position.copy(u).multiplyScalar(body.orbit(0));
+  orient(g, body.upAt(u, new THREE.Vector3()), f);
+  body.group.add(g);
+  const s: Structure = {
+    id: nextId++, kind: 'socket', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
+    mesh: g, mats: mats(g), base: link.to.color.clone(), flash: 0, cd: 0, burst: 0, head, link, shield,
+  };
+  body.structures.push(s);
+  return s;
+}
+
+/** Take a socket's dome down. */
+export function dropSocketShield(s: Structure) {
+  if (!s.shield) return;
+  s.mesh.remove(s.shield);
+  s.shield = undefined;
 }
 
 function depotMesh() {
@@ -415,14 +475,26 @@ export class StructureSystem {
       const col = s.flash > 0 ? WHITE : s.base;
       for (const m of s.mats) m.color.copy(col);
 
-      if (s.kind === 'key') {
-        s.head!.rotation.y = t * 1.2;
+      if (s.kind === 'socket') {
+        // Dim until its route opens; lit, it turns. Bare (armed), it throbs.
+        const lit = !!s.link?.open;
+        const armed = !s.shield;
+        s.base.copy(s.link!.to.color).multiplyScalar(lit ? (armed ? 0.75 + 0.25 * Math.sin(t * 6 + s.id) : 1) : 0.2);
+        s.head!.rotation.y = lit ? t * (armed ? 3 : 1.2) + s.id : 0;
+        if (s.shield) {
+          const mat = (s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial;
+          mat.opacity = lit ? 0.3 : 0.1;
+        }
+      }
+      if (s.kind === 'key' || s.kind === 'socket') {
+        if (s.kind === 'key') s.head!.rotation.y = t * 1.2;
         if (s.shield) {
           // Idle shimmer, plus a flare and swell when it takes a hit: whiter, brighter, a touch bigger.
           const h = (s.shieldHit = Math.max(0, (s.shieldHit ?? 0) - dt * 4));
           const mat = (s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial;
           s.shield.rotation.y = -t * 0.4;
-          mat.opacity = 0.25 + 0.12 * Math.sin(t * 3) + 0.6 * h;
+          if (s.kind === 'key') mat.opacity = 0.25 + 0.12 * Math.sin(t * 3);
+          mat.opacity += 0.6 * h;
           mat.color.copy(s.base).lerp(WHITE, 0.7 * h);
           s.shield.scale.setScalar(1 + 0.05 * h);
         }
@@ -490,11 +562,12 @@ export class StructureSystem {
   bulletHit(body: Body, p: THREE.Vector3, damage = 1) {
     // Shield domes stop shots at their surface (they're far wider than the key's own footprint).
     for (const k of body.structures) {
-      if (k.kind !== 'key' || !k.alive || !k.shield) continue;
-      const c = body.worldPos(k.u, SHIELD_Y, v2);
-      if (p.distanceToSquared(c) > SHIELD_R * SHIELD_R) continue;
+      if ((k.kind !== 'key' && k.kind !== 'socket') || !k.alive || !k.shield) continue;
+      const c = body.worldPos(k.u, domeY(k), v2);
+      const R = domeR(k);
+      if (p.distanceToSquared(c) > R * R) continue;
       const n = v3.copy(p).sub(c).normalize();
-      this.hitShield(k, c.addScaledVector(n, SHIELD_R), n, 0.45);
+      this.hitShield(k, c.addScaledVector(n, R), n, 0.45);
       return true;
     }
     const s = this.inside(body, p, 0.3);
@@ -525,14 +598,14 @@ export class StructureSystem {
       if (alt > s.height + radius) continue;
       const arc = Math.acos(THREE.MathUtils.clamp(v1.dot(s.u), -1, 1)) * body.radius;
       if (arc >= radius + s.radius) continue;
-      if (s.kind === 'key' && keyShielded(s)) {
+      if (sealed(s)) {
         // Shield holds: the blast splashes off the dome.
         s.flash = 0.12;
-        const c = body.worldPos(s.u, SHIELD_Y, v2);
+        const c = body.worldPos(s.u, domeY(s), v2);
         const n = v3.copy(p).sub(c);
-        if (n.lengthSq() < 1e-6) n.copy(s.u);
+        if (n.lengthSq() < 1e-6) body.upAt(s.u, n);
         n.normalize();
-        this.hitShield(s, c.addScaledVector(n, SHIELD_R), n, 1);
+        this.hitShield(s, c.addScaledVector(n, domeR(s)), n, 1);
         this.particles.burst(body.worldPos(s.u, s.height * 0.6, new THREE.Vector3()), s.base, 30, 12, 0.5);
         continue;
       }

@@ -28,6 +28,21 @@ export interface BodyDef {
 }
 
 /**
+ * Crown's ring: a socket for every route in the system, round a pole on its far side. Shielded
+ * until every route is open (`armed`); bomb them all (`cleared`) and the final gate opens on the pole.
+ */
+export interface SocketRing {
+  axis: THREE.Vector3;
+  /** Angular radius of the ring round the axis. */
+  angle: number;
+  sockets: Structure[];
+  /** The ring drawn on the ground through the sockets. */
+  line: THREE.LineLoop;
+  armed: boolean;
+  cleared: boolean;
+}
+
+/**
  * A way through a body's shell. Fly low over an open one and you drop through to `to` (the
  * hollow inside, or back out). A hatch keeps it sealed until it's bombed.
  */
@@ -57,6 +72,7 @@ export class Body {
   shell: Body | null = null;
   interior: Body | null = null;
   holes: Hole[] = [];
+  ring: SocketRing | null = null;
   /** Per-game decoration and state hung on the body by the game. */
   readonly userData: Record<string, unknown> = {};
   private fill: THREE.Object3D | null = null;

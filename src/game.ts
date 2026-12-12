@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { Body, Hole } from './body';
+import type { Body, Hole, SocketRing } from './body';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -18,7 +18,7 @@ import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
-import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R } from './structures';
+import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, dropSocketShield } from './structures';
 import { createWorld } from './world';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
@@ -167,10 +167,18 @@ export class Game {
   private static readonly GHOST_RETURN = 0.75;
   /** Game over: float away and keep rising, no return. */
   private ghostFinal = false;
+  /** How long this out-of-body lasts, real seconds. */
+  private ghostLen = Game.GHOST;
   bloomBoost = 0;
   private tfx: TransferFx;
   /** Extra FOV punched in by a set-piece; eases back out. */
   private fovKick = 0;
+  /** Set-piece beats scheduled in game time. */
+  private beats: { t: number; fn: () => void }[] = [];
+  /** Crown's final gate, once the ring is cleared (on the pole, floating at the top of the band). */
+  private finalGate: { axis: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite } | null = null;
+  /** Counts down after flying through the final gate; the game starts over when it runs out. */
+  private won = 0;
   private hitTint = 0;
   /** Eased hull condition, 0..1, driving the ship's fade. */
   private shipCond = 1;
@@ -340,6 +348,17 @@ export class Game {
     this.seekCd -= dt;
     this.invuln -= dt;
 
+    for (let i = this.beats.length - 1; i >= 0; i--) {
+      const bt = this.beats[i];
+      bt.t -= dt;
+      if (bt.t <= 0) { this.beats.splice(i, 1); bt.fn(); }
+    }
+    if (this.won > 0) {
+      this.won -= this.realDt;
+      this.invuln = 1;
+      if (this.won <= 0) this.reset();
+    }
+
     if (this.gameOver > 0) {
       // Wreck is gone: hold the camera on the spot while the world carries on, then start over.
       this.gameOver -= this.realDt;
@@ -426,6 +445,23 @@ export class Game {
       this.startTransit(launchTo);
       return;
     }
+    const ring = b.ring;
+    if (ring && !ring.armed && this.bodies.every((o) => o.links.every((l) => l.open))) this.armRing(ring);
+    if (this.finalGate && this.won <= 0) {
+      const g = this.finalGate;
+      const horiz = this.u.angleTo(g.axis) * b.radius;
+      this.charge = Math.max(this.charge, THREE.MathUtils.clamp(1 - horiz / 45, 0, 1) * THREE.MathUtils.smoothstep(this.alt, g.alt - 6, g.alt - g.r * 0.5));
+      if (horiz < g.r + CFG.transfer.gateReach && Math.abs(this.alt - g.alt) < g.r) this.win();
+      // Turn to face you across the surface, like the warp gates, and spin.
+      const up = b.upAt(g.axis, tmp2);
+      const n = tmp.copy(this.pos).sub(b.worldPos(g.axis, g.alt, tmp3));
+      n.addScaledVector(up, -n.dot(up));
+      if (n.lengthSq() < 1e-6) n.copy(this.f);
+      n.normalize();
+      g.hoop.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(tmp3.crossVectors(up, n).normalize(), up, n));
+      g.hoop.rotateZ(performance.now() * 0.0012);
+      g.glow.material.opacity = 0.3 + 0.15 * Math.sin(performance.now() * 0.004);
+    }
     // Holes through the shell: skim the floor over an open one and you drop through.
     const hole = this.nearestHole(b);
     this.updateHoles(dt, hole);
@@ -492,7 +528,11 @@ export class Game {
     const b = this.current;
     let need = Infinity;
     for (const l of b.links) if (!l.open && l.key?.alive) need = Math.min(need, l.key.hp);
-    const trapped = !b.links.some((l) => l.open) && need !== Infinity && this.bombs < need
+    let short = !b.links.some((l) => l.open) && need !== Infinity && this.bombs < need;
+    // Crown's bared ring needs bombs too, whatever routes are open: a few at a time once you're out.
+    const left = b.ring?.armed ? b.ring.sockets.filter((x) => x.alive && !x.shield).length : 0;
+    if (left && this.bombs === 0) { need = Math.min(3, left); short = true; }
+    const trapped = short
       && !b.structures.some((s) => s.kind === 'depot' && s.alive)
       && !this.pickups.list.some((p) => p.kind === 'bomb')
       && !this.bombSys.active;
@@ -541,6 +581,25 @@ export class Game {
         ahead: Math.abs(bearing) < 0.12,
       });
     }
+    // Crown: the nearest few bared sockets, then the final gate.
+    const ring = b.ring;
+    const marks: { u: THREE.Vector3; color: THREE.Color }[] = [];
+    if (ring?.armed && !ring.cleared) {
+      const live = ring.sockets.filter((x) => x.alive && !x.shield).sort((p, q) => q.u.dot(this.u) - p.u.dot(this.u));
+      for (const x of live.slice(0, 3)) marks.push({ u: x.u, color: x.link!.to.color });
+    }
+    if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C });
+    for (const m of marks) {
+      const dir = tangentToward(this.u, m.u, tmp);
+      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
+      list.push({
+        x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
+        rot: bearing,
+        color: `#${m.color.getHexString()}`,
+        label: `${Math.round(this.u.angleTo(m.u) * b.radius)}`,
+        ahead: Math.abs(bearing) < 0.12,
+      });
+    }
     const sup = this.pickups.list.find((p) => p.kind === 'bomb');
     if (sup) {
       const dir = tangentToward(this.u, sup.u, tmp);
@@ -563,6 +622,8 @@ export class Game {
     this.gates = [];
     for (const link of this.current.links) this.buildWindow(link);
     for (const h of this.current.holes) if (h.open) this.buildHole(this.current, h);
+    this.finalGate = null;
+    if (this.current.ring?.cleared) this.buildFinalGate(this.current.ring);
     this.beacon.position.copy(this.current.center);
     this.beacon.visible = this.mode === 'surface';
   }
@@ -756,6 +817,112 @@ export class Game {
     return best;
   }
 
+  /**
+   * Every route is open: the ring's domes come down one after another round the circle, the ring
+   * flares, Crown goes on alert (more of everything), and you're stocked up for the bombing run.
+   */
+  private armRing(ring: SocketRing) {
+    ring.armed = true;
+    const b = this.current;
+    const lineMat = ring.line.material as THREE.LineBasicMaterial;
+    ring.sockets.forEach((s, i) => {
+      this.beats.push({ t: 0.5 + i * 0.16, fn: () => {
+        if (b !== this.current) { dropSocketShield(s); return; }
+        const c = s.link!.to.color;
+        const g = b.worldPos(s.u, 0.2, new THREE.Vector3());
+        const up = b.upAt(s.u, new THREE.Vector3());
+        dropSocketShield(s);
+        this.blasts.shell(b.worldPos(s.u, 2, new THREE.Vector3()), c, 7, 0.5);
+        this.blasts.ring(g, up, c, 14, 0.6);
+        this.blasts.pillar(g, up, c, 40, 1.2, 0.6);
+        this.particles.burst(g, c, 60, 14, 0.7);
+        this.addRumble(0.35);
+        lineMat.opacity = 0.9;
+      } });
+    });
+    this.beats.push({ t: 0.6 + ring.sockets.length * 0.16, fn: () => {
+      if (b !== this.current) return;
+      lineMat.opacity = 0.6;
+      b.roster.count += 6;
+      this.bombs = CFG.bomb.max;
+      this.hud.flash('#ff4a6a', 0.25, 0.8);
+      this.addRumble(1);
+      this.addShake(0.6);
+      this.bloomBoost = Math.max(this.bloomBoost, 0.5);
+    } });
+  }
+
+  /** The last socket's gone: the ring burns out and the final gate rises on the pole. */
+  private clearRing(ring: SocketRing) {
+    ring.cleared = true;
+    const b = this.current;
+    const g = b.worldPos(ring.axis, 0.2, new THREE.Vector3());
+    const up = b.upAt(ring.axis, new THREE.Vector3());
+    (ring.line.material as THREE.LineBasicMaterial).opacity = 0;
+    this.slowmo = 0.9;
+    this.addRumble(1.4);
+    this.beats.push({ t: 0.5, fn: () => {
+      this.blasts.flash(g, 0xffffff, 30, 0.6);
+      this.blasts.pillar(g, up, 0xffffff, 260, 3, 1.6);
+      this.blasts.pillar(g, up, b.color, 260, 6, 2.2);
+      for (let i = 0; i < 3; i++) this.blasts.ring(g, up, i === 1 ? 0xffffff : b.color, 40 + i * 30, 1.2 + i * 0.3, i * 0.15);
+      this.particles.burst(g, new THREE.Color(0xffffff), 200, 30, 1.4);
+      this.addShake(1);
+      this.bloomBoost = 0.7;
+      this.buildBeacon();
+    } });
+  }
+
+  private buildFinalGate(ring: SocketRing) {
+    const b = this.current;
+    const R = 3.4;
+    const alt = b.altMax - R * 0.5;
+    const add = <M extends THREE.Material>(m: M) => {
+      m.transparent = true;
+      m.blending = THREE.AdditiveBlending;
+      m.depthWrite = false;
+      return m;
+    };
+    const circle = (r: number, n = 64) => new THREE.BufferGeometry().setFromPoints(
+      Array.from({ length: n }, (_, i) => new THREE.Vector3(Math.cos((i / n) * Math.PI * 2) * r, Math.sin((i / n) * Math.PI * 2) * r, 0)),
+    );
+    const hoop = new THREE.Group();
+    hoop.add(new THREE.LineLoop(circle(R), add(new THREE.LineBasicMaterial({ color: 0xffffff }))));
+    hoop.add(new THREE.LineLoop(circle(R * 1.25), add(new THREE.LineBasicMaterial({ color: b.color }))));
+    hoop.add(new THREE.LineLoop(circle(R * 0.8), add(new THREE.LineBasicMaterial({ color: 0xffe066, opacity: 0.7 }))));
+    const ticks: THREE.Vector3[] = [];
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      ticks.push(new THREE.Vector3(Math.cos(a) * R * 1.3, Math.sin(a) * R * 1.3, 0), new THREE.Vector3(Math.cos(a) * R * 1.6, Math.sin(a) * R * 1.6, 0));
+    }
+    hoop.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(ticks), add(new THREE.LineBasicMaterial({ color: 0xffffff }))));
+    hoop.position.copy(ring.axis).multiplyScalar(b.orbit(alt));
+    const glow = new THREE.Sprite(add(new THREE.SpriteMaterial({ map: this.glowTex, color: 0xffffff, opacity: 0.4 })));
+    glow.position.copy(hoop.position);
+    glow.scale.setScalar(R * 5);
+    const beam = new THREE.Line(new THREE.BufferGeometry().setFromPoints([ring.axis.clone().multiplyScalar(b.orbit(0)), ring.axis.clone().multiplyScalar(b.orbit(b.altMax * 8))]),
+      add(new THREE.LineBasicMaterial({ color: 0xffffff, opacity: 0.6 })));
+    this.beacon.add(hoop, glow, beam);
+    this.finalGate = { axis: ring.axis.clone(), alt, r: R, hoop, glow };
+  }
+
+  /** Through the final gate: the stage is clear. Time all but stops and the camera lifts away. */
+  private win() {
+    this.won = 10;
+    this.ghost = this.ghostLen = 10;
+    this.ghostFinal = true;
+    this.score += 10000;
+    this.charge = 0;
+    this.tfx.hideCharge();
+    this.blasts.flash(this.pos, 0xffffff, 30, 0.8);
+    this.blasts.shell(this.pos, 0xffffff, 20, 1);
+    this.blasts.shell(this.pos, this.current.color, 34, 1.4, 0.1);
+    this.particles.burst(this.pos, new THREE.Color(0xffffff), 260, 30, 1.6);
+    this.hud.flash('#ffffff', 0.7, 1.2);
+    this.bloomBoost = 0.8;
+    this.hud.message('STAGE CLEAR', 9);
+  }
+
   private nearestGate() {
     let best: (typeof this.gates)[number] | null = null;
     let bestDot = -2;
@@ -915,7 +1082,7 @@ export class Game {
     if (s.kind === 'turret' || s.kind === 'flak') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
-    this.score += { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300 }[s.kind];
+    this.score += { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, socket: 1500 }[s.kind];
     if (s.kind === 'depot') {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
@@ -932,6 +1099,10 @@ export class Game {
         this.particles.burst(at, hole.to.color, 200, 20, 1.2);
         this.addRumble(0.8);
       }
+    }
+    if (s.kind === 'socket') {
+      const ring = this.current.ring;
+      if (ring && ring.sockets.every((x) => !x.alive)) this.clearRing(ring);
     }
     if (s.kind === 'key' && s.link) {
       s.link.open = true;
@@ -1395,14 +1566,14 @@ export class Game {
         this.hull = CFG.ship.hull;
         this.invuln = CFG.ship.respawnInvuln;
         this.hud.ships(this.lives, CFG.ship.lives, 2.2, this.lives);
-        this.ghost = Game.GHOST;
+        this.ghost = this.ghostLen = Game.GHOST;
         this.slowmo = 0;
       } else {
         this.hull = 0;
         this.charge = 0;
         this.tfx.hideCharge();
         this.gameOver = CFG.ship.gameOverTime;
-        this.ghost = CFG.ship.gameOverTime;
+        this.ghost = this.ghostLen = CFG.ship.gameOverTime;
         this.ghostFinal = true;
         this.slowmo = 0;
         this.hud.ships(0, CFG.ship.lives, CFG.ship.gameOverTime, 0, true);
@@ -1450,6 +1621,8 @@ export class Game {
   private reset() {
     this.ghost = 0;
     this.ghostFinal = false;
+    this.won = 0;
+    this.beats = [];
     if (this.transit) {
       const tr = this.transit;
       for (const r of tr.rocks) this.scene.remove(r.mesh);
@@ -1746,7 +1919,7 @@ export class Game {
    */
   private ghostCamera(look: THREE.Vector3) {
     const final = this.ghostFinal;
-    const G = final ? CFG.ship.gameOverTime : Game.GHOST, R = Game.GHOST_RETURN;
+    const G = this.ghostLen, R = Game.GHOST_RETURN;
     const t = G - this.ghost; // real seconds since death
     const out = final ? G : G - R;
     let w: number;

@@ -107,6 +107,11 @@ export class Autopilot implements Controls {
     const exit = b.inverted ? b.holes.find((h) => h.open) : undefined;
     // A world with a hollow not yet seen: the demo goes and shows it off.
     const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
+    // Crown's ring, bared: the nearest socket still standing.
+    let ringTarget: Structure | null = null;
+    if (b.ring?.armed) {
+      for (const x of b.ring.sockets) if (x.alive && !x.shield && (!ringTarget || x.u.dot(v.u) > ringTarget.u.dot(v.u))) ringTarget = x;
+    }
     const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
     if (exit && (!cache || this.time > DWELL * 2)) {
       // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
@@ -119,6 +124,27 @@ export class Autopilot implements Controls {
       target = cache.u;
       this.altTarget = b.altMin + 0.6;
       this.intent = 'raiding cache';
+    } else if (b.ring?.cleared) {
+      // Crown's ring is down: up into the final gate on the pole.
+      steer = this.steerToward(v, this.dirTo(v, b.ring.axis));
+      if (v.u.angleTo(b.ring.axis) * b.radius < 40) this.altTarget = b.altMax + 4;
+      this.burning = true;
+      this.intent = 'final gate';
+    } else if (ringTarget && v.bombs > 0) {
+      steer = this.bombRun(v, ringTarget);
+      target = ringTarget.u;
+      this.intent = 'bombing ring';
+    } else if (ringTarget && this.nearestDepot(v)) {
+      // Out of bombs with the ring bared: shoot a depot open (or wait on the supply drop if there's none).
+      const d = this.nearestDepot(v)!;
+      steer = this.attack(v, d.u);
+      target = d.u;
+      this.altTarget = b.altMin + 0.6;
+      this.intent = 'raiding depot';
+    } else if (ringTarget) {
+      const e = this.nearest(v, v.enemies, 90);
+      if (e) { b.locate(e.pos, n); steer = this.steerToward(v, this.dirTo(v, n)); }
+      this.intent = 'waiting on bombs';
     } else if (hollow && hollow.open) {
       // The hatch is open and what's under it hasn't been seen: line up and skim the floor over the hole.
       steer = this.attack(v, hollow.u);

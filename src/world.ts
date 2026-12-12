@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Body } from './body';
-import { populate } from './structures';
+import { addSocket, populate, windowAxis } from './structures';
+import { tangentToward } from './sphere';
 
 // The v0 system: five bodies and directed routes between them. Each route has its own warp key
 // on the departure body, so every jump (including the way back) has to be earned once.
@@ -52,6 +53,38 @@ export function createWorld() {
     const neighbours = bodies.filter((o) => o !== b && (o.links.some((l) => l.to === b) || b.links.some((l) => l.to === o)));
     populate(b, neighbours, b.features, b === start ? [startU] : []);
   }
+
+  // Crown's ring: a socket for every route, round a pole on the far side from where you arrive (the
+  // Vane window), well clear of the key fort there. Anything already standing on the ring or the pole
+  // is cleared away.
+  const crown = by.Crown;
+  const pole = windowAxis(crown, by.Vane).negate();
+  const angle = THREE.MathUtils.degToRad(42);
+  const e1 = tangentToward(pole, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  const spots = routes.map((_, i) => {
+    const dir = e1.clone().applyAxisAngle(pole, (i / routes.length) * Math.PI * 2);
+    return pole.clone().applyAxisAngle(new THREE.Vector3().crossVectors(pole, dir).normalize(), angle);
+  });
+  const arc = (a: THREE.Vector3, b: THREE.Vector3) => a.angleTo(b) * crown.radius;
+  for (const s of crown.structures) {
+    const inRing = Math.abs(s.u.angleTo(pole) - angle) * crown.radius < 7;
+    if (inRing || arc(s.u, pole) < 14 || spots.some((p) => arc(s.u, p) < 9)) {
+      s.alive = false;
+      crown.group.remove(s.mesh);
+    }
+  }
+  crown.structures = crown.structures.filter((s) => s.alive);
+  const links = bodies.flatMap((b) => b.links);
+  const loop: THREE.Vector3[] = [];
+  for (let i = 0; i < 160; i++) {
+    const dir = e1.clone().applyAxisAngle(pole, (i / 160) * Math.PI * 2);
+    const u = pole.clone().applyAxisAngle(new THREE.Vector3().crossVectors(pole, dir).normalize(), angle);
+    loop.push(u.multiplyScalar(crown.orbit(0.15)));
+  }
+  const line = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(loop),
+    new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
+  crown.group.add(line);
+  crown.ring = { axis: pole, angle, sockets: links.map((l, i) => addSocket(crown, spots[i], l)), line, armed: false, cleared: false };
 
   // Mire is hollow. A hatch on the surface (see populate) seals a hole through the shell; under
   // it, the inside face of the shell is a world of its own, with caches worth the detour.
