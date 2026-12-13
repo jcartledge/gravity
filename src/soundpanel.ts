@@ -31,6 +31,11 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
       camera.toggle();
       camSync();
     });
+    // Gamepad bumpers (see gamepad.ts).
+    addEventListener('gravity:camera', () => {
+      camera.toggle();
+      camSync();
+    });
     camSync();
   } else cam.remove();
   const sync = () => {
