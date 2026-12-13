@@ -233,6 +233,8 @@ export class Game {
   })();
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+  /** Soft halo that shows the cloak: strongest on a healthy hull, gone as damage fills the ship in. */
+  private shipHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
   private lastWin: string = 'none';
   /** Which worlds' structures are drawn, as `name>name`: only where you are (and where you're headed). */
   private shownKey = '';
@@ -260,6 +262,8 @@ export class Game {
     this.alt = 0;
     this.placeAtStart();
 
+    this.shipHalo.scale.setScalar(6);
+    this.shipMesh.add(this.shipHalo);
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
     this.buildBeacon();
     this.field = new EnemyField(this.scene, this.particles, {
@@ -2577,7 +2581,12 @@ export class Game {
     this.shipEdge.color.copy(this.shipHue);
     this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
     this.shipEdge.color.lerp(COL.hurt, this.hitTint);
-    this.shipEdge.opacity = Math.min(1, 0.52 + 0.48 * damage + this.hitTint);
+    // Full stealth glows: hot edges (over 1, so the bloom catches them) and a halo, both fading with damage.
+    const cloak = c * c * (1 - this.hitTint);
+    this.shipEdge.color.multiplyScalar(1 + 1.2 * cloak);
+    this.shipEdge.opacity = Math.min(1, 0.75 + 0.25 * damage + this.hitTint);
+    this.shipHalo.material.color.copy(this.shipHue);
+    this.shipHalo.material.opacity = 0.45 * cloak;
     const solid = Math.min(1, damage * 1.2 + this.hitTint * 0.5);
     this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.22);
     this.shipFill.opacity = 0.06 + 0.84 * solid;
