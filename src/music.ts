@@ -74,6 +74,14 @@ export class Music {
     if (!this.song || now) this.swap(this.ctx.currentTime + 0.02);
   }
 
+  /** A fresh start (new game): quick fade on whatever's playing, and the track from its top. */
+  restart(name: TrackName) {
+    this.pending = name;
+    this.cut = true;
+    this.swap(this.ctx.currentTime + 0.02);
+  }
+  private cut = false;
+
   /** Muffle the music: `depth` 0..1, recovering over `time` seconds. */
   duck(depth: number, time: number) {
     const t = this.ctx.currentTime;
@@ -107,7 +115,8 @@ export class Music {
       const wash = this.name === 'warp';
       // The wash rings on into the arrival; a track cut by a launch goes quickly, under the crack.
       old.out.gain.cancelScheduledValues(t);
-      old.out.gain.setTargetAtTime(0, t, wash ? 1.5 : name === 'warp' ? 0.15 : 0.5);
+      old.out.gain.setTargetAtTime(0, t, this.cut ? 0.12 : wash ? 1.5 : name === 'warp' ? 0.15 : 0.5);
+      this.cut = false;
       old.stop(t + (wash ? 8 : 3));
     }
     this.name = name;

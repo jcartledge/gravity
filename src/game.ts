@@ -156,6 +156,7 @@ export class Game {
   private fireCd = 0;
   private charge = 0;
   private wasTransit = false;
+  private musicReset = false;
   private score = 0;
 
   private beacon = new THREE.Group();
@@ -1042,7 +1043,10 @@ export class Game {
     // Going into a transit or coming out of one, the change is immediate, on the launch or the capture.
     const moved = !!tr !== this.wasTransit;
     this.wasTransit = !!tr;
-    m.play(tr ? (tr.kind === 'slide' ? 'slide' : tr.kind === 'hole' ? worlds[tr.target.name] ?? 'warp' : 'warp') : worlds[b.name] ?? 'warp', moved);
+    const want = tr ? (tr.kind === 'slide' ? 'slide' : tr.kind === 'hole' ? worlds[tr.target.name] ?? 'warp' : 'warp') : worlds[b.name] ?? 'warp';
+    if (this.musicReset) m.restart(want);
+    else m.play(want, moved);
+    this.musicReset = false;
     let near = 0;
     if (this.mode === 'surface') for (const e of this.field.enemies) if (e.pos.distanceTo(this.pos) < 80) near++;
     const fight = this.phase === 'off' ? 0 : this.phase === 'core' || this.phase === 'dying' ? 0.8 : 0.45;
@@ -2289,6 +2293,7 @@ export class Game {
 
   /** Out of lives: everything back to how a new game starts. */
   private reset() {
+    this.musicReset = true;
     this.ghost = 0;
     this.ghostFinal = false;
     this.won = 0;
