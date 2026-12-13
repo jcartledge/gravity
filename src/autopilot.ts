@@ -166,7 +166,7 @@ export class Autopilot implements Controls {
       this.intent = 'raiding depot';
     } else if (ringTarget) {
       const e = this.nearest(v, v.enemies, 90);
-      if (e) { b.locate(e.pos, n); steer = this.steerToward(v, this.dirTo(v, n)); }
+      if (e) { b.locate(e.pos, n); steer = this.attack(v, n); }
       this.intent = 'waiting on bombs';
     } else if (hollow && hollow.open) {
       // The hatch is open and what's under it hasn't been seen: line up and skim the floor over the hole.
@@ -217,9 +217,10 @@ export class Autopilot implements Controls {
       this.altTarget = b.altMin + 0.6;
       this.intent = 'raiding depot';
     } else {
-      // Fight: chase the nearest enemy, or just patrol forward.
+      // Fight: make passes at the nearest enemy, or just patrol forward. Passes, not a chase: turning
+      // onto one that's too close only orbits it, circling inside its fire.
       const e = this.nearest(v, v.enemies, 90);
-      if (e) { b.locate(e.pos, n); steer = this.steerToward(v, this.dirTo(v, n)); }
+      if (e) { b.locate(e.pos, n); steer = this.attack(v, n); }
       this.intent = e ? 'engaging' : 'patrol';
     }
 
