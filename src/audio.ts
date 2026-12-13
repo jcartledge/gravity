@@ -9,6 +9,8 @@
 export interface Pos {
   pan?: number;
   gain?: number;
+  /** 0 close .. 1 far: distant sounds lose their top end, like through air. */
+  far?: number;
 }
 
 type Wave = OscillatorType;
@@ -234,6 +236,12 @@ export class Audio {
       ws.curve = this.crush(opts.crush);
       node = node.connect(ws);
     }
+    if (p.far && p.far > 0.02) {
+      const air = ctx.createBiquadFilter();
+      air.type = 'lowpass';
+      air.frequency.value = 600 + 16000 * (1 - p.far) ** 2.5;
+      node = node.connect(air);
+    }
     const pan = ctx.createStereoPanner();
     pan.pan.value = Math.max(-1, Math.min(1, p.pan ?? 0));
     node.connect(pan);
@@ -266,15 +274,16 @@ export class Audio {
    * Pluck: quick attack, then an exponential fall to -40 dB over `dur` (so the tail is actually heard),
    * and a short fade to silence so it doesn't click.
    */
-  private env(g: AudioParam, t: number, a: number, dur: number, vol: number) {
+  private env(g: AudioParam, t: number, a: number, dur: number, vol: number, hold = 0) {
     g.setValueAtTime(0.0001, t);
     g.exponentialRampToValueAtTime(vol, t + a);
-    g.exponentialRampToValueAtTime(vol * 0.01, t + a + dur);
-    g.linearRampToValueAtTime(0, t + a + dur + 0.03);
+    if (hold) g.setValueAtTime(vol, t + a + hold);
+    g.exponentialRampToValueAtTime(vol * 0.01, t + a + hold + dur);
+    g.linearRampToValueAtTime(0, t + a + hold + dur + 0.03);
   }
 
   /** An oscillator with a pitch sweep and a plucked (attack, exponential decay) envelope. */
-  private tone(dest: AudioNode, o: { wave: Wave; f0: number; f1?: number; t?: number; dur: number; vol: number; attack?: number; sweep?: number; detune?: number }) {
+  private tone(dest: AudioNode, o: { wave: Wave; f0: number; f1?: number; t?: number; dur: number; vol: number; attack?: number; sweep?: number; detune?: number; hold?: number }) {
     const ctx = this.ctx!;
     const t = o.t ?? ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -284,15 +293,15 @@ export class Audio {
     if (o.detune) osc.detune.value = o.detune;
     const env = ctx.createGain();
     const a = o.attack ?? 0.002;
-    this.env(env.gain, t, a, o.dur, o.vol);
+    this.env(env.gain, t, a, o.dur, o.vol, o.hold);
     osc.connect(env).connect(dest);
     osc.start(t);
-    this.track(osc, t + a + o.dur + 0.06);
+    this.track(osc, t + a + (o.hold ?? 0) + o.dur + 0.06);
     return osc;
   }
 
   /** Filtered noise with a cutoff sweep. */
-  private noise(dest: AudioNode, o: { type: BiquadFilterType; f0: number; f1?: number; q?: number; t?: number; dur: number; vol: number; attack?: number }) {
+  private noise(dest: AudioNode, o: { type: BiquadFilterType; f0: number; f1?: number; q?: number; t?: number; dur: number; vol: number; attack?: number; hold?: number }) {
     const ctx = this.ctx!;
     const t = o.t ?? ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -301,14 +310,14 @@ export class Audio {
     const f = ctx.createBiquadFilter();
     f.type = o.type;
     f.frequency.setValueAtTime(o.f0, t);
-    if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t + o.dur);
+    if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t + (o.hold ?? 0) + o.dur);
     f.Q.value = o.q ?? 0.8;
     const env = ctx.createGain();
     const a = o.attack ?? 0.002;
-    this.env(env.gain, t, a, o.dur, o.vol);
+    this.env(env.gain, t, a, o.dur, o.vol, o.hold);
     src.connect(f).connect(env).connect(dest);
     src.start(t, Math.random() * 0.5);
-    this.track(src, t + a + o.dur + 0.06);
+    this.track(src, t + a + (o.hold ?? 0) + o.dur + 0.06);
   }
 
   /** Two-operator FM ping: metallic, glassy. */
@@ -369,11 +378,14 @@ export class Audio {
     const d = this.out(p, { crush: 8, verb: 0.15 + size * 0.25 });
     // Chains climb a semitone a kill, from low down.
     const step = Math.pow(2, Math.min(combo, 12) / 12);
-    const dur = 0.4 + size * 0.8;
-    this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 70, dur, vol: 0.4 + size * 0.2 });
-    this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: 2, dur: dur * 0.7, vol: 0.2 });
-    this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.8, vol: 0.1 });
-    this.tone(d, { wave: 'sine', f0: 90 - size * 30, f1: 26, dur: dur * 0.9, vol: 0.25 + size * 0.5 });
+    const dur = 0.8 + size * 1.2;
+    const hold = 0.06 + size * 0.12;
+    this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 80, dur, hold, vol: 0.35 + size * 0.2 });
+    this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: 2, dur: dur * 0.6, hold, vol: 0.18 });
+    this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.7, sweep: dur, hold, vol: 0.09 });
+    this.tone(d, { wave: 'sine', f0: 90 - size * 30, f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.25 + size * 0.5 });
+    // The rumble that rolls on after the bang.
+    this.noise(d, { type: 'lowpass', f0: 380, f1: 90, q: 0.5, attack: 0.08, dur: dur * 1.6, vol: 0.16 + size * 0.14 });
   }
 
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */

@@ -1012,7 +1012,9 @@ export class Game {
   private at(p: THREE.Vector3, k = 1): Pos {
     const v = tmpA.copy(p).applyMatrix4(this.camera.matrixWorldInverse);
     const d = v.length();
-    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.8, gain: k / (1 + Math.max(0, d - 15) / 35) };
+    // Falls off fast past arm's length, and loses its top end with distance.
+    const x = Math.max(0, d - 12) / 28;
+    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.85, gain: k / (1 + x ** 1.6), far: Math.min(1, d / 180) };
   }
 
   /** A face broken on the way in: a ripple across it, sparks, a kick of FOV. */
