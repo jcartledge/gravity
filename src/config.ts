@@ -87,7 +87,7 @@ export const CFG = {
   },
   camera: {
     // Surface: higher and closer, looking down on the playfield.
-    surface: { back: 6.5, up: 7.5, lookAhead: 10, lookDown: 1 },
+    surface: { back: 6.5, up: 11, lookAhead: 18, lookDown: 0 },
     // Transfers: just as close, but a lower chase angle so strafing reads well.
     transit: { back: 6.5, up: 3.5, lookAhead: 12, lookDown: 1.5 },
     // Top-down (surface only, toggled): high over the ship, tipped just forward, heading up the screen.
