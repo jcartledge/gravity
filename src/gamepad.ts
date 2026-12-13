@@ -4,7 +4,10 @@ import type { Input } from './input';
 const DEAD = 0.18;
 /** Standard-mapping buttons that drop a bomb: A, B, X, Y, LT, RT. */
 const BOMB_BUTTONS = [0, 1, 2, 3, 6, 7];
-/** Bumpers (LB, RB): switch camera. Not flying, so they don't take control from the autopilot. */
+/**
+ * Bumpers (LB, RB): switch camera. Not flying, so they don't take control from the autopilot. Non-standard
+ * pads (Switch-style and generic DirectInput layouts) put their shoulder buttons on 4 and 5 as well.
+ */
 const CAMERA_BUTTONS = [4, 5];
 /** D-pad: up, down, left, right. */
 const DPAD = [12, 13, 14, 15];
@@ -68,11 +71,11 @@ export function setupGamepad(input: Input) {
       for (let i = 0; i < b.length; i++) {
         const key = pad.index * 32 + i;
         const now = on(i);
-        const cam = std && CAMERA_BUTTONS.includes(i);
+        const cam = CAMERA_BUTTONS.includes(i);
         if (now && !cam) held = true;
         if (now && !was[key] && cam) dispatchEvent(new Event('gravity:camera'));
         else if (now && !was[key]) {
-          // Non-standard layouts: any button bombs (we can't tell which are face buttons).
+          // Non-standard layouts: any other button bombs (we can't tell which are face buttons).
           if (!std || BOMB_BUTTONS.includes(i)) input.pressBomb();
           input.onPress?.(`Pad${i}`);
         }
