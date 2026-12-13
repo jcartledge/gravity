@@ -345,16 +345,83 @@ export class Audio {
 
   /** Your guns. The newest weapon type colours the sound. */
   shot(mod: string | null, p: Pos = {}) {
-    if (!this.ok('shot', 0.07)) return;
+    // Unpitched and low in the mix: a soft chuff of air, its texture set by the newest weapon.
+    if (!this.ok('shot', 0.075)) return;
+    if (mod === 'spread') {
+      // A wide pair, one each side.
+      for (const side of [-0.5, 0.5]) {
+        const d = this.out({ pan: side, gain: p.gain });
+        this.noise(d, { type: 'bandpass', f0: 900, f1: 500, q: 1.2, dur: 0.05, vol: 0.05 });
+      }
+      return;
+    }
     const d = this.out(p);
-    if (mod === 'pierce') this.tone(d, { wave: 'sawtooth', f0: 2600, f1: 900, dur: 0.045, vol: 0.05 });
-    else if (mod === 'blast') {
-      this.tone(d, { wave: 'triangle', f0: 320, f1: 70, dur: 0.08, vol: 0.14 });
-      this.noise(d, { type: 'lowpass', f0: 1200, f1: 200, dur: 0.05, vol: 0.05 });
-    } else if (mod === 'spread') {
-      this.tone(d, { wave: 'square', f0: 1300, f1: 420, dur: 0.05, vol: 0.035, detune: -18 });
-      this.tone(d, { wave: 'square', f0: 1300, f1: 420, dur: 0.05, vol: 0.035, detune: 18 });
-    } else this.tone(d, { wave: 'square', f0: 1500, f1: 480, dur: 0.045, vol: 0.045 });
+    if (mod === 'pierce') {
+      // Thin and bright: a hiss with a needle in it.
+      this.noise(d, { type: 'highpass', f0: 3500, dur: 0.035, vol: 0.035 });
+      this.noise(d, { type: 'bandpass', f0: 2400, q: 8, dur: 0.04, vol: 0.03 });
+    } else if (mod === 'blast') {
+      // A dull thud.
+      this.noise(d, { type: 'lowpass', f0: 500, f1: 120, dur: 0.08, vol: 0.12 });
+      this.tone(d, { wave: 'sine', f0: 110, f1: 55, dur: 0.07, vol: 0.08 });
+    } else this.noise(d, { type: 'bandpass', f0: 1100, f1: 600, q: 1.5, dur: 0.045, vol: 0.07 });
+  }
+
+  // ---------------------------------------------------------------- engine
+
+  private eng: { gain: GainNode; oscs: OscillatorNode[]; filter: BiquadFilterNode; hiss: GainNode; hissF: BiquadFilterNode } | null = null;
+
+  private buildEngine() {
+    const ctx = this.ctx!;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.value = 300;
+    filter.Q.value = 3;
+    const oscs = [0, 1, 2].map((i) => {
+      const o = ctx.createOscillator();
+      o.type = i === 2 ? 'square' : 'sawtooth';
+      o.frequency.value = i === 2 ? 27.5 : 55;
+      o.detune.value = [-9, 9, 0][i];
+      o.connect(filter);
+      o.start();
+      return o;
+    });
+    // Air rushing past: a band of noise that brightens with speed.
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const hissF = ctx.createBiquadFilter();
+    hissF.type = 'bandpass';
+    hissF.frequency.value = 800;
+    hissF.Q.value = 0.7;
+    const hiss = ctx.createGain();
+    hiss.gain.value = 0.25;
+    src.connect(hissF).connect(hiss).connect(gain);
+    src.start();
+    filter.connect(gain);
+    gain.connect(this.sfx);
+    this.eng = { gain, oscs, filter, hiss, hissF };
+  }
+
+  /**
+   * The ship's engine, set every frame: `level` 0 (silent) .. 1, `speed` 0..1+ (pitch and brightness),
+   * `push` -1..1 (climbing opens the filter, diving closes it).
+   */
+  engine(level: number, speed: number, push: number) {
+    if (!this.running) return;
+    if (!this.eng) this.buildEngine();
+    const e = this.eng!;
+    const t = this.ctx!.currentTime;
+    e.gain.gain.setTargetAtTime(level * 0.09, t, 0.12);
+    const f = 41 + speed * 22;
+    e.oscs[0].frequency.setTargetAtTime(f, t, 0.2);
+    e.oscs[1].frequency.setTargetAtTime(f, t, 0.2);
+    e.oscs[2].frequency.setTargetAtTime(f / 2, t, 0.2);
+    e.filter.frequency.setTargetAtTime(180 + speed * 260 + Math.max(0, push) * 500, t, 0.1);
+    e.hissF.frequency.setTargetAtTime(500 + speed * 1500, t, 0.2);
+    e.hiss.gain.setTargetAtTime(0.15 + speed * 0.35, t, 0.2);
   }
 
   /** Homing missile away: a rising chirp. */

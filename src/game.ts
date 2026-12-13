@@ -446,6 +446,10 @@ export class Game {
     this.blasts.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
+    // Engine: quiet idle on the surface, up in a warp; off while you're out of body or the stage is over.
+    const alive = this.gameOver <= 0 && this.ghost <= 0 && this.won <= 0;
+    const wt = this.transit;
+    this.audio.engine(alive ? (wt ? 1 : 0.7) : 0, wt ? wt.speed / CFG.transfer.railSpeed : this.speed / CFG.ship.speed * 0.6, this.mode === 'surface' ? this.ctl.climb : 0);
     this.updateHud(dt);
   }
 
