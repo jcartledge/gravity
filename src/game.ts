@@ -451,7 +451,10 @@ export class Game {
     this.blasts.update(dt);
     this.updateShipVisual(dt);
     this.updateCamera(dt);
-    // (Engine drone off for now: Audio.engine is there to bring back.)
+    // Engine: quiet idle on the surface, up in a warp; off while you're out of body or the stage is over.
+    const alive = this.gameOver <= 0 && this.ghost <= 0 && this.won <= 0;
+    const wt = this.transit;
+    this.audio.engine(alive ? (wt ? 0.85 : 0.7) : 0, wt ? 0.9 * Math.min(1, wt.speed / CFG.transfer.railSpeed) : this.speed / CFG.ship.speed * 0.6, this.mode === 'surface' ? this.ctl.climb : 0);
     this.updateMusic(dt);
     this.updateHud(dt);
   }
@@ -2380,6 +2383,7 @@ export class Game {
     };
     if (this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
+      this.audio.shot(this.loadout.stack[this.loadout.stack.length - 1] ?? null);
       shot(-1, 0);
       shot(1, 0);
       for (let k = 1; k <= L.level('spread'); k++) {
@@ -2409,6 +2413,7 @@ export class Game {
     };
     if (this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
+      this.audio.shot(this.loadout.stack[this.loadout.stack.length - 1] ?? null);
       shot(-1, 0);
       shot(1, 0);
       for (let k = 1; k <= L.level('spread'); k++) {

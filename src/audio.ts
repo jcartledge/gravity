@@ -345,26 +345,24 @@ export class Audio {
 
   /** Your guns. The newest weapon type colours the sound. */
   shot(mod: string | null, p: Pos = {}) {
-    // Unpitched and low in the mix: a soft chuff of air, its texture set by the newest weapon.
+    // A small pitched pew: a falling square through a lowpass, short and quiet. The weapon sets the register.
     if (!this.ok('shot', 0.075)) return;
+    const pew = (d: AudioNode, f0: number, f1: number, vol: number, wave: Wave = 'square', dur = 0.055) => {
+      const f = this.ctx!.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 2400;
+      f.connect(d);
+      this.tone(f, { wave, f0, f1, sweep: dur * 0.8, dur, vol });
+    };
     if (mod === 'spread') {
-      // A wide pair, one each side.
-      for (const side of [-0.5, 0.5]) {
-        const d = this.out({ pan: side, gain: p.gain });
-        this.noise(d, { type: 'bandpass', f0: 800, q: 0.9, dur: 0.045, vol: 0.045 });
-      }
+      // A wide pair, one each side, a hair apart in pitch.
+      for (const side of [-0.5, 0.5]) pew(this.out({ pan: side, gain: p.gain }), side < 0 ? 620 : 660, 230, 0.022);
       return;
     }
     const d = this.out(p);
-    if (mod === 'pierce') {
-      // Thin and bright: a hiss with a needle in it.
-      this.noise(d, { type: 'highpass', f0: 3500, dur: 0.035, vol: 0.035 });
-      this.noise(d, { type: 'bandpass', f0: 2400, q: 8, dur: 0.04, vol: 0.03 });
-    } else if (mod === 'blast') {
-      // A dull thud.
-      this.noise(d, { type: 'lowpass', f0: 500, f1: 120, dur: 0.08, vol: 0.12 });
-      this.tone(d, { wave: 'sine', f0: 110, f1: 55, dur: 0.07, vol: 0.08 });
-    } else this.noise(d, { type: 'bandpass', f0: 900, q: 0.9, dur: 0.04, vol: 0.06 });
+    if (mod === 'pierce') pew(d, 1050, 520, 0.022, 'triangle', 0.05); // thin and high
+    else if (mod === 'blast') pew(d, 330, 90, 0.045, 'square', 0.08); // low and fat
+    else pew(d, 700, 240, 0.028);
   }
 
   // ---------------------------------------------------------------- engine
@@ -447,26 +445,46 @@ export class Audio {
   /** Something blown up. `size` 0..1 (small enemy .. big structure); `combo` pitches quick chains up. */
   kill(size: number, combo: number, p: Pos = {}) {
     if (!this.ok('kill', 0.03, 1)) return;
-    const d = this.out(p, { crush: 8, verb: 0.15 + size * 0.25 });
+    // Each one a little different: pitch, length, grit, and one of a few extra layers.
+    const rnd = (a: number, b: number) => a + Math.random() * (b - a);
+    const pv = rnd(0.82, 1.18);
+    const lv = rnd(0.8, 1.25);
+    const d = this.out(p, { crush: Math.round(rnd(6, 10)), verb: 0.15 + size * 0.25 });
     // Chains climb a semitone a kill, from low down.
-    const step = Math.pow(2, Math.min(combo, 12) / 12);
-    const dur = 0.8 + size * 1.2;
-    const hold = 0.06 + size * 0.12;
+    const step = Math.pow(2, Math.min(combo, 12) / 12) * pv;
+    const dur = (0.8 + size * 1.2) * lv;
+    const hold = (0.06 + size * 0.12) * rnd(0.6, 1.5);
     this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 80, dur, hold, vol: 0.35 + size * 0.2 });
-    this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: 2, dur: dur * 0.6, hold, vol: 0.18 });
+    this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: rnd(1.2, 3.5), dur: dur * 0.6, hold, vol: 0.18 });
     this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.7, sweep: dur, hold, vol: 0.09 });
-    this.tone(d, { wave: 'sine', f0: 90 - size * 30, f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.25 + size * 0.5 });
+    this.tone(d, { wave: 'sine', f0: (90 - size * 30) * rnd(0.9, 1.1), f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.25 + size * 0.5 });
     // The rumble that rolls on after the bang.
-    this.noise(d, { type: 'lowpass', f0: 380, f1: 90, q: 0.5, attack: 0.08, dur: dur * 1.6, vol: 0.16 + size * 0.14 });
+    this.noise(d, { type: 'lowpass', f0: 380 * rnd(0.8, 1.2), f1: 90, q: 0.5, attack: 0.08, dur: dur * 1.6, vol: 0.16 + size * 0.14 });
+    const t = this.ctx!.currentTime;
+    const extra = Math.random();
+    if (extra < 0.3) {
+      // Crackle: a scatter of small pops as it breaks up.
+      const n = 3 + Math.floor(Math.random() * 4);
+      for (let i = 0; i < n; i++) this.noise(d, { type: 'bandpass', f0: rnd(1200, 3500), q: 3, t: t + rnd(0.05, 0.4) * lv, dur: 0.03, vol: rnd(0.04, 0.08) });
+    } else if (extra < 0.55) {
+      // A second thump, a beat behind: something inside going too.
+      this.tone(d, { wave: 'sine', f0: 70 * pv, f1: 30, t: t + rnd(0.08, 0.18), dur: dur * 0.5, vol: 0.18 + size * 0.2 });
+      this.noise(d, { type: 'lowpass', f0: 900 * pv, f1: 100, t: t + rnd(0.08, 0.18), dur: dur * 0.4, vol: 0.12 });
+    } else if (extra < 0.75) {
+      // Metal: a short clang of debris.
+      this.fm(d, { f: rnd(140, 260), ratio: rnd(1.3, 2.9), index: 3, dur: 0.4 * lv, vol: 0.035 });
+    }
   }
 
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
   bigBoom(p: Pos = {}, chord: number[] = [220, 261.6, 329.6]) {
     if (!this.ok('bigboom', 0.2, 2)) return;
-    const d = this.out(p, { crush: 10, verb: 0.5 });
-    this.noise(d, { type: 'lowpass', f0: 3500, f1: 90, dur: 1.6, vol: 0.55 });
-    this.tone(d, { wave: 'sine', f0: 90, f1: 25, dur: 1.4, vol: 0.8 });
-    this.tone(d, { wave: 'square', f0: 180, f1: 30, dur: 0.6, vol: 0.12 });
+    const pv = 0.88 + Math.random() * 0.24;
+    const lv = 0.85 + Math.random() * 0.35;
+    const d = this.out(p, { crush: 9 + Math.round(Math.random() * 2), verb: 0.5 });
+    this.noise(d, { type: 'lowpass', f0: 3500 * pv, f1: 90, dur: 1.6 * lv, vol: 0.55 });
+    this.tone(d, { wave: 'sine', f0: 90 * pv, f1: 25, dur: 1.4 * lv, vol: 0.8 });
+    this.tone(d, { wave: 'square', f0: 180 * pv, f1: 30, dur: 0.6 * lv, vol: 0.12 });
     const s = this.out({ pan: p.pan, gain: p.gain }, { verb: 0.7, echo: 0.3 });
     const t = this.ctx!.currentTime + 0.12;
     for (const f of chord) {
