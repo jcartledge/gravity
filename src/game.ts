@@ -1083,10 +1083,9 @@ export class Game {
       return;
     }
     // Auto-fire lands a shot every ~80 ms; a ripple per shot reads as one shimmering patch.
-    if (now - this.shieldRippleAt < 60) return;
+    if (now - this.shieldRippleAt < 90) return;
     this.shieldRippleAt = now;
-    this.blasts.ring(at, n, c, 1.8, 0.28);
-    this.blasts.flash(at, c, 2.2, 0.12);
+    this.blasts.ring(at, n, c, 1.8, 0.35);
   }
 
   private onShieldDown(key: Structure) {
