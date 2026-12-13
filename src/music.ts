@@ -592,9 +592,48 @@ class Jungle extends Base {
       this.reese.push(o);
     }
     this.rf.connect(g).connect(this.out);
+    this.bass = ctx.createOscillator();
+    this.bass.frequency.value = midi(33);
+    const sh = ctx.createWaveShaper();
+    sh.curve = SUB_CURVE;
+    this.bassG = ctx.createGain();
+    this.bassG.gain.value = 0;
+    this.bass.connect(sh).connect(this.bassG).connect(this.out);
+    this.bass.start();
+  }
+
+  /**
+   * Two-bar sub lines, against the break rather than on it: [step, semitones off the root, length in
+   * steps, glide in]. Rests between, octave jumps, slides up and down.
+   */
+  private static lines: [number, number, number, number?][][] = [
+    [[0, 0, 6], [6, 0, 2], [10, 3, 4, 1], [16, 0, 3], [22, -2, 4], [27, 5, 3, 1], [30, 7, 2, 1]],
+    [[0, 0, 10], [11, 12, 2, 1], [14, 0, 6, 1], [22, 3, 3], [26, -5, 6, 1]],
+    [[0, 0, 4], [4, 0, 2], [7, 7, 3], [12, 5, 4, 1], [18, 0, 8], [28, 3, 4, 1]],
+    [[0, 0, 3], [3, 0, 3], [8, -2, 6, 1], [16, 0, 2], [19, 0, 5], [26, 7, 2], [28, 5, 4, 1]],
+  ];
+  private lineIx = 0;
+  private bass: OscillatorNode;
+  private bassG: GainNode;
+
+  /** A sub note: hard in with a little drop for punch, or gliding from wherever the last one was. */
+  private bassNote(t: number, n: number, d: number, glide: boolean) {
+    const f = this.bass.frequency;
+    const g = this.bassG.gain;
+    f.cancelScheduledValues(t);
+    g.cancelScheduledValues(t);
+    if (glide) f.setTargetAtTime(midi(n), t, 0.04);
+    else {
+      f.setValueAtTime(midi(n + 3), t);
+      f.setTargetAtTime(midi(n), t, 0.015);
+      g.setValueAtTime(0, t);
+    }
+    g.setTargetAtTime(0.36, t, 0.005);
+    g.setTargetAtTime(0, t + d * 0.9, 0.03);
   }
 
   stop(t: number) {
+    this.bass.stop(t);
     for (const o of this.reese) o.stop(t);
     super.stop(t);
   }
@@ -615,11 +654,13 @@ class Jungle extends Base {
       const r = this.roots[(bar / 2) % this.roots.length];
       for (const o of this.reese) o.frequency.setTargetAtTime(midi(r), t, 0.02);
     }
-    // Sub: rolling with the break, on the kicks and a push before the snare.
-    const root = this.roots[Math.floor(bar / 2) % this.roots.length] - 12;
-    if (s16 === 0) this.subHit(t, root, this.beat * 1.4, 0.34);
-    if (s16 === 7) this.subHit(t, root, this.beat * 0.5, 0.26);
-    if (s16 === 10) this.subHit(t, bar % 2 ? root + 7 : root, this.beat * 1.1, 0.3);
+    // Sub: its own two-bar line, off the break, with glides.
+    const pos = n % 32;
+    const sec = Math.floor(bar / 2) % 4; // which two bars of the eight
+    const pat = Jungle.lines[sec === 3 ? (this.lineIx + 1) % Jungle.lines.length : this.lineIx];
+    if (pos === 0 && sec === 0 && bar > 0) this.lineIx = (this.lineIx + 1 + Math.floor(Math.random() * 2)) % Jungle.lines.length;
+    const ev = pat.find((x) => x[0] === pos);
+    if (ev) this.bassNote(t, this.roots[Math.floor(bar / 2) % this.roots.length] - 12 + ev[1], ev[2] * (this.beat / 4), ev[3] === 1);
     const lfo = 0.5 + 0.5 * Math.sin(n * 0.09);
     this.rf.frequency.setTargetAtTime(220 + lfo * (500 + e * 900) + this.m.open * 1500, t, 0.05);
     // The wash: the second half of every sixteen bars, or all the time once it's busy.
