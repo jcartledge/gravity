@@ -265,7 +265,7 @@ export class Game {
         this.comboAt = now;
         this.audio.kill(kind.startsWith('splitter') && kind !== 'splitter' ? 0.1 : kind === 'spinner' || kind === 'splitter' || kind === 'minelayer' ? 0.35 : 0.15, this.combo, this.at(at));
       },
-      fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 0.6)),
+      fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 1)),
       struck: (at) => this.audio.tick(this.at(at)),
     });
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));

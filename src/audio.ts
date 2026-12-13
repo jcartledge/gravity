@@ -523,10 +523,10 @@ export class Audio {
 
   /** Enemy fire: soft falling tone (orbs warble lower). */
   enemyShot(orb: boolean, p: Pos = {}) {
-    if (!this.ok(orb ? 'orb' : 'eshot', orb ? 0.15 : 0.07)) return;
-    const d = this.out(p);
+    if (!this.ok(orb ? 'orb' : 'eshot', orb ? 0.15 : 0.06)) return;
+    const d = this.out(p, { crush: 6, verb: 0.1 });
     if (orb) {
-      const o = this.tone(d, { wave: 'triangle', f0: 420, f1: 260, dur: 0.3, vol: 0.12 });
+      const o = this.tone(d, { wave: 'triangle', f0: 420, f1: 260, dur: 0.3, vol: 0.2 });
       const lfo = this.ctx!.createOscillator();
       const lg = this.ctx!.createGain();
       lfo.frequency.value = 22;
@@ -534,7 +534,13 @@ export class Audio {
       lfo.connect(lg).connect(o.frequency);
       lfo.start();
       lfo.stop(this.ctx!.currentTime + 0.4);
-    } else this.tone(d, { wave: 'sine', f0: 1100, f1: 520, dur: 0.09, vol: 0.07 });
+    } else {
+      // A chunky zap, falling: square with a sine under it and a click on the front, a little varied.
+      const v = 0.92 + Math.random() * 0.16;
+      this.tone(d, { wave: 'square', f0: 820 * v, f1: 240 * v, dur: 0.11, vol: 0.07 });
+      this.tone(d, { wave: 'sine', f0: 410 * v, f1: 120, dur: 0.12, vol: 0.12 });
+      this.noise(d, { type: 'highpass', f0: 3000, dur: 0.015, vol: 0.08 });
+    }
   }
 
   /** An orb bursting into its ring. */
