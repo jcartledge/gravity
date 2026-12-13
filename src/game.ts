@@ -168,6 +168,9 @@ export class Game {
   /** Top-down camera (surface only) instead of the follow cam; `topBlend` eases between them. */
   private topDown = (() => { try { return localStorage.getItem('gravity.cam') === 'top'; } catch { return false; } })();
   private topBlend = 0;
+  private topU = new THREE.Vector3();
+  private topF = new THREE.Vector3();
+  private topLook = new THREE.Vector3();
   private blasts!: Blasts;
   /** Juice: camera shake amplitude, slow-motion timer, extra bloom (read by main.ts). */
   private shake = 0;
@@ -2595,16 +2598,28 @@ export class Game {
     const S = C.surface, T = C.transit, w = this.camBlend;
     const back = lerp(S.back, T.back, w), up = lerp(S.up, T.up, w);
     const lookAhead = lerp(S.lookAhead, T.lookAhead, w), lookDown = lerp(S.lookDown, T.lookDown, w);
-    // Top-down: only on a surface (transits keep the chase cam), eased in and out.
-    this.topBlend += ((this.topDown && this.mode === 'surface' && this.phase !== 'flip' ? 1 : 0) - this.topBlend) * damp(3, dt);
+    // Top-down: only on a surface (transits keep the chase cam), eased in and out; off at once on leaving.
+    const onSurface = this.mode === 'surface' && this.phase !== 'flip';
+    if (!onSurface) this.topBlend = 0;
+    this.topBlend += ((this.topDown && onSurface ? 1 : 0) - this.topBlend) * damp(3, dt);
     const tb = THREE.MathUtils.smootherstep(this.topBlend, 0, 1);
     const Tp = C.top;
-    const desired = tmp.copy(this.fwd).multiplyScalar(-lerp(back, Tp.back, tb)).addScaledVector(this.up, lerp(up, Tp.up, tb));
+    const desired = tmp.copy(this.fwd).multiplyScalar(-back).addScaledVector(this.up, up);
     const k = damp(this.mode === 'transit' ? C.lerp * 1.6 : C.lerp, dt);
     // Smooth the offset in a ship-relative way so speed never causes lag.
     this.camOffset.lerp(desired, k);
     this.camUp.lerp(this.up, k).normalize();
     this.camera.position.copy(this.pos).add(this.camOffset);
+    // The top-down pose: above a point a fixed fraction of the planet's radius ahead of the ship, looking
+    // straight down at the planet's centre (out at the shell, inside one), heading up the screen.
+    const topU = this.topU, topF = this.topF;
+    if (tb > 0.001) {
+      const b = this.current;
+      topU.copy(this.u);
+      topF.copy(this.f);
+      moveAlong(topU, topF, Tp.ahead * b.radius, b.orbit(this.alt));
+      this.camera.position.lerp(b.worldPos(topU, this.alt + Tp.up, tmp3), tb);
+    }
     if (this.shake > 0.01) {
       const a = this.shake * 0.6;
       this.camera.position.x += (Math.random() * 2 - 1) * a;
@@ -2627,9 +2642,12 @@ export class Game {
     } else if (!b.group.position.equals(b.center)) {
       b.group.position.copy(b.center);
     }
-    const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
-    // Looking down, the screen's up is the way you're heading.
-    if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
+    const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lookAhead).addScaledVector(this.camUp, -lookDown);
+    if (tb > 0.001) {
+      // Look at the ground straight below the camera; the screen's up is the way you're heading.
+      look.lerp(this.current.worldPos(topU, this.alt, this.topLook), tb);
+      this.camera.up.lerp(topF, tb).normalize();
+    }
     if (this.ghost > 0) this.ghostCamera(look);
     this.camera.lookAt(look);
 
