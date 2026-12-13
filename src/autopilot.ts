@@ -107,13 +107,8 @@ export class Autopilot implements Controls {
     const exit = b.inverted ? b.holes.find((h) => h.open) : undefined;
     // A world with a hollow not yet seen: the demo goes and shows it off.
     const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
-    // Crown's ring: the nearest woken socket still standing.
-    // Stick with one until it falls, or its guards just rebuild behind us.
-    let ringTarget: Structure | null = this.ringLock?.alive && b.ring?.sockets.includes(this.ringLock) ? this.ringLock : null;
-    if (b.ring && !ringTarget) {
-      for (const x of b.ring.sockets) if (x.alive && x.live && (!ringTarget || x.u.dot(v.u) > ringTarget.u.dot(v.u))) ringTarget = x;
-    }
-    this.ringLock = ringTarget;
+    // Crown's master key, once its dome is down.
+    const ringTarget = b.ring?.armed && b.ring.master.alive && !b.ring.master.shield ? b.ring.master : null;
     const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
     if (exit && (!cache || this.time > DWELL * 2)) {
       // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
@@ -132,17 +127,10 @@ export class Autopilot implements Controls {
       if (v.u.angleTo(b.ring.axis) * b.radius < 40) this.altTarget = b.altMax + 4;
       this.burning = true;
       this.intent = 'final gate';
-    } else if (ringTarget && ringTarget.shield) {
-      // Guarded: knock its turrets down, low, so auto-fire lands.
-      const g = this.nearestGuard(v, ringTarget);
-      steer = this.attack(v, g.u);
-      target = g.u;
-      this.altTarget = this.extending ? b.altMax * 0.6 : b.altMin + 0.6;
-      this.intent = 'breaking guard';
     } else if (ringTarget && v.bombs > 0) {
       steer = this.bombRun(v, ringTarget);
       target = ringTarget.u;
-      this.intent = 'bombing ring';
+      this.intent = 'bombing master key';
     } else if (ringTarget && this.nearestDepot(v)) {
       // Out of bombs with the ring bared: shoot a depot open (or wait on the supply drop if there's none).
       const d = this.nearestDepot(v)!;
@@ -259,7 +247,6 @@ export class Autopilot implements Controls {
 
   /** Progress score of the best remaining key (set by nearestKey). */
   private keyScore = -Infinity;
-  private ringLock: Structure | null = null;
 
   /** The key to go for: the one opening the most forward route, nearest first among equals. */
   private nearestKey(v: DemoView) {

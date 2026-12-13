@@ -191,11 +191,11 @@ export class Radar {
     for (const s of body.structures) {
       if (!s.alive) continue;
       const d = this.dim(s.u);
-      if (s.kind === 'key') this.big.add(s.u, 0.32, s.base, d);
+      if (s.kind === 'key' || s.kind === 'master') this.big.add(s.u, 0.32, s.base, d);
       else if (s.kind === 'turret' || s.kind === 'flak') this.small.add(s.u, 0.02, COL.turret, d, false);
       else if (s.kind === 'depot') this.small.add(s.u, 0.02, COL.depot, d, false);
       else if (s.kind === 'cache') this.small.add(s.u, 0.02, s.base, d, false);
-      else if (s.kind === 'socket') this.small.add(s.u, 0.03, s.base, d, false);
+      else if (s.kind === 'beacon') this.small.add(s.u, 0.03, s.base, d, false);
       else this.tiny.add(s.u, 0.01, COL.pylon, d, false);
     }
     for (const e of enemies) this.units.add(e.u, e.alt * altK, COL.enemy, this.dim(e.u));

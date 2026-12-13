@@ -28,16 +28,17 @@ export interface BodyDef {
 }
 
 /**
- * Crown's ring: a socket for every route in the system, round a pole on its far side. Each wakes,
- * guarded, as its route opens (`armed` once all have); bomb them all (`cleared`) and the final gate
- * opens on the pole.
+ * Crown's ring: the master key on a pole on its far side, ringed by a beacon for every route in the
+ * system. Each beacon lights as its route opens; with all lit (`armed`) the key's dome drops. Bomb the
+ * key (`cleared`) and the final gate opens on the pole.
  */
 export interface SocketRing {
   axis: THREE.Vector3;
-  /** Angular radius of the ring round the axis. */
+  /** Angular radius of the beacon ring round the axis. */
   angle: number;
-  sockets: Structure[];
-  /** The ring drawn on the ground through the sockets. */
+  beacons: Structure[];
+  master: Structure;
+  /** The ring drawn on the ground through the beacons. */
   line: THREE.LineLoop;
   armed: boolean;
   cleared: boolean;

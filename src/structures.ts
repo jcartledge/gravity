@@ -18,11 +18,12 @@ import { orient, tangentToward } from './sphere';
 //  hatch   sealed lid over a hole through the shell, tucked beside a pylon cluster. Shots bounce
 //          off; bomb it open, then fly low over the hole to drop through into the hollow inside.
 //  cache   crystal in a hollow. Shoot it open for a weapon of any kind.
-//  socket  one of Crown's ring, one per route in the system. Dormant and sealed until its route
-//          opens; then it lights in that route's colour and a few guard turrets rise round it,
-//          holding its dome up. Guards rebuild while it stands. Bomb them all to finish.
+//  beacon  one of the ring round Crown's master key, one per route in the system. Can't be hurt;
+//          it lights in its route's colour when that route opens.
+//  master  Crown's master key, on the pole. Sealed under a dome until every beacon is lit; then
+//          bomb it to open the final gate.
 
-export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache' | 'socket';
+export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache' | 'beacon' | 'master';
 
 export interface Link {
   from: Body;
@@ -56,11 +57,8 @@ export interface Structure {
   /** Guard turret: the key it protects, and its tether line (a child of the key's mesh). */
   guardOf?: Structure;
   tether?: THREE.Object3D;
-  /** Socket: its route is open and its guards are up (it can be fought). Guard: seconds since it fell. */
+  /** Beacon: lit (its route is open). */
   live?: boolean;
-  down?: number;
-  /** Socket: its dome, kept so it can go back up when a guard rebuilds. */
-  dome?: THREE.Object3D;
 }
 
 interface Spec {
@@ -80,7 +78,8 @@ export const SPECS: Record<StructKind, Spec> = {
   flak: { radius: 2.0, height: 2.6, hp: 5, score: 250, shielded: false, bombDamage: 5 },
   hatch: { radius: 3.2, height: 0.9, hp: 1, score: 500, shielded: true, bombDamage: 1 },
   cache: { radius: 1.8, height: 3.6, hp: 5, score: 300, shielded: false, bombDamage: 5 },
-  socket: { radius: 2.2, height: 4.6, hp: 1, score: 1500, shielded: true, bombDamage: 1 },
+  beacon: { radius: 1.4, height: 6, hp: Infinity, score: 0, shielded: true, bombDamage: 0 },
+  master: { radius: 4.2, height: 12, hp: 3, score: 5000, shielded: true, bombDamage: 1 },
 };
 
 export const COLORS = {
@@ -99,8 +98,6 @@ export interface StructEvents {
   shieldDown(key: Structure): void;
   /** Something struck a key's shield at `at` (on the dome), outward normal `n`. `k` 0..1: shot small, bomb 1. */
   shieldHit(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number): void;
-  /** A socket's fallen guard rose again (and its dome with it). */
-  rebuilt(guard: Structure): void;
 }
 
 const SHIELD_R = SPECS.key.height * 0.95;
@@ -111,15 +108,14 @@ export function keyShielded(s: Structure) {
   return !!s.guards?.some((g) => g.alive);
 }
 
-/** Bombs splash off: a key under guard, or a socket with its dome still up. */
+/** Bombs splash off: a key under guard, or the master key with its dome still up. */
 export function sealed(s: Structure) {
-  return (s.kind === 'key' || s.kind === 'socket') && !!s.shield;
+  return (s.kind === 'key' || s.kind === 'master') && !!s.shield;
 }
 
-const SOCKET_SHIELD_R = 4.4;
-const SOCKET_SHIELD_Y = 1.8;
-const domeR = (s: Structure) => (s.kind === 'socket' ? SOCKET_SHIELD_R : SHIELD_R);
-const domeY = (s: Structure) => (s.kind === 'socket' ? SOCKET_SHIELD_Y : SHIELD_Y);
+const MASTER_SCALE = 1.7;
+const domeR = (s: Structure) => (s.kind === 'master' ? SHIELD_R * MASTER_SCALE : SHIELD_R);
+const domeY = (s: Structure) => (s.kind === 'master' ? SHIELD_Y * MASTER_SCALE : SHIELD_Y);
 
 const WHITE = new THREE.Color(0xffffff);
 const v1 = new THREE.Vector3();
@@ -225,74 +221,60 @@ function cacheMesh(color: THREE.Color) {
  * colour of where it goes, under a small dome. The collar is a LineLoop so the flash/lighting pass
  * (which recolours LineSegments) leaves it alone.
  */
-function socketMesh(fromColor: THREE.Color, toColor: THREE.Color) {
+function beaconMesh(color: THREE.Color) {
   const g = new THREE.Group();
-  const pts: THREE.Vector3[] = [];
-  for (let i = 0; i < 6; i++) pts.push(new THREE.Vector3(Math.cos((i / 6) * Math.PI * 2) * 2.4, 0.15, Math.sin((i / 6) * Math.PI * 2) * 2.4));
-  g.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: fromColor })));
-  g.add(wire(new THREE.CylinderGeometry(1.3, 1.9, 0.8, 6).translate(0, 0.4, 0), toColor, 0.08));
+  g.add(wire(new THREE.CylinderGeometry(0.9, 1.4, 0.6, 6).translate(0, 0.3, 0), color, 0.08));
+  g.add(wire(new THREE.CylinderGeometry(0.25, 0.4, 5, 4).translate(0, 3, 0), color, 0.12));
   const head = new THREE.Group();
-  head.position.y = 2.8;
-  head.add(wire(new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.8, 1), toColor, 0.2));
+  head.position.y = 6;
+  head.add(wire(new THREE.OctahedronGeometry(0.9, 0).scale(1, 1.6, 1), color, 0.25));
   g.add(head);
-  const shield = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(SOCKET_SHIELD_R, 1),
-    new THREE.MeshBasicMaterial({ color: toColor, wireframe: true, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
-  );
-  shield.position.y = SOCKET_SHIELD_Y;
-  g.add(shield);
-  return { g, head, shield };
+  return { g, head };
 }
 
-/** Put one of Crown's ring sockets at `u` for `link` (a route anywhere in the system). */
-export function addSocket(body: Body, u: THREE.Vector3, link: Link): Structure {
-  const spec = SPECS.socket;
-  const { g, head, shield } = socketMesh(link.from.color, link.to.color);
-  const f = tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+/** One of the beacons round Crown's master key at `u`, for `link` (a route anywhere in the system), tethered to the key. */
+export function addBeacon(body: Body, u: THREE.Vector3, link: Link, master: Structure): Structure {
+  const spec = SPECS.beacon;
+  const { g, head } = beaconMesh(link.to.color);
+  const f = tangentToward(u, master.u, new THREE.Vector3());
   g.position.copy(u).multiplyScalar(body.orbit(0));
   orient(g, body.upAt(u, new THREE.Vector3()), f);
   body.group.add(g);
+  const tether = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([u.clone().multiplyScalar(body.orbit(6)), master.u.clone().multiplyScalar(body.orbit(7))]),
+    new THREE.LineBasicMaterial({ color: link.to.color, transparent: true, opacity: 0.1, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  body.group.add(tether);
   const s: Structure = {
-    id: nextId++, kind: 'socket', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
-    mesh: g, mats: mats(g), base: link.to.color.clone(), flash: 0, cd: 0, burst: 0, head, link, shield, dome: shield, guards: [],
+    id: nextId++, kind: 'beacon', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
+    mesh: g, mats: mats(g), base: link.to.color.clone(), flash: 0, cd: 0, burst: 0, head, link, tether,
   };
   body.structures.push(s);
   return s;
 }
 
-/** Seconds a socket's fallen guard stays down before it rebuilds. */
-export const GUARD_REBUILD = 22;
-/** How far a socket's guards stand from it. */
-export const SOCKET_GUARD_R = 8;
-
-/** A socket's route has opened: wake it, and raise its guard turrets round it (tethered, like a key's). */
-export function wakeSocket(body: Body, s: Structure, count = 3) {
-  if (s.live) return;
-  s.live = true;
-  const e1 = tangentToward(s.u, s.f, new THREE.Vector3());
-  for (let i = 0; i < count; i++) {
-    const dir = e1.clone().applyAxisAngle(s.u, (i / count) * Math.PI * 2 + Math.PI / count);
-    const u = s.u.clone().applyAxisAngle(new THREE.Vector3().crossVectors(s.u, dir).normalize(), SOCKET_GUARD_R / body.radius);
-    const { g: mesh, head } = turretMesh();
-    const f = tangentToward(u, s.u, new THREE.Vector3());
-    mesh.position.copy(u).multiplyScalar(body.orbit(0));
-    orient(mesh, body.upAt(u, new THREE.Vector3()), f);
-    body.group.add(mesh);
-    const spec = SPECS.turret;
-    const g: Structure = {
-      id: nextId++, kind: 'turret', u, f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
-      mesh, mats: mats(mesh), base: new THREE.Color(COLORS.turret), flash: 0, cd: 1.5 + i * 0.5, burst: 0, head, guardOf: s, down: 0,
-    };
-    const to = u.clone().multiplyScalar(body.orbit(1.6)).sub(s.mesh.position).applyQuaternion(s.mesh.quaternion.clone().invert());
-    const tether = new THREE.Line(
-      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 3.2, 0), to]),
-      new THREE.LineBasicMaterial({ color: s.link!.to.color, transparent: true, opacity: 0.5 }),
-    );
-    s.mesh.add(tether);
-    g.tether = tether;
-    s.guards!.push(g);
-    body.structures.push(g);
-  }
+/** Crown's master key at `u`: a big white key, sealed under a dome. */
+export function addMaster(body: Body, u: THREE.Vector3): Structure {
+  const spec = SPECS.master;
+  const color = new THREE.Color(0xfff0c8);
+  const { g, crown } = keyMesh(color);
+  g.scale.setScalar(MASTER_SCALE);
+  const shield = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(SHIELD_R, 2),
+    new THREE.MeshBasicMaterial({ color, wireframe: true, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  shield.position.y = SHIELD_Y;
+  g.add(shield);
+  const f = tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  g.position.copy(u).multiplyScalar(body.orbit(0));
+  orient(g, body.upAt(u, new THREE.Vector3()), f);
+  body.group.add(g);
+  const s: Structure = {
+    id: nextId++, kind: 'master', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
+    mesh: g, mats: mats(g), base: color.clone(), flash: 0, cd: 0, burst: 0, head: crown, shield,
+  };
+  body.structures.push(s);
+  return s;
 }
 
 function depotMesh() {
@@ -511,42 +493,22 @@ export class StructureSystem {
       const col = s.flash > 0 ? WHITE : s.base;
       for (const m of s.mats) m.color.copy(col);
 
-      if (s.kind === 'socket') {
-        for (const g of s.guards!) {
-          if (g.alive) continue;
-          g.down = (g.down ?? 0) + dt;
-          if (g.down < GUARD_REBUILD) continue;
-          g.alive = true;
-          g.down = 0;
-          g.hp = SPECS.turret.hp;
-          g.flash = 0.3;
-          body.group.add(g.mesh);
-          if (g.tether) s.mesh.add(g.tether);
-          if (!s.shield && s.dome) {
-            s.shield = s.dome;
-            s.mesh.add(s.dome);
-            s.shieldHit = 1;
-          }
-          this.events.rebuilt(g);
-        }
-        // Dormant until its route opens; lit, it turns. Bare, it throbs.
+      if (s.kind === 'beacon') {
+        // Dark until its route opens; lit, it turns and its tether to the master key glows.
         const lit = !!s.live;
-        const armed = !s.shield;
-        s.base.copy(s.link!.to.color).multiplyScalar(lit ? (armed ? 0.75 + 0.25 * Math.sin(t * 6 + s.id) : 1) : 0.2);
-        s.head!.rotation.y = lit ? t * (armed ? 3 : 1.2) + s.id : 0;
-        if (s.shield) {
-          const mat = (s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial;
-          mat.opacity = lit ? 0.3 : 0.1;
-        }
+        s.base.copy(s.link!.to.color).multiplyScalar(lit ? 0.85 + 0.15 * Math.sin(t * 3 + s.id) : 0.15);
+        s.head!.rotation.y = lit ? t * 1.5 + s.id : 0;
+        ((s.tether as THREE.Line).material as THREE.LineBasicMaterial).opacity = lit ? 0.55 : 0.06;
+        continue;
       }
-      if (s.kind === 'key' || s.kind === 'socket') {
-        if (s.kind === 'key') s.head!.rotation.y = t * 1.2;
+      if (s.kind === 'key' || s.kind === 'master') {
+        s.head!.rotation.y = t * (s.kind === 'master' && !s.shield ? 3 : 1.2);
         if (s.shield) {
           // Idle shimmer, plus a flare and swell when it takes a hit: whiter, brighter, a touch bigger.
           const h = (s.shieldHit = Math.max(0, (s.shieldHit ?? 0) - dt * 4));
           const mat = (s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial;
           s.shield.rotation.y = -t * 0.4;
-          if (s.kind === 'key') mat.opacity = 0.25 + 0.12 * Math.sin(t * 3);
+          mat.opacity = 0.25 + 0.12 * Math.sin(t * 3);
           mat.opacity += 0.6 * h;
           mat.color.copy(s.base).lerp(WHITE, 0.7 * h);
           s.shield.scale.setScalar(1 + 0.05 * h);
@@ -615,7 +577,7 @@ export class StructureSystem {
   bulletHit(body: Body, p: THREE.Vector3, damage = 1) {
     // Shield domes stop shots at their surface (they're far wider than the key's own footprint).
     for (const k of body.structures) {
-      if ((k.kind !== 'key' && k.kind !== 'socket') || !k.alive || !k.shield) continue;
+      if ((k.kind !== 'key' && k.kind !== 'master') || !k.alive || !k.shield) continue;
       const c = body.worldPos(k.u, domeY(k), v2);
       const R = domeR(k);
       if (p.distanceToSquared(c) > R * R) continue;
