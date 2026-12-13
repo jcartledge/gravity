@@ -88,7 +88,7 @@ export const CFG = {
   camera: {
     // Surface: high, looking well ahead. The aim is worked out from the field of view so the ship sits
     // at the same height on any screen: shipFrame is how far down it sits, as a fraction of half the view.
-    surface: { back: 6.5, up: 11, shipFrame: 0.6, lookDown: 0 },
+    surface: { back: 6.5, up: 11, shipFrame: 0.65, lookDown: 0 },
     // Transfers: just as close, but a lower chase angle so strafing reads well.
     transit: { back: 6.5, up: 3.5, lookAhead: 12, lookDown: 1.5 },
     // Top-down (surface only, toggled): high over the ship, tipped just forward, heading up the screen.
