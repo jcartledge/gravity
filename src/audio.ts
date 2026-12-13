@@ -411,10 +411,11 @@ export class Audio {
    */
   engine(level: number, speed: number, push: number) {
     if (!this.running) return;
+    speed = Math.min(speed, 1.1); // a fast rail shouldn't wind it up into a whine
     if (!this.eng) this.buildEngine();
     const e = this.eng!;
     const t = this.ctx!.currentTime;
-    e.gain.gain.setTargetAtTime(level * 0.09, t, 0.12);
+    e.gain.gain.setTargetAtTime(level * 0.055, t, 0.12);
     const f = 41 + speed * 22;
     e.oscs[0].frequency.setTargetAtTime(f, t, 0.2);
     e.oscs[1].frequency.setTargetAtTime(f, t, 0.2);
@@ -581,9 +582,10 @@ export class Audio {
   gate(streak: number) {
     if (!this.ok('gate', 0.05)) return;
     const d = this.out({}, { verb: 0.3, echo: 0.3 });
-    const f = 880 * Math.pow(2, ([0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24][Math.min(streak, 10)]) / 12);
-    this.tone(d, { wave: 'triangle', f0: f, dur: 0.25, vol: 0.1 });
-    this.tone(d, { wave: 'sine', f0: f * 2, dur: 0.15, vol: 0.04 });
+    // A short pentatonic figure that repeats, rather than an endless climb.
+    const f = 659.3 * Math.pow(2, [0, 3, 5, 7, 10][streak % 5] / 12);
+    this.tone(d, { wave: 'triangle', f0: f, dur: 0.22, vol: 0.06 });
+    this.tone(d, { wave: 'sine', f0: f * 2, dur: 0.12, vol: 0.02 });
   }
 
   /** Launch: whoosh and a sub drop. */
