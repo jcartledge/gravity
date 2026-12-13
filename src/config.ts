@@ -91,7 +91,7 @@ export const CFG = {
     // Transfers: just as close, but a lower chase angle so strafing reads well.
     transit: { back: 6.5, up: 3.5, lookAhead: 12, lookDown: 1.5 },
     // Top-down (surface only, toggled): high over the ship, tipped just forward, heading up the screen.
-    top: { back: 3, up: 30, lookAhead: 6, fov: 62 },
+    top: { back: 0, up: 30, lookAhead: 14, fov: 62 },
     lerp: 5,
     fov: 77,
     transitFov: 90,
