@@ -311,7 +311,7 @@ export class Audio {
   }
 
   /** Filtered noise with a cutoff sweep. */
-  private noise(dest: AudioNode, o: { type: BiquadFilterType; f0: number; f1?: number; q?: number; t?: number; dur: number; vol: number; attack?: number; hold?: number }) {
+  private noise(dest: AudioNode, o: { type: BiquadFilterType; f0: number; f1?: number; sweep?: number; q?: number; t?: number; dur: number; vol: number; attack?: number; hold?: number }) {
     const ctx = this.ctx!;
     const t = o.t ?? ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -320,7 +320,7 @@ export class Audio {
     const f = ctx.createBiquadFilter();
     f.type = o.type;
     f.frequency.setValueAtTime(o.f0, t);
-    if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t + (o.hold ?? 0) + o.dur);
+    if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t + (o.sweep ?? (o.hold ?? 0) + o.dur));
     f.Q.value = o.q ?? 0.8;
     const env = ctx.createGain();
     const a = o.attack ?? 0.002;
@@ -738,11 +738,11 @@ export class Audio {
     const lp = this.ctx!.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(9000, t);
-    lp.frequency.setValueAtTime(9000, t + 0.9);
-    lp.frequency.exponentialRampToValueAtTime(1200, t + 2);
+    lp.frequency.setValueAtTime(9000, t + 1.1);
+    lp.frequency.exponentialRampToValueAtTime(700, t + 3.6);
     lp.connect(clean);
-    this.noise(lp, { type: 'bandpass', f0: 200, f1: 6000, q: 1.2, dur: 1.4, hold: 0.4, vol: 0.35, attack: 0.1 });
-    for (const det of [-14, 0, 14]) this.tone(lp, { wave: 'sawtooth', f0: 110, f1: 1760, sweep: 1.3, dur: 0.6, hold: 0.7, vol: 0.05, attack: 0.05, detune: det });
+    this.noise(lp, { type: 'bandpass', f0: 200, f1: 6000, sweep: 1.4, q: 1.2, dur: 2.8, hold: 0.5, vol: 0.35, attack: 0.1 });
+    for (const det of [-14, 0, 14]) this.tone(lp, { wave: 'sawtooth', f0: 110, f1: 1760, sweep: 1.3, dur: 1.8, hold: 0.7, vol: 0.05, attack: 0.05, detune: det });
     // Sparks, scattered as it goes.
     for (let i = 0; i < 6; i++) this.fm(clean, { f: 1800 + Math.random() * 2500, ratio: 1.41, index: 2, dur: 0.25, vol: 0.035, t: t + 0.15 + i * 0.12 });
   }
