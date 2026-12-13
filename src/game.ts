@@ -280,6 +280,7 @@ export class Game {
       struck: (at) => this.audio.tick(this.at(at)),
     });
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
+    this.audio.place = (src, k) => this.placeOf(src, k);
     this.audio.onStart = () => { this.music = new Music(this.audio); };
     setupSoundPanel(this.audio, {
       get: () => this.topDown,
@@ -1053,6 +1054,7 @@ export class Game {
   private updateMusic(dt: number) {
     // The gate's pull: only on a surface (a warp's own charge readout is something else).
     this.audio.pull(this.mode === 'surface' && !this.transit ? this.charge : 0);
+    this.audio.follow();
     const m = this.music;
     if (!m) return;
     const b = this.current;
@@ -1089,7 +1091,12 @@ export class Game {
 
   /** Stereo position and distance level of a world point, for a sound. `k` scales the level. */
   private at(p: THREE.Vector3, k = 1): Pos {
-    const v = tmpA.copy(p).applyMatrix4(this.camera.matrixWorldInverse);
+    return { ...this.placeOf(p, k), src: p.clone(), k };
+  }
+
+  /** Pan, level and air for a world point as heard from the camera right now. */
+  private placeOf(p: { x: number; y: number; z: number }, k: number): Pos {
+    const v = tmpA.set(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);
     const d = v.length();
     // Falls off fast past arm's length, and loses its top end with distance.
     const x = Math.max(0, d - 12) / 28;

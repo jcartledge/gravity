@@ -11,7 +11,26 @@ export interface Pos {
   gain?: number;
   /** 0 close .. 1 far: distant sounds lose their top end, like through air. */
   far?: number;
+  /** Where it happened, in the world: the sound follows it as you move (see Audio.place). */
+  src?: { x: number; y: number; z: number };
+  /** Level scale for `src` (as passed to the game's placement). */
+  k?: number;
 }
+
+/** One playing voice tied to a world point: its pan, level and air filter, re-aimed every frame. */
+interface Placed {
+  src: { x: number; y: number; z: number };
+  k: number;
+  pan: StereoPannerNode;
+  lvl: GainNode;
+  air: BiquadFilterNode | null;
+  until: number;
+}
+
+/** How long a voice keeps following its point: longer than any one-shot effect rings. */
+const PLACED_LIFE = 4;
+
+const airFreq = (far: number) => 600 + 16000 * (1 - far) ** 2.5;
 
 type Wave = OscillatorType;
 
@@ -237,6 +256,28 @@ export class Audio {
   }
 
   /** Output chain for one voice: gain envelope → [crush] → pan → sfx (+ sends). */
+  /** Where a world point sits for the listener now (set by the game); placed voices follow it. */
+  place: ((src: { x: number; y: number; z: number }, k: number) => Pos) | null = null;
+  private placed: Placed[] = [];
+
+  /** Every frame: re-aim the voices still ringing at the points they came from, as the ship moves. */
+  follow() {
+    const ctx = this.ctx;
+    if (!ctx || !this.place || this.placed.length === 0) return;
+    const now = ctx.currentTime;
+    let j = 0;
+    for (const v of this.placed) {
+      if (now > v.until) continue;
+      const p = this.place(v.src, v.k);
+      // Smoothed a touch, so a frame hitch doesn't click.
+      v.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p.pan ?? 0)), now, 0.03);
+      v.lvl.gain.setTargetAtTime(p.gain ?? 1, now, 0.03);
+      v.air?.frequency.setTargetAtTime(airFreq(p.far ?? 0), now, 0.05);
+      this.placed[j++] = v;
+    }
+    this.placed.length = j;
+  }
+
   private out(p: Pos, opts: { crush?: number; verb?: number; echo?: number } = {}) {
     const ctx = this.ctx!;
     const g = ctx.createGain();
@@ -246,10 +287,12 @@ export class Audio {
       ws.curve = this.crush(opts.crush);
       node = node.connect(ws);
     }
-    if (p.far && p.far > 0.02) {
-      const air = ctx.createBiquadFilter();
+    let air: BiquadFilterNode | null = null;
+    // A placed sound always gets the filter: you might fly away from it while it rings.
+    if ((p.far && p.far > 0.02) || p.src) {
+      air = ctx.createBiquadFilter();
       air.type = 'lowpass';
-      air.frequency.value = 600 + 16000 * (1 - p.far) ** 2.5;
+      air.frequency.value = airFreq(p.far ?? 0);
       node = node.connect(air);
     }
     const pan = ctx.createStereoPanner();
@@ -258,6 +301,7 @@ export class Audio {
     const lvl = ctx.createGain();
     lvl.gain.value = p.gain ?? 1;
     pan.connect(lvl).connect(this.sfx);
+    if (p.src && this.place) this.placed.push({ src: p.src, k: p.k ?? 1, pan, lvl, air, until: ctx.currentTime + PLACED_LIFE });
     const r = ctx.createGain();
     r.gain.value = 0.3;
     lvl.connect(r).connect(this.room);
