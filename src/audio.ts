@@ -715,20 +715,13 @@ export class Audio {
     for (let i = 0; i < 6; i++) this.fm(d, { f: 1800 + Math.random() * 2500, ratio: 1.41, index: 2, dur: 0.25, vol: 0.035, t: t + 0.15 + i * 0.12 });
   }
 
-  /** Captured by the next world: the warp lets go (a falling sweep), a deep boom, then a bright chord rings out with the bands. */
+  /** Captured by the next world: the warp lets go (a falling sweep), then a deep boom. */
   capture() {
     if (!this.ok('capture', 1, 2)) return;
     const d = this.out({}, { verb: 0.6, crush: 9 });
-    const t = this.ctx!.currentTime;
     this.noise(d, { type: 'bandpass', f0: 7000, f1: 300, q: 1.4, dur: 0.9, vol: 0.4 });
     this.tone(d, { wave: 'sine', f0: 100, f1: 30, dur: 1.6, hold: 0.15, vol: 0.7 });
     this.noise(d, { type: 'lowpass', f0: 1500, f1: 90, dur: 1.4, hold: 0.1, vol: 0.3 });
-    // The ring: an A major-ninth stack, struck and spread through the echo, lowest first like the bands going out.
-    const s = this.out({}, { verb: 0.8, echo: 0.45 });
-    [220, 277.2, 329.6, 415.3, 493.9].forEach((f, i) => {
-      this.fm(s, { f, ratio: 3.5, index: 1.4, dur: 2.2, vol: 0.06, t: t + 0.05 + i * 0.07 });
-      this.tone(s, { wave: 'sawtooth', f0: f, t: t + 0.05, dur: 2, vol: 0.022, attack: 0.02, detune: i % 2 ? 7 : -7 });
-    });
   }
 
   /** Breaking through a shell face. */
