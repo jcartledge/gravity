@@ -351,7 +351,7 @@ export class Audio {
       // A wide pair, one each side.
       for (const side of [-0.5, 0.5]) {
         const d = this.out({ pan: side, gain: p.gain });
-        this.noise(d, { type: 'bandpass', f0: 900, f1: 500, q: 1.2, dur: 0.05, vol: 0.05 });
+        this.noise(d, { type: 'bandpass', f0: 800, q: 0.9, dur: 0.045, vol: 0.045 });
       }
       return;
     }
@@ -364,7 +364,7 @@ export class Audio {
       // A dull thud.
       this.noise(d, { type: 'lowpass', f0: 500, f1: 120, dur: 0.08, vol: 0.12 });
       this.tone(d, { wave: 'sine', f0: 110, f1: 55, dur: 0.07, vol: 0.08 });
-    } else this.noise(d, { type: 'bandpass', f0: 1100, f1: 600, q: 1.5, dur: 0.045, vol: 0.07 });
+    } else this.noise(d, { type: 'bandpass', f0: 900, q: 0.9, dur: 0.04, vol: 0.06 });
   }
 
   // ---------------------------------------------------------------- engine
@@ -378,13 +378,15 @@ export class Audio {
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
     filter.frequency.value = 300;
-    filter.Q.value = 3;
+    filter.Q.value = 0.7;
+    // A smooth hum: a sine and a soft triangle an octave up (no detuned pairs, which beat like a diesel).
     const oscs = [0, 1, 2].map((i) => {
       const o = ctx.createOscillator();
-      o.type = i === 2 ? 'square' : 'sawtooth';
-      o.frequency.value = i === 2 ? 27.5 : 55;
-      o.detune.value = [-9, 9, 0][i];
-      o.connect(filter);
+      o.type = i === 1 ? 'triangle' : 'sine';
+      o.frequency.value = 55;
+      const g = ctx.createGain();
+      g.gain.value = [1, 0.35, 0.3][i];
+      o.connect(g).connect(filter);
       o.start();
       return o;
     });
@@ -415,21 +417,22 @@ export class Audio {
     if (!this.eng) this.buildEngine();
     const e = this.eng!;
     const t = this.ctx!.currentTime;
-    e.gain.gain.setTargetAtTime(level * 0.055, t, 0.12);
-    const f = 41 + speed * 22;
+    e.gain.gain.setTargetAtTime(level * 0.04, t, 0.12);
+    const f = 110 + speed * 45;
     e.oscs[0].frequency.setTargetAtTime(f, t, 0.2);
-    e.oscs[1].frequency.setTargetAtTime(f, t, 0.2);
-    e.oscs[2].frequency.setTargetAtTime(f / 2, t, 0.2);
-    e.filter.frequency.setTargetAtTime(180 + speed * 260 + Math.max(0, push) * 500, t, 0.1);
+    e.oscs[1].frequency.setTargetAtTime(f * 2, t, 0.2);
+    e.oscs[2].frequency.setTargetAtTime(f * 3, t, 0.2);
+    e.filter.frequency.setTargetAtTime(500 + speed * 600 + Math.max(0, push) * 700, t, 0.1);
     e.hissF.frequency.setTargetAtTime(500 + speed * 1500, t, 0.2);
-    e.hiss.gain.setTargetAtTime(0.15 + speed * 0.35, t, 0.2);
+    e.hiss.gain.setTargetAtTime(0.1 + speed * 0.25, t, 0.2);
   }
 
   /** Homing missile away: a rising chirp. */
   missile(p: Pos = {}) {
-    if (!this.ok('missile', 0.1)) return;
-    const d = this.out(p, { echo: 0.15 });
-    this.tone(d, { wave: 'sine', f0: 500, f1: 1900, dur: 0.12, vol: 0.08 });
+    // A soft breathy whoosh (a rising sine read as a water drip).
+    if (!this.ok('missile', 0.12)) return;
+    const d = this.out(p);
+    this.noise(d, { type: 'bandpass', f0: 700, f1: 1400, q: 1.2, attack: 0.02, dur: 0.12, vol: 0.04 });
   }
 
   /** A shot landing on something that doesn't die yet. */
