@@ -17,6 +17,7 @@ import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from '
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { buildSlide, bump, pointOn, type Slide } from './slide';
+import { Diag } from './diag';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R } from './structures';
@@ -206,6 +207,7 @@ export class Game {
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
   private lastWin: string = 'none';
+  private diag = new Diag();
   /** Which worlds' structures are drawn, as `name>name`: only where you are (and where you're headed). */
   private shownKey = '';
   /** Time spent stranded (no bombs, a key standing, nothing to get bombs from). */
@@ -260,11 +262,12 @@ export class Game {
       if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
     };
-    // Test jumps: Shift+C, Crown with every route open; Shift+S, straight into the slide.
+    // Test jumps: Shift+C, Crown with every route open; Shift+S, straight into the slide. Shift+D: diagnostics.
     addEventListener('keydown', (e) => {
       if (!e.shiftKey) return;
       if (e.code === 'KeyC') this.debugJump(false);
       if (e.code === 'KeyS') this.debugJump(true);
+      if (e.code === 'KeyD') this.diag.toggle();
     });
     this.hud.message(`orbit: ${this.current.name}`);
     this.hud.ships(this.lives, CFG.ship.lives, 2.5);
@@ -397,6 +400,9 @@ export class Game {
     this.updateShipVisual(dt);
     this.updateCamera(dt);
     this.updateHud(dt);
+    const inp = this.input;
+    this.diag.sample({ realDt: this.realDt, steer: { key: inp.keySteer, mouse: inp.mouseSteer, pad: inp.padSteer, touch: inp.touchSteer },
+      shake: this.shake, rumble: this.rumble, camera: this.camera, ship: this.pos, fwd: this.fwd, up: this.camUp });
   }
 
   // ---------------------------------------------------------------- surface

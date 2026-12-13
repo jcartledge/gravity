@@ -72,6 +72,8 @@ export class Input implements Controls {
   private axis(pos: string[], neg: string[]) {
     return (this.has(...pos) ? 1 : 0) - (this.has(...neg) ? 1 : 0);
   }
+  /** Keyboard's share of steering alone (for the diagnostic overlay). */
+  get keySteer() { return this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']); }
   get steer() { return clamp1(this.axis(['KeyD', 'ArrowRight'], ['KeyA', 'ArrowLeft']) + this.touchSteer + this.mouseSteer + this.padSteer); }
   /** Flight-stick style everywhere: pull back (S/down) to climb, push forward (W/up) to dive. */
   get climb() { return clamp1(this.axis(['KeyS', 'ArrowDown'], ['KeyW', 'ArrowUp']) + this.touchClimb + this.mouseClimb + this.padClimb); }
