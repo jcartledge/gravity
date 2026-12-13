@@ -73,6 +73,8 @@ interface Ring {
 interface Transit {
   /** A warp between worlds, a drop through a hole in a shell, or the slide home from Crown. */
   kind: 'warp' | 'hole' | 'slide';
+  /** The reverse whoosh into the capture has started. */
+  swelled?: boolean;
   rail: Rail;
   from: Body;
   target: Body;
@@ -302,11 +304,15 @@ export class Game {
       if (e.code === 'KeyK') this.debugFight(false);
       if (e.code === 'KeyJ') this.debugFight(true);
     });
-    // Test jumps: 1–6 drop you onto Kettle, Halo, Mire, the Hollow, Vane, Crown.
+    // Test jumps: 1–6 drop you onto Kettle, Halo, Mire, the Hollow, Vane, Crown; 7 the slide, 8 the
+    // Crucible (the fight), 9 the core.
     addEventListener('keydown', (e) => {
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(e.code);
       if (i >= 0) this.debugPlanet(['Kettle', 'Halo', 'Mire', 'Hollow', 'Vane', 'Crown'][i]);
+      if (e.code === 'Digit7') this.debugJump(true);
+      if (e.code === 'Digit8') this.debugFight(false);
+      if (e.code === 'Digit9') this.debugFight(true);
     });
     // On a phone: triple-tap the planet name (top left) to jump to the fight inside Kettle; again, for its
     // second phase. Or load the page with #kettle / #core.
@@ -2040,6 +2046,12 @@ export class Game {
       }
     }
 
+    // The capture's reverse whoosh: start it so it peaks as you arrive.
+    const left = tr.kind === 'warp' && !tr.swelled ? this.timeLeft(tr) : 99;
+    if (left < 1.4) {
+      tr.swelled = true;
+      this.audio.captureIn(Math.max(0.3, left));
+    }
     if (tr.dist >= tr.rail.length) this.arrive();
   }
 
@@ -2049,6 +2061,25 @@ export class Game {
     this.particles.burst(rock.pos, COL.rock, 30, 12);
     this.scene.remove(rock.mesh);
     tr.rocks.splice(i, 1);
+  }
+
+  /** Seconds to the end of the rail, running the speed easing forward (it slows on approach). */
+  private timeLeft(tr: Transit) {
+    const T = CFG.transfer;
+    const len = tr.rail.length;
+    if ((len - tr.dist) / Math.max(1, tr.speed) > 4) return 99;
+    const cruise = tr.kind === 'warp' ? T.railSpeed : tr.kind === 'slide' ? T.railSpeed * 1.3 : 72;
+    let d = tr.dist, v = tr.speed, t = 0;
+    const dt = 1 / 60;
+    while (d < len && t < 10) {
+      const inK = THREE.MathUtils.smoothstep(d, 0, tr.ramp);
+      const outK = THREE.MathUtils.smoothstep(d, len - tr.ramp, len);
+      const target = THREE.MathUtils.lerp(THREE.MathUtils.lerp(tr.startSpeed, cruise, inK), tr.endSpeed, outK);
+      v += (target - v) * damp(4, dt);
+      d += v * dt;
+      t += dt;
+    }
+    return t;
   }
 
   private arrive() {

@@ -747,6 +747,16 @@ export class Audio {
     for (let i = 0; i < 6; i++) this.fm(clean, { f: 1800 + Math.random() * 2500, ratio: 1.41, index: 2, dur: 0.25, vol: 0.035, t: t + 0.15 + i * 0.12 });
   }
 
+  /** The run-in to a capture: a reverse whoosh, swelling over `T` seconds and stopping dead at the arrival. */
+  captureIn(T: number) {
+    if (!this.ok('capturein', 1, 2)) return;
+    const d = this.out({}, { verb: 0.25 });
+    const end = 0.03;
+    this.noise(d, { type: 'bandpass', f0: 300, f1: 5000, sweep: T, q: 1.1, attack: T, dur: end, vol: 0.4 });
+    this.noise(d, { type: 'highpass', f0: 2000, f1: 7000, sweep: T, attack: T, dur: end, vol: 0.12 });
+    for (const det of [-12, 12]) this.tone(d, { wave: 'sawtooth', f0: 220, f1: 880, sweep: T, attack: T, dur: end, vol: 0.035, detune: det });
+  }
+
   /** Captured by the next world: the warp lets go (a falling sweep), then a deep boom. */
   capture() {
     if (!this.ok('capture', 1, 2)) return;
