@@ -157,6 +157,8 @@ export class Game {
   private bullets: Bullet[] = [];
   private fireCd = 0;
   private charge = 0;
+  /** Where the gate pulling you is (for the lead-up sound's pan). */
+  private pullAt = new THREE.Vector3();
   private wasTransit = false;
   private musicReset = false;
   private score = 0;
@@ -515,6 +517,7 @@ export class Game {
     // anticipation effects: tightening rings, bloom, FOV).
     const gate = this.nearestGate();
     let launchTo: Body | null = null;
+    if (gate) this.pullAt.copy(gate.center);
     if (gate) {
       const T = CFG.transfer;
       const horiz = this.u.angleTo(gate.axis) * (b.radius + gate.alt);
@@ -548,6 +551,7 @@ export class Game {
     if (this.finalGate && this.won <= 0) {
       const g = this.finalGate;
       const horiz = this.u.angleTo(g.axis) * b.radius;
+      if (!gate) b.worldPos(g.axis, g.alt, this.pullAt);
       this.charge = Math.max(this.charge, THREE.MathUtils.clamp(1 - horiz / 45, 0, 1) * THREE.MathUtils.smoothstep(this.alt, g.alt - 6, g.alt - g.r * 0.5));
       if (horiz < g.r + CFG.transfer.gateReach && Math.abs(this.alt - g.alt) < g.r) {
         this.startSlide();
@@ -1053,7 +1057,7 @@ export class Game {
    */
   private updateMusic(dt: number) {
     // The gate's pull: only on a surface (a warp's own charge readout is something else).
-    this.audio.pull(this.mode === 'surface' && !this.transit ? this.charge : 0);
+    this.audio.pull(this.mode === 'surface' && !this.transit ? this.charge : 0, this.placeOf(this.pullAt, 1).pan);
     this.audio.follow();
     const m = this.music;
     if (!m) return;

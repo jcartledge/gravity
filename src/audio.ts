@@ -688,7 +688,7 @@ export class Audio {
 
   // ---------------------------------------------------------------- warp: pull, launch, capture
 
-  private pullV: { gain: GainNode; band: BiquadFilterNode; oscs: OscillatorNode[]; lp: BiquadFilterNode; lfo: OscillatorNode; depth: GainNode } | null = null;
+  private pullV: { gain: GainNode; pan: StereoPannerNode; band: BiquadFilterNode; oscs: OscillatorNode[]; lp: BiquadFilterNode; lfo: OscillatorNode; depth: GainNode } | null = null;
 
   private buildPull() {
     const ctx = this.ctx!;
@@ -732,16 +732,18 @@ export class Audio {
     const og = ctx.createGain();
     og.gain.value = 0.35;
     lp.connect(og).connect(trem);
-    trem.connect(gain);
-    gain.connect(this.sfx);
+    // Panned toward the gate, so you can hear where it is.
+    const pan = ctx.createStereoPanner();
+    trem.connect(gain).connect(pan);
+    pan.connect(this.sfx);
     const v = ctx.createGain();
     v.gain.value = 0.4;
-    gain.connect(v).connect(this.verb);
-    this.pullV = { gain, band, oscs, lp, lfo, depth };
+    pan.connect(v).connect(this.verb);
+    this.pullV = { gain, pan, band, oscs, lp, lfo, depth };
   }
 
-  /** The warp gate's pull, every frame: `k` 0..1 is how close you are. Rises, brightens and throbs faster. */
-  pull(k: number) {
+  /** The warp gate's pull, every frame: `k` 0..1 is how close you are, `pan` where the gate is. Rises, brightens and throbs faster. */
+  pull(k: number, pan = 0) {
     if (!this.running) return;
     if (!this.pullV) {
       if (k <= 0) return;
@@ -751,6 +753,7 @@ export class Audio {
     const t = this.ctx!.currentTime;
     const on = this.settings.sfxOn ? 1 : 0;
     v.gain.gain.setTargetAtTime(on * 0.09 * k ** 1.5, t, 0.08);
+    v.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.06);
     v.band.frequency.setTargetAtTime(300 + 3500 * k * k, t, 0.08);
     v.lp.frequency.setTargetAtTime(300 + 2600 * k, t, 0.08);
     const f = 55 * Math.pow(2, k * 1.5);
