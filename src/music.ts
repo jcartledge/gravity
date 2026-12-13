@@ -66,12 +66,12 @@ export class Music {
     this.timer = window.setInterval(() => this.tick(), 25);
   }
 
-  /** Ask for a track; it comes in on the next bar. */
-  play(name: TrackName) {
+  /** Ask for a track; it comes in on the next bar, or with `now`, at once (timed to an effect: launch, capture). */
+  play(name: TrackName, now = false) {
     if (name === this.name && !this.pending) return;
-    if (name === this.pending) return;
+    if (name === this.pending && !now) return;
     this.pending = name;
-    if (!this.song) this.swap(this.ctx.currentTime + 0.05);
+    if (!this.song || now) this.swap(this.ctx.currentTime + 0.02);
   }
 
   /** Muffle the music: `depth` 0..1, recovering over `time` seconds. */
@@ -100,10 +100,11 @@ export class Music {
       const old = this.song;
       // The warp wash rings on into the arrival; everything else gets out of the way quickly.
       const wash = this.name === 'warp';
-      old.out.gain.setTargetAtTime(0, t, wash ? 1.5 : 0.5);
+      // The wash rings on into the arrival; a track cut by a launch goes quickly, under the crack.
+      old.out.gain.cancelScheduledValues(t);
+      old.out.gain.setTargetAtTime(0, t, wash ? 1.5 : name === 'warp' ? 0.15 : 0.5);
       old.stop(t + (wash ? 8 : 3));
     }
-    const prev = this.name;
     this.name = name;
     const make: Record<TrackName, () => Song> = {
       kettle: () => new Bleep(this.ctx, this.noise, this),
@@ -122,8 +123,8 @@ export class Music {
     this.song.out.gain.setValueAtTime(0, t);
     // Level trims, measured so each track sits near the same loudness.
     const trim: Record<TrackName, number> = { kettle: 1.35, crucible: 0.85, core: 1, warp: 1, halo: 1.1, mire: 1.8, hollow: 1.9, vane: 1.6, crown: 1.4, slide: 2 };
-    const from = prev;
-    this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : from === 'warp' ? 1.5 : 0.05));
+    // Into the warp the wash swells up; out of it the beat lands with the capture's boom.
+    this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : 0.03));
     this.n = 0;
     this.next = t;
   }

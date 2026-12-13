@@ -155,6 +155,7 @@ export class Game {
   private bullets: Bullet[] = [];
   private fireCd = 0;
   private charge = 0;
+  private wasTransit = false;
   private score = 0;
 
   private beacon = new THREE.Group();
@@ -1035,7 +1036,10 @@ export class Game {
     const tr = this.transit;
     const worlds: Record<string, TrackName> = { Kettle: 'kettle', Halo: 'halo', Mire: 'mire', Hollow: 'hollow', Vane: 'vane', Crown: 'crown', Crucible: 'crucible', Core: 'core' };
     // A drop through a hole goes straight to the inside world's track.
-    m.play(tr ? (tr.kind === 'slide' ? 'slide' : tr.kind === 'hole' ? worlds[tr.target.name] ?? 'warp' : 'warp') : worlds[b.name] ?? 'warp');
+    // Going into a transit or coming out of one, the change is immediate, on the launch or the capture.
+    const moved = !!tr !== this.wasTransit;
+    this.wasTransit = !!tr;
+    m.play(tr ? (tr.kind === 'slide' ? 'slide' : tr.kind === 'hole' ? worlds[tr.target.name] ?? 'warp' : 'warp') : worlds[b.name] ?? 'warp', moved);
     let near = 0;
     if (this.mode === 'surface') for (const e of this.field.enemies) if (e.pos.distanceTo(this.pos) < 80) near++;
     const fight = this.phase === 'off' ? 0 : this.phase === 'core' || this.phase === 'dying' ? 0.8 : 0.45;

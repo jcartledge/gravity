@@ -689,12 +689,10 @@ export class Audio {
     v.depth.gain.setTargetAtTime(0.15 + 0.3 * k, t, 0.1);
   }
 
-  /** Crossing into a gate's window: a shimmer that blooms out with the ripple on the ground. */
+  /** Crossing into a gate's window: a rush that blooms out with the ripple on the ground. */
   windowIn() {
     if (!this.ok('window', 0.5, 1)) return;
     const d = this.out({}, { verb: 0.7, echo: 0.4 });
-    const t = this.ctx!.currentTime;
-    [440, 554.4, 659.3, 880, 1108.7].forEach((f, i) => this.fm(d, { f, ratio: 2, index: 1.2, dur: 1.2, vol: 0.07, t: t + i * 0.045 }));
     this.noise(d, { type: 'bandpass', f0: 800, f1: 4000, q: 2, dur: 0.7, vol: 0.2, attack: 0.15 });
   }
 
