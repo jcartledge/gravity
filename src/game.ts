@@ -2343,7 +2343,6 @@ export class Game {
     };
     if (this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
-      this.audio.shot(this.loadout.stack[this.loadout.stack.length - 1] ?? null);
       shot(-1, 0);
       shot(1, 0);
       for (let k = 1; k <= L.level('spread'); k++) {
@@ -2373,7 +2372,6 @@ export class Game {
     };
     if (this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
-      this.audio.shot(this.loadout.stack[this.loadout.stack.length - 1] ?? null);
       shot(-1, 0);
       shot(1, 0);
       for (let k = 1; k <= L.level('spread'); k++) {

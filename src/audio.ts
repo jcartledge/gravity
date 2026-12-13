@@ -379,13 +379,14 @@ export class Audio {
     filter.type = 'lowpass';
     filter.frequency.value = 300;
     filter.Q.value = 0.7;
-    // A smooth hum: a sine and a soft triangle an octave up (no detuned pairs, which beat like a diesel).
+    // A hum: two slightly detuned tones that beat against each other, and a soft triangle an octave up.
     const oscs = [0, 1, 2].map((i) => {
       const o = ctx.createOscillator();
-      o.type = i === 1 ? 'triangle' : 'sine';
-      o.frequency.value = 55;
+      o.type = i === 2 ? 'triangle' : 'sawtooth';
+      o.frequency.value = 110;
+      o.detune.value = [-9, 9, 0][i];
       const g = ctx.createGain();
-      g.gain.value = [1, 0.35, 0.3][i];
+      g.gain.value = [0.6, 0.6, 0.35][i];
       o.connect(g).connect(filter);
       o.start();
       return o;
@@ -420,8 +421,8 @@ export class Audio {
     e.gain.gain.setTargetAtTime(level * 0.04, t, 0.12);
     const f = 110 + speed * 45;
     e.oscs[0].frequency.setTargetAtTime(f, t, 0.2);
-    e.oscs[1].frequency.setTargetAtTime(f * 2, t, 0.2);
-    e.oscs[2].frequency.setTargetAtTime(f * 3, t, 0.2);
+    e.oscs[1].frequency.setTargetAtTime(f, t, 0.2);
+    e.oscs[2].frequency.setTargetAtTime(f * 2, t, 0.2);
     e.filter.frequency.setTargetAtTime(500 + speed * 600 + Math.max(0, push) * 700, t, 0.1);
     e.hissF.frequency.setTargetAtTime(500 + speed * 1500, t, 0.2);
     e.hiss.gain.setTargetAtTime(0.1 + speed * 0.25, t, 0.2);
