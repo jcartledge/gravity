@@ -51,6 +51,8 @@ const rel = new THREE.Vector3();
 const ground = new THREE.Vector3();
 const rv = new THREE.Vector3();
 const miss = new THREE.Vector3();
+/** Fastest the autopilot's steering can change, per second (full left to full right in a third of a second). */
+const STEER_RATE = 6;
 
 export class Autopilot implements Controls {
   steer = 0;
@@ -66,22 +68,34 @@ export class Autopilot implements Controls {
   private altTarget = 0;
   /** What it's doing, for the HUD. */
   intent = '';
+  private dt = 0;
+  /** Steering actually sent last frame (rate-limited). */
+  private out = 0;
+  /** Side chosen to pass the structure in the way (+1 right, -1 left), held a moment once clear. */
+  private avoidDir = 0;
+  private avoidHold = 0;
 
   update(dt: number, v: DemoView) {
     this.bomb = this.burning = false;
     this.fire = true;
+    this.dt = dt;
     if (v.mode === 'transit') {
       this.body = null;
       this.flyTransit(v);
-      return;
+    } else {
+      if (v.body !== this.body) {
+        this.body = v.body;
+        this.time = 0;
+        this.route = null;
+      }
+      this.time += dt;
+      this.flySurface(v);
     }
-    if (v.body !== this.body) {
-      this.body = v.body;
-      this.time = 0;
-      this.route = null;
-    }
-    this.time += dt;
-    this.flySurface(v);
+    // Like a thumb on a stick: steering can't jump from full left to full right in one frame. (Unlimited,
+    // any rule that flips sign frame to frame shakes the ship, and the camera with it, side to side.)
+    const max = STEER_RATE * dt;
+    this.out += THREE.MathUtils.clamp(this.steer - this.out, -max, max);
+    this.steer = this.out;
   }
 
   // ---------------------------------------------------------------- surface
@@ -353,12 +367,22 @@ export class Autopilot implements Controls {
       if (climbable && over - v.alt < climbRate * t) continue; // we'll make it over
       // Can't clear it in time (or at all): steer away, harder the closer and more head-on it is.
       const urgency = (1 - Math.max(0, ahead) / look) * (1 - Math.min(1, Math.abs(side) / (clear + 2)));
-      const dir = Math.abs(side) > 0.3 ? -Math.sign(side) : steer >= 0 ? 1 : -1;
+      // Pass on the side already chosen; otherwise away from it (or, dead ahead, the way we're turning).
+      const dir = this.avoidDir || (Math.abs(side) > 0.3 ? -Math.sign(side) : steer >= 0 ? 1 : -1);
       push += dir * (0.8 + 3 * urgency);
     }
     if (floor > -Infinity) this.altTarget = Math.max(this.altTarget, floor);
     if (Math.abs(push) > 0.3) {
+      // Commit to that side until well clear, so the next frame doesn't pick the other one.
+      this.avoidDir = Math.sign(push);
+      this.avoidHold = 0.5;
       return steer * 0.25 + push;
+    }
+    if (this.avoidHold > 0) {
+      // Just cleared it: don't swing straight back into it.
+      this.avoidHold -= this.dt;
+      if (this.avoidHold <= 0) this.avoidDir = 0;
+      else if (Math.sign(steer) === -this.avoidDir) return steer * 0.25;
     }
     return steer;
   }
