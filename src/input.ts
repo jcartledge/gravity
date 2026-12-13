@@ -6,7 +6,9 @@ const BOMB_BUFFER_MS = 400;
 const FLY_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ...BOMB_KEYS];
 
 /** Keys that never count as taking control. */
-const IGNORE = new Set(['MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'Tab', 'CapsLock']);
+const IGNORE = new Set(['MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'Tab', 'CapsLock',
+  // View and sound toggles: switching camera or muting music isn't taking the controls.
+  'KeyV', 'KeyM']);
 
 const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 
