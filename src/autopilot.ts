@@ -20,8 +20,10 @@ export interface DemoView {
   f: V3;
   alt: number;
   pos: V3;
-  enemies: readonly { pos: V3 }[];
-  enemyBullets: readonly { pos: V3; f: V3; speed: number }[];
+  /** tele: winding up an attack (a dasher about to lunge down its heading). */
+  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number } }[];
+  /** altTarget: the layer a bullet settles on (your altitude when it was fired). */
+  enemyBullets: readonly { pos: V3; f: V3; speed: number; altTarget: number }[];
   speed: number;
   pickups: readonly { pos: V3 }[];
   bombs: number;
@@ -55,6 +57,10 @@ const rv = new THREE.Vector3();
 const miss = new THREE.Vector3();
 /** Fastest the autopilot's steering can change, per second (full left to full right in a third of a second). */
 const STEER_RATE = 6;
+/** Height off a bullet's layer that it passes clear (its hit radius plus the ship). */
+const HOP_CLEAR = 1.8;
+/** A dasher's lunge speed (see enemies.ts). */
+const DASH_SPEED = 65;
 
 export class Autopilot implements Controls {
   steer = 0;
@@ -242,7 +248,8 @@ export class Autopilot implements Controls {
     this.weave = false;
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
-    this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * 0.6, -1, 1);
+    // Snappier while hopping off a layer: the last half-unit matters as much as the first.
+    this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 ? 1.6 : 0.6), -1, 1);
   }
 
   /** Line up over a structure and drop when the predicted impact is on it. */
@@ -420,36 +427,81 @@ export class Autopilot implements Controls {
     return steer * 0.2 + push;
   }
 
+  /** Altitude hop in progress (dodging a volley by changing layer), held a moment so it doesn't flip. */
+  private hopAlt = 0;
+  private hopHold = 0;
+  /** Enemy positions last frame, to tell how they're moving. */
+  private enemyLast = new Map<object, V3>();
+
   /**
-   * Predict each nearby bullet's closest approach over the next moment and sidestep the ones
-   * that would pass close — sideways, and vertically too (bullets settle on the altitude you
-   * had when they were fired, so changing height shakes them).
+   * Predict each nearby bullet's closest approach over the next moment. Bullets settle on the layer you
+   * were at when they were fired, so the first answer is to hop off that layer, just clear of it, and
+   * keep the nose on the target. Sidestep only when there's no room or no time to hop.
    */
   private dodge(v: DemoView, steer: number) {
-    const H = 0.6; // look-ahead, seconds
+    // Look-ahead: 0.6 s, or 1.2 s for a dasher (its wind-up plus some of its lunge).
+    const b = v.body;
+    const up = b.upAt(v.u, ground);
     let push = 0;
-    let lift = 0;
-    for (const bl of v.enemyBullets) {
-      rel.copy(bl.pos).sub(v.pos);
-      if (rel.lengthSq() > 30 * 30) continue;
-      rv.copy(bl.f).multiplyScalar(bl.speed).addScaledVector(v.f, -v.speed);
+    let threats = 0;
+    let lo = Infinity, hi = -Infinity, soonest = 1.2;
+    // One threat: where it is, how it moves, the layer it's on, and how close (in height) still hits.
+    const consider = (pos: V3, vel: V3, layer: number, clear: number, reach: number, H = 0.6) => {
+      rel.copy(pos).sub(v.pos);
+      if (rel.lengthSq() > 40 * 40) return;
+      rv.copy(vel).addScaledVector(v.f, -v.speed);
       const t = THREE.MathUtils.clamp(-rel.dot(rv) / Math.max(rv.lengthSq(), 1e-6), 0, H);
+      // Where it'll be across the ground (its layer is handled separately: that's the hop).
       miss.copy(rel).addScaledVector(rv, t);
-      const d = miss.length();
-      if (d > 2.4) continue;
-      const w = (1 - d / 2.4) * (1.4 - t / H);
-      const side = miss.dot(right);
-      push += (side > 0 ? -1 : 1) * w * 3;
-      lift += 1;
+      const lateral = miss.addScaledVector(up, -miss.dot(up)).length();
+      if (lateral > reach) return;
+      // Already off its layer, and staying off: it'll pass over or under.
+      if (Math.abs(layer - v.alt) > clear && (this.hopHold <= 0 || Math.abs(layer - this.hopAlt) > clear)) return;
+      threats++;
+      lo = Math.min(lo, layer - clear);
+      hi = Math.max(hi, layer + clear);
+      soonest = Math.min(soonest, t);
+      const w = (1 - lateral / reach) * (1.4 - t / H);
+      push += (miss.dot(right) > 0 ? -1 : 1) * w * 3;
+    };
+    for (const bl of v.enemyBullets) consider(bl.pos, n.copy(bl.f).multiplyScalar(bl.speed), bl.altTarget, HOP_CLEAR, 2.4, 0.8);
+    // Rammers too (leeches, dashers, anything on a collision course). They follow your height only slowly,
+    // so a hop clears them the same way. Their speed is measured frame to frame.
+    const seen = new Map<object, V3>();
+    for (const e of v.enemies) {
+      const last = this.enemyLast.get(e);
+      // A dasher winding up, or lunging: take it as coming down its heading at full tilt, and move early.
+      const lunge = e.tele || e.phase === 'dash';
+      const vel = lunge ? n.copy(e.f).multiplyScalar(DASH_SPEED)
+        : last && this.dt > 0 ? n.copy(e.pos).sub(last).divideScalar(this.dt) : n.set(0, 0, 0);
+      seen.set(e, (last ?? new THREE.Vector3()).copy(e.pos));
+      const touch = e.kind.radius + 0.8;
+      consider(e.pos, vel, e.alt, touch + 0.6, touch + 0.8, lunge ? 1.2 : 0.6);
     }
-    if (lift > 0) {
-      this.intent = 'evading';
-      const b = v.body;
-      // Move away from wherever there's more room in the band.
-      const mid = (b.altMin + b.altMax) * 0.5;
-      this.altTarget = v.alt > mid ? b.altMax : b.altMin;
+    this.enemyLast = seen;
+    this.hopHold -= this.dt;
+    if (threats === 0) {
+      if (this.hopHold > 0) this.altTarget = this.hopAlt;
+      return steer;
     }
-    // Blend with the current course so dodging doesn't abandon the goal entirely.
+    this.intent = 'evading';
+    // Hop: just above the highest threatening layer or just below the lowest, whichever is nearer and fits.
+    const upTo = hi + 0.4, downTo = lo - 0.4;
+    const canUp = upTo <= b.altMax, canDown = downTo >= b.altMin;
+    let to: number | null = null;
+    const keep = this.hopAlt >= hi || this.hopAlt <= lo;
+    if (this.hopHold > 0 && keep) to = this.hopAlt;
+    else if (canUp && canDown) to = upTo - v.alt < v.alt - downTo ? upTo : downTo;
+    else to = canUp ? upTo : canDown ? downTo : null;
+    if (to !== null) {
+      this.hopAlt = to;
+      this.hopHold = 0.6;
+      this.altTarget = to;
+      // In time? (Allowing for getting the climb going.) Then hold course: that's the point.
+      const needT = Math.abs(to - v.alt) / (CFG.ship.maxClimbSpeed * 0.6) + 0.12;
+      if (needT < soonest + 0.1) return steer;
+    }
+    // No room or no time: sidestep too, still leaning on the course.
     return Math.abs(push) > 0.2 ? steer * 0.35 + push : steer;
   }
 
