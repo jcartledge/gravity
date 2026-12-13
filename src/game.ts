@@ -560,7 +560,10 @@ export class Game {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
       this.bombSys.drop(this.pos, bombVel);
-      this.audio.bombDrop();
+      // The whistle lasts the fall: thrown up at throwUp, pulled down by this world's gravity from this height.
+      const g = b.gravity * CFG.bomb.gravity;
+      const v0 = CFG.bomb.throwUp;
+      this.audio.bombDrop((v0 + Math.sqrt(v0 * v0 + 2 * g * Math.max(0.5, this.alt))) / g);
     }
     this.bombSys.showMarker(this.bombs > 0);
     if (this.bombs > 0) this.bombSys.predict(b, this.pos, bombVel, (p) => !!this.structs.inside(b, p));

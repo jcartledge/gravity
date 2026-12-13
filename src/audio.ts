@@ -562,10 +562,26 @@ export class Audio {
   }
 
   /** Bomb away: a falling whistle. */
-  bombDrop(p: Pos = {}) {
+  /**
+   * Bomb away, falling for `T` seconds: a heavy clunk off the rack, then the whistle down. A pair of
+   * detuned sines falling and beating against each other, getting louder as it comes in, a rush of air
+   * under them and a low growl building, all cut off by the impact.
+   */
+  bombDrop(T = 0.8, p: Pos = {}) {
     if (!this.ok('bombdrop', 0.1)) return;
-    const d = this.out(p, { echo: 0.2 });
-    this.tone(d, { wave: 'sine', f0: 1700, f1: 380, dur: 0.45, vol: 0.06, attack: 0.02 });
+    T = Math.max(0.3, Math.min(2, T));
+    const d = this.out(p, { echo: 0.12, verb: 0.15 });
+    // Release: a clunk.
+    this.tone(d, { wave: 'square', f0: 140, f1: 60, dur: 0.07, vol: 0.12 });
+    this.noise(d, { type: 'bandpass', f0: 1800, q: 4, dur: 0.04, vol: 0.12 });
+    // The whistle: swelling as it falls, ends at the impact.
+    const end = 0.04;
+    this.tone(d, { wave: 'sine', f0: 2200, f1: 520, sweep: T, attack: T, dur: end, vol: 0.11 });
+    this.tone(d, { wave: 'sine', f0: 2200 * 1.03, f1: 520 * 1.03, sweep: T, attack: T, dur: end, vol: 0.08 });
+    this.tone(d, { wave: 'triangle', f0: 1100, f1: 260, sweep: T, attack: T, dur: end, vol: 0.05 });
+    // Air and growl, coming in.
+    this.noise(d, { type: 'bandpass', f0: 1200, f1: 3000, q: 1.5, attack: T, dur: end, vol: 0.1 });
+    this.tone(d, { wave: 'sawtooth', f0: 55, f1: 80, sweep: T, attack: T, dur: end, vol: 0.06 });
   }
 
   bombBoom(p: Pos = {}) {
@@ -709,18 +725,26 @@ export class Audio {
   /** Launch: a hard crack, the sub drops out from under you, and everything tears upward into the tunnel. */
   launch() {
     if (!this.ok('launch', 0.5, 2)) return;
+    // The crack and the drop get the grit; the tear upward stays clean (crushed, its quiet tail went crusty).
     const d = this.out({}, { verb: 0.5, crush: 10 });
+    const clean = this.out({}, { verb: 0.5 });
     const t = this.ctx!.currentTime;
     // The crack.
     this.noise(d, { type: 'highpass', f0: 2500, f1: 600, dur: 0.25, vol: 0.5 });
     this.tone(d, { wave: 'square', f0: 220, f1: 40, dur: 0.3, vol: 0.18 });
     // The drop: a long sub fall.
-    this.tone(d, { wave: 'sine', f0: 150, f1: 28, sweep: 1.4, dur: 1.6, hold: 0.2, vol: 0.85 });
-    // The tear: noise and a saw stack sweeping up into the tunnel.
-    this.noise(d, { type: 'bandpass', f0: 200, f1: 9000, q: 1.6, dur: 1.4, hold: 0.4, vol: 0.45, attack: 0.1 });
-    for (const det of [-14, 0, 14]) this.tone(d, { wave: 'sawtooth', f0: 110, f1: 1760, sweep: 1.3, dur: 0.6, hold: 0.7, vol: 0.05, attack: 0.05, detune: det });
+    this.tone(clean, { wave: 'sine', f0: 150, f1: 28, sweep: 1.4, dur: 1.6, hold: 0.2, vol: 0.65 });
+    // The tear: noise and a saw stack sweeping up into the tunnel, through a lowpass that closes as it fades.
+    const lp = this.ctx!.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(9000, t);
+    lp.frequency.setValueAtTime(9000, t + 0.9);
+    lp.frequency.exponentialRampToValueAtTime(1200, t + 2);
+    lp.connect(clean);
+    this.noise(lp, { type: 'bandpass', f0: 200, f1: 6000, q: 1.2, dur: 1.4, hold: 0.4, vol: 0.35, attack: 0.1 });
+    for (const det of [-14, 0, 14]) this.tone(lp, { wave: 'sawtooth', f0: 110, f1: 1760, sweep: 1.3, dur: 0.6, hold: 0.7, vol: 0.05, attack: 0.05, detune: det });
     // Sparks, scattered as it goes.
-    for (let i = 0; i < 6; i++) this.fm(d, { f: 1800 + Math.random() * 2500, ratio: 1.41, index: 2, dur: 0.25, vol: 0.035, t: t + 0.15 + i * 0.12 });
+    for (let i = 0; i < 6; i++) this.fm(clean, { f: 1800 + Math.random() * 2500, ratio: 1.41, index: 2, dur: 0.25, vol: 0.035, t: t + 0.15 + i * 0.12 });
   }
 
   /** Captured by the next world: the warp lets go (a falling sweep), then a deep boom. */
