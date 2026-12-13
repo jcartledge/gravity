@@ -89,7 +89,12 @@ export class Music {
     this.isUnder = on;
     const t = this.ctx.currentTime;
     this.tone.frequency.cancelScheduledValues(t);
-    this.tone.frequency.setTargetAtTime(on ? 450 : 20000, t, on ? 0.15 : 0.4);
+    // Deep under: only the low end gets through, with a little resonant hump on it, and a touch quieter.
+    this.tone.frequency.setTargetAtTime(on ? 160 : 20000, t, on ? 0.12 : 0.4);
+    this.tone.Q.cancelScheduledValues(t);
+    this.tone.Q.setTargetAtTime(on ? 2.5 : 0.8, t, 0.15);
+    this.mix.gain.cancelScheduledValues(t);
+    this.mix.gain.setTargetAtTime(on ? 0.75 : 1, t, 0.3);
   }
   private isUnder = false;
 
