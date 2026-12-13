@@ -3,6 +3,7 @@ import type { Body, CoreFight, Hole, SocketRing } from './body';
 import { Strikes, type Strike } from './strikes';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
+import { Music } from './music';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -192,6 +193,9 @@ export class Game {
   private phase: 'off' | 'anchors' | 'flip' | 'core' | 'dying' = 'off';
   private strikes = new Strikes(this.scene);
   readonly audio = new Audio();
+  /** Music starts with the sound, on the first tap. */
+  music: Music | null = null;
+  private energy = 0;
   /** Quick kills in a row pitch up: count, and when the last landed. */
   private combo = 0;
   private comboAt = 0;
@@ -265,6 +269,7 @@ export class Game {
       struck: (at) => this.audio.tick(this.at(at)),
     });
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
+    this.audio.onStart = () => { this.music = new Music(this.audio); };
     setupSoundPanel(this.audio);
     this.field.enter(this.current, this.current.roster, this.playerView);
     this.pickups = new Pickups(this.scene, this.particles);
@@ -447,6 +452,7 @@ export class Game {
     this.updateShipVisual(dt);
     this.updateCamera(dt);
     // (Engine drone off for now: Audio.engine is there to bring back.)
+    this.updateMusic(dt);
     this.updateHud(dt);
   }
 
@@ -1008,6 +1014,38 @@ export class Game {
   }
 
   // ---------------------------------------------------------------- the fight inside Kettle
+
+  /**
+   * Which track, and how hard it goes: Kettle (and the fight inside it) has its acid; warps and, for now,
+   * the other worlds drift. Energy follows how many enemies are close, and the fight.
+   */
+  private updateMusic(dt: number) {
+    const m = this.music;
+    if (!m) return;
+    const F = this.fight;
+    const b = this.current;
+    const home = !this.transit && (b.name === 'Kettle' || (F && (b === F.chamber || b === F.core)));
+    m.play(home ? 'kettle' : 'warp');
+    let near = 0;
+    if (this.mode === 'surface') for (const e of this.field.enemies) if (e.pos.distanceTo(this.pos) < 80) near++;
+    const fight = this.phase === 'off' ? 0 : this.phase === 'core' || this.phase === 'dying' ? 0.8 : 0.45;
+    const target = Math.min(1, near / 5 + fight + (this.structsNear() ? 0.3 : 0));
+    this.energy += (target - this.energy) * damp(target > this.energy ? 1.5 : 0.3, dt);
+    m.energy = this.energy;
+    m.open = this.charge;
+    m.under(this.ghost > 0);
+  }
+
+  /** Inside a fort: firing structures close by. */
+  private structsNear() {
+    if (this.mode !== 'surface') return false;
+    const b = this.current;
+    for (const s of b.structures) {
+      if (!s.alive || (s.kind !== 'turret' && s.kind !== 'flak')) continue;
+      if (this.u.angleTo(s.u) * b.radius < 45) return true;
+    }
+    return false;
+  }
 
   /** Stereo position and distance level of a world point, for a sound. `k` scales the level. */
   private at(p: THREE.Vector3, k = 1): Pos {
@@ -2107,6 +2145,7 @@ export class Game {
       return;
     }
     this.hull -= 1;
+    this.music?.duck(0.7, 1);
     if (this.hull > 0) this.audio.hurt(true);
     else this.audio.shipLost(this.lives <= 1);
     if (this.hull > 0) {
