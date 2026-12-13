@@ -1203,10 +1203,11 @@ class Goa extends Base {
 // ---------------------------------------------------------------- Crown: hypnotic techno
 
 /**
- * Crown (the giant): dark, hypnotic loop techno at 132, the start of the run home. A deep kick with a
- * rumble rolling off it, a ride and shuffled hats, a single minor stab in a dotted loop through an echo
- * whose filter sweeps over minutes, toms that roll in on the third phrase, a long siren tone in the peak,
- * and the wash in the break.
+ * Crown (the giant): dark, hypnotic techno at 132, the start of the run home. A deep kick with a rumble
+ * rolling off it; a driving bassline between the kicks; a big slow pad over Am–Am–F–E; the dotted stab
+ * loop through an echo whose filter sweeps over minutes, and a second stab answering it on the chords;
+ * hats, shaker and ride building through the phrases; toms and a lead figure in the peak, with a siren
+ * sliding up; the wash in the break.
  */
 class Loop extends Base {
   bpm = 132;
@@ -1217,8 +1218,21 @@ class Loop extends Base {
   };
   private stab: GainNode;
   private stabF: BiquadFilterNode;
+  private answer: GainNode;
+  private padBus: GainNode;
+  private leadBus: GainNode;
   private rumble: GainNode;
+  private bass: OscillatorNode;
+  private bf: BiquadFilterNode;
+  private bg: GainNode;
   private r = rng(Math.floor(Math.random() * 1e9));
+  private roots = [45, 45, 41, 40]; // Am, Am, F, E (major: the dark turn back)
+  /** The bass between the kicks: [step in the bar, semitones off the root, accent]. */
+  private static bassline: [number, number, boolean][] = [
+    [2, 0, false], [3, 12, true], [6, 0, false], [7, 0, false], [10, 0, false], [11, 12, true], [14, 7, false], [15, 0, false],
+  ];
+  /** The lead figure in the peak: eighth notes over two bars (null rests). */
+  private static figure: (number | null)[] = [76, null, 72, null, 69, null, null, 71, 72, null, null, null, 76, 74, 72, null];
 
   constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
     super(ctx, noise, m);
@@ -1232,6 +1246,10 @@ class Loop extends Base {
     this.stab.connect(this.stabF);
     this.stabF.connect(this.out);
     this.stabF.connect(echo);
+    this.answer = this.bus(0.4, 0.3);
+    this.padBus = this.bus(0.7, 0.1);
+    this.leadBus = this.bus(0.3, 0);
+    this.leadBus.connect(echo);
     // Rumble: the kick's low end smeared through the reverb, darkened.
     this.rumble = ctx.createGain();
     const lp = ctx.createBiquadFilter();
@@ -1240,6 +1258,27 @@ class Loop extends Base {
     const rv = ctx.createGain();
     rv.gain.value = 1.2;
     this.rumble.connect(lp).connect(rv).connect(m.verb);
+    // The bass: one held saw through a lowpass, gated per note.
+    this.bass = ctx.createOscillator();
+    this.bass.type = 'sawtooth';
+    this.bf = ctx.createBiquadFilter();
+    this.bf.type = 'lowpass';
+    this.bf.Q.value = 5;
+    this.bf.frequency.value = 200;
+    this.bg = ctx.createGain();
+    this.bg.gain.value = 0;
+    this.bass.connect(this.bf).connect(this.bg).connect(this.out);
+    this.bass.start();
+  }
+
+  stop(t: number) {
+    this.bass.stop(t);
+    super.stop(t);
+  }
+
+  /** E is major here (the G sharp), everything else from A minor. */
+  private triad(root: number) {
+    return root === 40 ? [0, 4, 7] : root === 41 ? [0, 4, 7] : [0, 3, 7];
   }
 
   step(n: number, t: number) {
@@ -1251,21 +1290,55 @@ class Loop extends Base {
     const st = this.beat / 4;
     const sw = s16 % 2 ? st * 0.1 : 0;
     const brk = phrase === 3 && inBar < 4;
+    const root = this.roots[Math.floor(bar / 2) % 4];
+    const tri = this.triad(root);
     // Kick, and its rumble: low sine pulses on the sixteenths after it.
     if (!brk && s16 % 4 === 0) this.kick(t, 1.1);
-    if (!brk && s16 % 4 !== 0) this.note(t, 33, { wave: 'sine', a: 0.005, d: st * 0.8, vol: [0, 0.16, 0.12, 0.08][s16 % 4], dest: this.rumble });
-    if (!brk && s16 % 4 !== 0) this.note(t, 33, { wave: 'sine', a: 0.005, d: st * 0.7, vol: [0, 0.08, 0.06, 0.04][s16 % 4] });
-    // Hats and ride.
-    if (s16 % 4 === 2) this.hat(t, true, phrase === 0 ? 0.07 : 0.1);
-    if (phrase > 0 && !brk && s16 % 4 !== 2) this.hat(t + sw, false, [0.05, 0.02, 0, 0.03][s16 % 4]);
+    if (!brk && s16 % 4 !== 0) {
+      this.note(t, root - 12, { wave: 'sine', a: 0.005, d: st * 0.8, vol: [0, 0.16, 0.12, 0.08][s16 % 4], dest: this.rumble });
+    }
+    // Bass: between the kicks, from the third bar; filter opening with the phrases.
+    if (!brk && (bar >= 2 || phrase > 0)) {
+      const ev = Loop.bassline.find((x) => x[0] === s16);
+      if (ev) {
+        const nn = root - 24 + ev[1];
+        this.bass.frequency.setValueAtTime(midi(nn), t);
+        const top = (ev[2] ? 900 : 500) + [0, 300, 600, 200][phrase] + e * 600 + this.m.open * 1500;
+        const f = this.bf.frequency;
+        f.cancelScheduledValues(t);
+        f.setValueAtTime(top, t);
+        f.setTargetAtTime(150, t + 0.005, 0.05);
+        const g = this.bg.gain;
+        g.cancelScheduledValues(t);
+        g.setValueAtTime(0, t);
+        g.linearRampToValueAtTime(ev[2] ? 0.16 : 0.12, t + 0.004);
+        g.setTargetAtTime(0, t + st * 0.7, 0.015);
+      }
+    }
+    // Pad: big and slow over the chords, from the top, swelling in the break.
+    if (s16 === 0 && bar % 2 === 0) {
+      let r = root + 12;
+      while (r < 52) r += 12;
+      this.chord(t, [r - 12, r, r + tri[1], r + tri[2]], { a: 1.8, hold: this.beat * 8 - 1.5, r: 2.5, vol: brk ? 0.05 : 0.03, cutoff: 350, sweep: 900 + e * 700, dest: this.padBus });
+    }
+    // Hats: open on the off-beat from the start; closed sixteenths and a shaker from bar 5; ride in the middle.
+    if (s16 % 4 === 2) this.hat(t, true, phrase === 0 ? 0.08 : 0.1);
+    if (!brk && (bar >= 4 || phrase > 0) && s16 % 4 !== 2) this.hat(t + sw, false, [0.05, 0.02, 0, 0.03][s16 % 4]);
+    if (!brk && (bar >= 4 || phrase > 0)) this.noiseHit(t + sw, 'bandpass', 7000, 0.03, s16 % 2 ? 0.015 : 0.03, 1.5);
     if ((phrase === 1 || phrase === 2) && s16 % 2 === 0) this.noiseHit(t, 'bandpass', 5500, 0.12, s16 % 4 === 2 ? 0.045 : 0.03, 2.5);
-    if (phrase > 0 && !brk && (s16 === 4 || s16 === 12)) this.clap(t, 0.2);
+    if (!brk && (phrase > 0 || inBar >= 4) && (s16 === 4 || s16 === 12)) this.clap(t, phrase === 0 ? 0.12 : 0.2);
     // The stab: one Am7 voicing, on a dotted (every third sixteenth) loop that turns against the bar.
     if (n % 3 === 0 && (phrase > 0 || inBar >= 2) && !(brk && n % 6)) {
-      this.chord(t, [45, 52, 55, 60], { a: 0.003, hold: 0.03, r: 0.18, vol: 0.05, cutoff: 3000, dest: this.stab });
+      this.chord(t, [45, 52, 55, 60], { a: 0.003, hold: 0.03, r: 0.18, vol: 0.045, cutoff: 3000, dest: this.stab });
     }
     const cyc = 0.5 + 0.5 * Math.sin((n / (16 * 48)) * Math.PI * 2 - Math.PI / 2); // a sweep across 48 bars
     this.stabF.frequency.setTargetAtTime(300 + 2200 * cyc + e * 900 + this.m.open * 2000, t, 0.2);
+    // The answer: a stab on the chord, late in the bar, from the second phrase.
+    if (!brk && phrase > 0 && (s16 === 10 || (s16 === 13 && bar % 2))) {
+      let r = root + 12;
+      while (r < 57) r += 12;
+      this.chord(t, [r, r + tri[1], r + tri[2], r + 12], { a: 0.004, hold: 0.05, r: 0.3, vol: 0.035, cutoff: 1800 + e * 1500, dest: this.answer });
+    }
     // Toms rolling in the third phrase.
     if (phrase === 2 && [3, 7, 11, 14, 15].includes(s16)) {
       const f = [0, 0, 0, 140, 0, 0, 0, 120, 0, 0, 0, 105, 0, 0, 95, 85][s16];
@@ -1278,6 +1351,11 @@ class Loop extends Base {
       o.connect(g).connect(this.out);
       o.start(t);
       o.stop(t + 0.35);
+    }
+    // The lead figure: the peak's second half, or whenever it's busy.
+    if (s16 % 2 === 0 && ((phrase === 2 && inBar >= 4) || (e > 0.7 && phrase !== 3))) {
+      const nt = Loop.figure[((bar % 2) * 8 + s16 / 2) % 16];
+      if (nt !== null) this.note(t, nt + (root === 40 && nt === 72 ? -1 : 0), { wave: 'square', a: 0.005, d: st * 3, vol: 0.035, cutoff: 2200, q: 2, fenv: 1.6, dest: this.leadBus });
     }
     // Siren: a long high tone sliding slowly up through the peak.
     if (phrase === 2 && inBar === 0 && s16 === 0) {
@@ -1300,7 +1378,7 @@ class Loop extends Base {
     }
     // Snare roll back in from the break.
     if (phrase === 3 && inBar === 3 && s16 % (s16 >= 8 ? 1 : 2) === 0) this.snare(t, 0.08 + (s16 / 16) * 0.25);
-    if (brk && s16 === 0 && bar % 2 === 0) this.wash(t, bar % 4 < 2 ? 57 : 53, 2, { vol: 0.05 });
+    if (brk && s16 === 0 && bar % 2 === 0) this.wash(t, root, 2, { vol: 0.045 });
     if (this.r() < 0.02 && phrase > 0) this.noiseHit(t, 'bandpass', 900 + this.r() * 2000, 0.4, 0.03, 6); // metallic whispers
   }
 }
