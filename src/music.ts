@@ -12,6 +12,8 @@ export type TrackName = 'kettle' | 'crucible' | 'warp' | 'halo' | 'mire' | 'holl
 interface Song {
   bpm: number;
   out: GainNode;
+  /** Where the song leaves for the mix, if not straight from `out` (a filter over the whole track). */
+  tail?: AudioNode;
   step(n: number, t: number): void;
   stop(t: number): void;
 }
@@ -136,7 +138,7 @@ export class Music {
       slide: () => new Breaks(this.ctx, this.noise, this),
     };
     this.song = make[name]();
-    this.song.out.connect(this.mix);
+    (this.song.tail ?? this.song.out).connect(this.mix);
     this.song.out.gain.setValueAtTime(0, t);
     // Level trims, measured so each track sits near the same loudness.
     const trim: Record<TrackName, number> = { kettle: 1.5, crucible: 0.85, core: 0.8, warp: 0.6, halo: 1.1, mire: 1.8, hollow: 2.6, vane: 1.6, crown: 1.35, slide: 1.5 };
@@ -195,12 +197,16 @@ const KIT_909: Kit = {
 abstract class Base implements Song {
   abstract bpm: number;
   out: GainNode;
+  tail?: AudioNode;
   constructor(protected ctx: AudioContext, protected noiseBuf: AudioBuffer, protected m: Music) {
     this.out = ctx.createGain();
   }
   abstract step(n: number, t: number): void;
   stop(t: number) {
-    setTimeout(() => this.out.disconnect(), Math.max(0, (t - this.ctx.currentTime) * 1000));
+    setTimeout(() => {
+      this.out.disconnect();
+      this.tail?.disconnect();
+    }, Math.max(0, (t - this.ctx.currentTime) * 1000));
   }
 
   protected get beat() { return 60 / this.bpm; }
@@ -815,6 +821,7 @@ class Electro extends Base {
   private wind: BiquadFilterNode;
   private windG: GainNode;
   private shell: GainNode;
+  private muffle: BiquadFilterNode | null = null;
   /** Two-bar bass: [step, semitones off A1, length in steps, glide]. */
   private static bassline: [number, number, number, number?][] = [
     [0, 0, 6], [8, 0, 2], [11, 1, 3, 1], [14, 0, 2],
@@ -823,6 +830,15 @@ class Electro extends Base {
 
   constructor(ctx: AudioContext, noise: AudioBuffer, m: Music, private surface = false) {
     super(ctx, noise, m);
+    // Inside: the whole track behind a lowpass, as if heard through the shell.
+    if (!surface) {
+      this.muffle = ctx.createBiquadFilter();
+      this.muffle.type = 'lowpass';
+      this.muffle.frequency.value = 1100;
+      this.muffle.Q.value = 0.5;
+      this.out.connect(this.muffle);
+      this.tail = this.muffle;
+    }
     this.deep = this.tempoEcho(3, 0.6, 900);
     const ds = ctx.createGain();
     ds.gain.value = 0.6;
@@ -945,6 +961,7 @@ class Electro extends Base {
     // Drone breathing (32 bars), air swelling (8), wind wandering.
     if (s16 === 0) {
       const br = 0.5 + 0.5 * Math.sin((bar / 32) * Math.PI * 2);
+      this.muffle?.frequency.setTargetAtTime(900 + 500 * br + e * 400 + this.m.open * 4000, t, 2);
       this.droneF.frequency.setTargetAtTime((S ? 320 : 180) + (S ? 600 : 380) * br + e * 300 + this.m.open * 1500, t, 1.5);
       const sw = Math.sin(((bar % 8) / 8) * Math.PI);
       this.air.gain.setTargetAtTime((phrase === 3 ? 0.012 : 0.006) * (S ? 1.8 : 1) * sw, t, 1);
