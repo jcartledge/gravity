@@ -1204,9 +1204,9 @@ class Goa extends Base {
 
 /**
  * Crown (the giant): dark, hypnotic techno at 132, the start of the run home. A deep kick with a rumble
- * rolling off it; a driving bassline between the kicks; a big slow pad over Am–Am–F–E; the dotted stab
+ * rolling off it; a driving bassline between the kicks; a big slow pad holding A minor; the dotted stab
  * loop through an echo whose filter sweeps over minutes, and a second stab answering it on the chords;
- * hats, shaker and ride building through the phrases; toms and a lead figure in the peak, with a siren
+ * hats, shaker and ride building through the phrases; toms and a pulsing high note in the peak, with a siren
  * sliding up; the wash in the break.
  */
 class Loop extends Base {
@@ -1226,13 +1226,11 @@ class Loop extends Base {
   private bf: BiquadFilterNode;
   private bg: GainNode;
   private r = rng(Math.floor(Math.random() * 1e9));
-  private roots = [45, 45, 41, 40]; // Am, Am, F, E (major: the dark turn back)
+  private roots = [45]; // A minor throughout: hypnotic, no chord changes
   /** The bass between the kicks: [step in the bar, semitones off the root, accent]. */
   private static bassline: [number, number, boolean][] = [
     [2, 0, false], [3, 12, true], [6, 0, false], [7, 0, false], [10, 0, false], [11, 12, true], [14, 7, false], [15, 0, false],
   ];
-  /** The lead figure in the peak: eighth notes over two bars (null rests). */
-  private static figure: (number | null)[] = [76, null, 72, null, 69, null, null, 71, 72, null, null, null, 76, 74, 72, null];
 
   constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
     super(ctx, noise, m);
@@ -1290,7 +1288,7 @@ class Loop extends Base {
     const st = this.beat / 4;
     const sw = s16 % 2 ? st * 0.1 : 0;
     const brk = phrase === 3 && inBar < 4;
-    const root = this.roots[Math.floor(bar / 2) % 4];
+    const root = this.roots[0];
     const tri = this.triad(root);
     // Kick, and its rumble: low sine pulses on the sixteenths after it.
     if (!brk && s16 % 4 === 0) this.kick(t, 1.1);
@@ -1352,10 +1350,13 @@ class Loop extends Base {
       o.start(t);
       o.stop(t + 0.35);
     }
-    // The lead figure: the peak's second half, or whenever it's busy.
-    if (s16 % 2 === 0 && ((phrase === 2 && inBar >= 4) || (e > 0.7 && phrase !== 3))) {
-      const nt = Loop.figure[((bar % 2) * 8 + s16 / 2) % 16];
-      if (nt !== null) this.note(t, nt + (root === 40 && nt === 72 ? -1 : 0), { wave: 'square', a: 0.005, d: st * 3, vol: 0.035, cutoff: 2200, q: 2, fenv: 1.6, dest: this.leadBus });
+    // The pulse: one high note on a dotted rhythm through the echo, no melody; the peak's second half,
+    // or whenever it's busy. It swells and fades over the four bars.
+    if ((phrase === 2 && inBar >= 4) || (e > 0.7 && phrase !== 3)) {
+      if (n % 3 === 1) {
+        const k = Math.sin(((bar % 4) * 16 + s16) / 64 * Math.PI);
+        this.note(t, 81, { wave: 'sine', a: 0.003, d: st * 0.9, vol: 0.012 + 0.03 * k, dest: this.leadBus });
+      }
     }
     // Siren: a long high tone sliding slowly up through the peak.
     if (phrase === 2 && inBar === 0 && s16 === 0) {
