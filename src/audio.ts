@@ -616,12 +616,119 @@ export class Audio {
     this.tone(d, { wave: 'sine', f0: f * 2, dur: 0.12, vol: 0.02 });
   }
 
-  /** Launch: whoosh and a sub drop. */
+  // ---------------------------------------------------------------- warp: pull, launch, capture
+
+  private pullV: { gain: GainNode; band: BiquadFilterNode; oscs: OscillatorNode[]; lp: BiquadFilterNode; lfo: OscillatorNode; depth: GainNode } | null = null;
+
+  private buildPull() {
+    const ctx = this.ctx!;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    // Tremolo: the throb quickens as you close in.
+    const trem = ctx.createGain();
+    trem.gain.value = 0.7;
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = 6;
+    const depth = ctx.createGain();
+    depth.gain.value = 0.3;
+    lfo.connect(depth).connect(trem.gain);
+    lfo.start();
+    // A rushing band of noise that climbs and narrows...
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const band = ctx.createBiquadFilter();
+    band.type = 'bandpass';
+    band.frequency.value = 300;
+    band.Q.value = 4;
+    const ng = ctx.createGain();
+    ng.gain.value = 1.4;
+    src.connect(band).connect(ng).connect(trem);
+    src.start();
+    // ...and a chord of saws (root, fifth, octave) rising under it.
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.value = 400;
+    lp.Q.value = 5;
+    const oscs = [1, 1.5, 2, 2.01].map((k, i) => {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.value = 55 * k;
+      o.detune.value = [-7, 0, 7, -3][i];
+      o.connect(lp);
+      o.start();
+      return o;
+    });
+    const og = ctx.createGain();
+    og.gain.value = 0.35;
+    lp.connect(og).connect(trem);
+    trem.connect(gain);
+    gain.connect(this.sfx);
+    const v = ctx.createGain();
+    v.gain.value = 0.4;
+    gain.connect(v).connect(this.verb);
+    this.pullV = { gain, band, oscs, lp, lfo, depth };
+  }
+
+  /** The warp gate's pull, every frame: `k` 0..1 is how close you are. Rises, brightens and throbs faster. */
+  pull(k: number) {
+    if (!this.running) return;
+    if (!this.pullV) {
+      if (k <= 0) return;
+      this.buildPull();
+    }
+    const v = this.pullV!;
+    const t = this.ctx!.currentTime;
+    const on = this.settings.sfxOn ? 1 : 0;
+    v.gain.gain.setTargetAtTime(on * 0.09 * k ** 1.5, t, 0.08);
+    v.band.frequency.setTargetAtTime(300 + 3500 * k * k, t, 0.08);
+    v.lp.frequency.setTargetAtTime(300 + 2600 * k, t, 0.08);
+    const f = 55 * Math.pow(2, k * 1.5);
+    v.oscs.forEach((o, i) => o.frequency.setTargetAtTime(f * [1, 1.5, 2, 2.01][i], t, 0.1));
+    v.lfo.frequency.setTargetAtTime(5 + 19 * k, t, 0.1);
+    v.depth.gain.setTargetAtTime(0.15 + 0.3 * k, t, 0.1);
+  }
+
+  /** Crossing into a gate's window: a shimmer that blooms out with the ripple on the ground. */
+  windowIn() {
+    if (!this.ok('window', 0.5, 1)) return;
+    const d = this.out({}, { verb: 0.7, echo: 0.4 });
+    const t = this.ctx!.currentTime;
+    [440, 554.4, 659.3, 880, 1108.7].forEach((f, i) => this.fm(d, { f, ratio: 2, index: 1.2, dur: 1.2, vol: 0.07, t: t + i * 0.045 }));
+    this.noise(d, { type: 'bandpass', f0: 800, f1: 4000, q: 2, dur: 0.7, vol: 0.2, attack: 0.15 });
+  }
+
+  /** Launch: a hard crack, the sub drops out from under you, and everything tears upward into the tunnel. */
   launch() {
     if (!this.ok('launch', 0.5, 2)) return;
-    const d = this.out({}, { verb: 0.4 });
-    this.noise(d, { type: 'bandpass', f0: 300, f1: 5000, q: 1.2, dur: 0.9, vol: 0.4, attack: 0.25 });
-    this.tone(d, { wave: 'sine', f0: 120, f1: 30, dur: 1, vol: 0.7 });
+    const d = this.out({}, { verb: 0.5, crush: 10 });
+    const t = this.ctx!.currentTime;
+    // The crack.
+    this.noise(d, { type: 'highpass', f0: 2500, f1: 600, dur: 0.25, vol: 0.5 });
+    this.tone(d, { wave: 'square', f0: 220, f1: 40, dur: 0.3, vol: 0.18 });
+    // The drop: a long sub fall.
+    this.tone(d, { wave: 'sine', f0: 150, f1: 28, sweep: 1.4, dur: 1.6, hold: 0.2, vol: 0.85 });
+    // The tear: noise and a saw stack sweeping up into the tunnel.
+    this.noise(d, { type: 'bandpass', f0: 200, f1: 9000, q: 1.6, dur: 1.4, hold: 0.4, vol: 0.45, attack: 0.1 });
+    for (const det of [-14, 0, 14]) this.tone(d, { wave: 'sawtooth', f0: 110, f1: 1760, sweep: 1.3, dur: 0.6, hold: 0.7, vol: 0.05, attack: 0.05, detune: det });
+    // Sparks, scattered as it goes.
+    for (let i = 0; i < 6; i++) this.fm(d, { f: 1800 + Math.random() * 2500, ratio: 1.41, index: 2, dur: 0.25, vol: 0.035, t: t + 0.15 + i * 0.12 });
+  }
+
+  /** Captured by the next world: the warp lets go (a falling sweep), a deep boom, then a bright chord rings out with the bands. */
+  capture() {
+    if (!this.ok('capture', 1, 2)) return;
+    const d = this.out({}, { verb: 0.6, crush: 9 });
+    const t = this.ctx!.currentTime;
+    this.noise(d, { type: 'bandpass', f0: 7000, f1: 300, q: 1.4, dur: 0.9, vol: 0.4 });
+    this.tone(d, { wave: 'sine', f0: 100, f1: 30, dur: 1.6, hold: 0.15, vol: 0.7 });
+    this.noise(d, { type: 'lowpass', f0: 1500, f1: 90, dur: 1.4, hold: 0.1, vol: 0.3 });
+    // The ring: an A major-ninth stack, struck and spread through the echo, lowest first like the bands going out.
+    const s = this.out({}, { verb: 0.8, echo: 0.45 });
+    [220, 277.2, 329.6, 415.3, 493.9].forEach((f, i) => {
+      this.fm(s, { f, ratio: 3.5, index: 1.4, dur: 2.2, vol: 0.06, t: t + 0.05 + i * 0.07 });
+      this.tone(s, { wave: 'sawtooth', f0: f, t: t + 0.05, dur: 2, vol: 0.022, attack: 0.02, detune: i % 2 ? 7 : -7 });
+    });
   }
 
   /** Breaking through a shell face. */

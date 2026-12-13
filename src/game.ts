@@ -513,6 +513,7 @@ export class Game {
         const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
         this.blasts.ring(g, this.u, c, 26, 0.9);
         this.blasts.ring(g, this.u, 0xffffff, 16, 0.6, 0.08);
+        this.audio.windowIn();
       }
     } else this.tfx.hideCharge();
     this.lastWin = win.state;
@@ -1026,6 +1027,8 @@ export class Game {
    * the other worlds drift. Energy follows how many enemies are close, and the fight.
    */
   private updateMusic(dt: number) {
+    // The gate's pull: only on a surface (a warp's own charge readout is something else).
+    this.audio.pull(this.mode === 'surface' && !this.transit ? this.charge : 0);
     const m = this.music;
     if (!m) return;
     const b = this.current;
@@ -1846,6 +1849,7 @@ export class Game {
   private startTransit(target: Body) {
     const T = CFG.transfer;
     this.audio.launch();
+    this.music?.duck(0.6, 1.5);
     this.gateStreak = 0;
     this.leaveSurface(target);
     // Burn: a flash and shockwave left behind as the ship slingshots off.
@@ -2081,6 +2085,8 @@ export class Game {
     this.particles.burst(this.pos, b.color, 90, 16);
     this.addShake(0.35);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
+    this.audio.capture();
+    this.music?.duck(0.5, 1.2);
     this.hud.message(`captured: ${b.name}`);
   }
 
