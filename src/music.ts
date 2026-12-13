@@ -127,7 +127,7 @@ export class Music {
     this.song.out.connect(this.mix);
     this.song.out.gain.setValueAtTime(0, t);
     // Level trims, measured so each track sits near the same loudness.
-    const trim: Record<TrackName, number> = { kettle: 1.5, crucible: 0.85, core: 1, warp: 1, halo: 1.1, mire: 1.8, hollow: 1.6, vane: 1.6, crown: 1.1, slide: 2 };
+    const trim: Record<TrackName, number> = { kettle: 1.5, crucible: 0.85, core: 1, warp: 0.6, halo: 1.1, mire: 1.8, hollow: 1.6, vane: 1.6, crown: 1.1, slide: 2 };
     // Into the warp the wash swells up; out of it the beat lands with the capture's boom.
     this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : 0.03));
     this.n = 0;
