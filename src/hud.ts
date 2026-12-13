@@ -22,6 +22,20 @@ export interface HudState {
   modsMax: number;
 }
 
+/** DOM writes only when the value changes: an unchanged write still costs a style/layout pass. */
+function text(e: HTMLElement, v: string) {
+  if (e.textContent !== v) e.textContent = v;
+}
+// Last value written per element and property (read-back style values come normalised, so can't be compared).
+const written = new WeakMap<HTMLElement, Record<string, string>>();
+function css(e: HTMLElement, prop: 'width' | 'opacity' | 'display' | 'background' | 'left' | 'color' | 'transform', v: string) {
+  let w = written.get(e);
+  if (!w) written.set(e, (w = {}));
+  if (w[prop] === v) return;
+  w[prop] = v;
+  e.style[prop] = v;
+}
+
 export class Hud {
   private msgTimer = 0;
   private routesKey = '';
@@ -29,6 +43,7 @@ export class Hud {
   private hitK = 0;
   private hitColor = '#ff2040';
   private struck = 0;
+  private hitCol = '';
   private ptrEls: HTMLDivElement[] = [];
   private els = {
     name: $('body-name'),
@@ -55,7 +70,7 @@ export class Hud {
   /** null hides the autopilot banner; otherwise shows it with what the autopilot is up to. */
   autopilot(intent: string | null) {
     const e = this.els.demo;
-    e.style.display = intent === null ? 'none' : 'block';
+    css(e, 'display', intent === null ? 'none' : 'block');
     if (intent === null) return;
     // "autopilot" stays centred; the action hangs off its right edge so changing it never shifts the text.
     if (!e.firstChild) e.innerHTML = `<span class="ap">autopilot<span class="intent"></span></span><div class="sub">take control</div>`;
@@ -95,13 +110,13 @@ export class Hud {
     }
     this.ptrEls.forEach((d, i) => {
       const p = list[i];
-      d.style.display = p ? 'block' : 'none';
+      css(d, 'display', p ? 'block' : 'none');
       if (!p) return;
-      d.style.left = `${(p.x * 100).toFixed(2)}%`;
-      d.style.color = p.color;
-      d.classList.toggle('ahead', p.ahead);
-      (d.firstChild as HTMLElement).style.transform = `rotate(${p.rot.toFixed(3)}rad)`;
-      (d.lastChild as HTMLElement).textContent = p.label;
+      css(d, 'left', `${(p.x * 100).toFixed(1)}%`);
+      css(d, 'color', p.color);
+      if (d.classList.contains('ahead') !== p.ahead) d.classList.toggle('ahead', p.ahead);
+      css(d.firstChild as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
+      text(d.lastChild as HTMLElement, p.label);
     });
   }
 
@@ -137,15 +152,15 @@ export class Hud {
 
   update(dt: number, s: HudState) {
     const e = this.els;
-    e.name.textContent = s.bodyName;
-    e.info.textContent = s.bodyInfo;
-    e.altVal.textContent = s.altMax > s.altMin + 1 ? s.alt.toFixed(1) : '—';
+    text(e.name, s.bodyName);
+    text(e.info, s.bodyInfo);
+    text(e.altVal, s.altMax > s.altMin + 1 ? s.alt.toFixed(1) : '—');
     const k = (s.alt - s.altMin) / Math.max(0.001, s.altMax - s.altMin);
-    e.altBar.style.width = `${Math.max(0, Math.min(1, k)) * 100}%`;
-    e.score.textContent = String(s.score);
-    e.hull.textContent = '■'.repeat(Math.max(0, s.hull)) + '□'.repeat(Math.max(0, s.hullMax - s.hull));
+    css(e.altBar, 'width', `${(Math.max(0, Math.min(1, k)) * 100).toFixed(1)}%`);
+    text(e.score, String(s.score));
+    text(e.hull, '■'.repeat(Math.max(0, s.hull)) + '□'.repeat(Math.max(0, s.hullMax - s.hull)));
     this.struck = Math.max(0, this.struck - dt);
-    e.lives.textContent = '▲'.repeat(Math.max(0, s.lives)) + '△'.repeat(Math.max(0, s.livesMax - s.lives));
+    text(e.lives, '▲'.repeat(Math.max(0, s.lives)) + '△'.repeat(Math.max(0, s.livesMax - s.lives)));
     e.hull.classList.toggle('struck', this.struck > 0);
     e.hull.classList.toggle('low', this.struck <= 0 && s.hull === 1);
 
@@ -154,12 +169,17 @@ export class Hud {
     const pulse = s.hull === 1 ? 0.12 + 0.08 * Math.sin(performance.now() * 0.008) : 0;
     const hk = Math.max(this.hitK, pulse);
     const col = this.hitK > pulse ? this.hitColor : '#ff2040';
-    e.hit.style.opacity = hk.toFixed(3);
     // Hidden outright when idle: Safari tints its tab bar from full-screen fixed layers even at opacity 0.
-    e.hit.style.display = hk > 0.002 ? 'block' : 'none';
-    e.hit.style.background = `radial-gradient(ellipse at center, transparent 35%, ${col} 140%)`;
-    e.window.textContent = s.windowText;
-    e.bombs.textContent = '◆'.repeat(s.bombs) + '◇'.repeat(Math.max(0, s.bombsMax - s.bombs));
+    css(e.hit, 'display', hk > 0.002 ? 'block' : 'none');
+    if (hk > 0.002) {
+      css(e.hit, 'opacity', hk.toFixed(2));
+      if (this.hitCol !== col) {
+        this.hitCol = col;
+        e.hit.style.background = `radial-gradient(ellipse at center, transparent 35%, ${col} 140%)`;
+      }
+    }
+    text(e.window, s.windowText);
+    text(e.bombs, '◆'.repeat(s.bombs) + '◇'.repeat(Math.max(0, s.bombsMax - s.bombs)));
     const rk = JSON.stringify(s.routes);
     if (rk !== this.routesKey) {
       this.routesKey = rk;
@@ -175,7 +195,7 @@ export class Hud {
         .map((m, i) => `<span style="color:${m.color}${i === s.mods.length - 1 ? ';text-decoration:underline' : ''}">${m.letter}</span>`)
         .join('') + '<span style="opacity:0.3">' + '·'.repeat(Math.max(0, s.modsMax - s.mods.length)) + '</span>';
     }
-    e.charge.style.width = `${Math.min(1, s.charge) * 100}%`;
+    css(e.charge, 'width', `${(Math.min(1, s.charge) * 100).toFixed(1)}%`);
     if (this.flashT > 0) {
       this.flashT = Math.max(0, this.flashT - (s.realDt ?? dt));
       const k = this.flashT / this.flashDur;

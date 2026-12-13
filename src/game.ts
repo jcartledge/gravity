@@ -206,6 +206,8 @@ export class Game {
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
   private lastWin: string = 'none';
+  /** Which worlds' structures are drawn, as `name>name`: only where you are (and where you're headed). */
+  private shownKey = '';
   /** Time spent stranded (no bombs, a key standing, nothing to get bombs from). */
   private stranded = 0;
   private frame = newFrame();
@@ -325,6 +327,7 @@ export class Game {
     this.shake *= Math.exp(-5 * dt);
     this.rumble *= Math.exp(-1.8 * dt);
     for (const b of this.bodies) if (b.rings) spinRings(b.rings, dt);
+    this.showStructures();
     // A world's shell turns to glass while you're inside it (or on your way through), so the rest of the
     // system stays in view from the hollow.
     const tr = this.transit;
@@ -1283,6 +1286,24 @@ export class Game {
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
   }
 
+  /**
+   * Structures are drawn only on the world you're on, and the one a warp is taking you to: from
+   * anywhere else they're a few pixels at most, and drawing every world's costs over a thousand draw calls.
+   */
+  private showStructures() {
+    const a = this.current;
+    const b = this.transit?.target ?? a;
+    const key = `${a.name}>${b.name}`;
+    if (key === this.shownKey) return;
+    this.shownKey = key;
+    for (const o of this.bodies) {
+      const on = o === a || o === b;
+      for (const s of o.structures) s.mesh.visible = on;
+      if (o.ring) o.ring.line.visible = on;
+      for (const s of o.structures) if (s.tether && s.kind === 'beacon') s.tether.visible = on;
+    }
+  }
+
   private disposeTransit(tr: Transit) {
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
@@ -1820,6 +1841,7 @@ export class Game {
     this.blasts.clear();
 
     this.current = this.loadWorld();
+    this.shownKey = '';
     this.placeAtStart();
     this.gameOver = 0;
     this.hull = CFG.ship.hull;

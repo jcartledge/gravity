@@ -7,7 +7,8 @@ import { Game } from './game';
 import { starfield } from './fx';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+// 1.5 at most: on hi-dpi screens full-resolution bloom costs far more than it shows.
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 
@@ -40,4 +41,5 @@ renderer.setAnimationLoop(() => {
 });
 
 // handy for poking at things from the console
-(window as unknown as { game: Game }).game = game;
+(window as unknown as { game: Game; renderer: THREE.WebGLRenderer }).game = game;
+(window as unknown as { renderer: THREE.WebGLRenderer }).renderer = renderer;
