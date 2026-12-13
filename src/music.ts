@@ -7,7 +7,7 @@ import type { Audio } from './audio';
  * as the new one comes in on a downbeat.
  */
 
-export type TrackName = 'kettle' | 'warp';
+export type TrackName = 'kettle' | 'crucible' | 'warp' | 'halo' | 'mire' | 'hollow' | 'vane' | 'crown' | 'slide' | 'core';
 
 interface Song {
   bpm: number;
@@ -92,14 +92,32 @@ export class Music {
     this.pending = null;
     if (this.song) {
       const old = this.song;
-      old.out.gain.setTargetAtTime(0, t, 0.5);
-      old.stop(t + 3);
+      // The warp wash rings on into the arrival; everything else gets out of the way quickly.
+      const wash = this.name === 'warp';
+      old.out.gain.setTargetAtTime(0, t, wash ? 1.5 : 0.5);
+      old.stop(t + (wash ? 8 : 3));
     }
+    const prev = this.name;
     this.name = name;
-    this.song = name === 'kettle' ? new Acid(this.ctx, this.noise, this) : new Drift(this.ctx, this.noise, this);
+    const make: Record<TrackName, () => Song> = {
+      kettle: () => new Bleep(this.ctx, this.noise, this),
+      crucible: () => new Acid(this.ctx, this.noise, this),
+      core: () => new Acid(this.ctx, this.noise, this, true),
+      warp: () => new Drift(this.ctx, this.noise, this),
+      halo: () => new Jungle(this.ctx, this.noise, this),
+      mire: () => new Glitch(this.ctx, this.noise, this),
+      hollow: () => new Electro(this.ctx, this.noise, this),
+      vane: () => new Goa(this.ctx, this.noise, this),
+      crown: () => new Rave(this.ctx, this.noise, this),
+      slide: () => new Hardcore(this.ctx, this.noise, this),
+    };
+    this.song = make[name]();
     this.song.out.connect(this.mix);
     this.song.out.gain.setValueAtTime(0, t);
-    this.song.out.gain.linearRampToValueAtTime(1, t + (name === 'warp' ? 2.5 : 0.05));
+    // Level trims, measured so each track sits near the same loudness.
+    const trim: Record<TrackName, number> = { kettle: 1.35, crucible: 0.85, core: 1, warp: 1, halo: 1.1, mire: 1.8, hollow: 1.9, vane: 1.6, crown: 1.4, slide: 2 };
+    const from = prev;
+    this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : from === 'warp' ? 1.5 : 0.05));
     this.n = 0;
     this.next = t;
   }
@@ -198,6 +216,83 @@ abstract class Base implements Song {
     s.stop(t + d + 0.05);
   }
 
+  /** Snare: a tonal body under a burst of noise. */
+  protected snare(t: number, vol: number, dest: AudioNode = this.out) {
+    const c = this.ctx;
+    const o = c.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(240, t);
+    o.frequency.exponentialRampToValueAtTime(160, t + 0.08);
+    const g = c.createGain();
+    this.env(g.gain, t, 0.001, vol * 0.7, 0.1);
+    o.connect(g).connect(dest);
+    o.start(t);
+    o.stop(t + 0.15);
+    this.noiseHit(t, 'bandpass', 2600, 0.14, vol, 0.6, dest);
+    this.noiseHit(t, 'highpass', 6000, 0.08, vol * 0.5, 0.7, dest);
+  }
+
+  /** A plain enveloped oscillator note (through an optional lowpass). */
+  protected note(t: number, n: number, o: { wave?: OscillatorType; a?: number; d: number; vol: number; cutoff?: number; q?: number; fenv?: number; detune?: number; dest?: AudioNode }) {
+    const c = this.ctx;
+    const osc = c.createOscillator();
+    osc.type = o.wave ?? 'sawtooth';
+    osc.frequency.value = midi(n);
+    if (o.detune) osc.detune.value = o.detune;
+    const g = c.createGain();
+    this.env(g.gain, t, o.a ?? 0.003, o.vol, o.d);
+    let node: AudioNode = osc;
+    if (o.cutoff) {
+      const f = c.createBiquadFilter();
+      f.type = 'lowpass';
+      f.Q.value = o.q ?? 1;
+      f.frequency.setValueAtTime(o.cutoff * (o.fenv ?? 1), t);
+      if (o.fenv) f.frequency.exponentialRampToValueAtTime(o.cutoff, t + o.d * 0.6);
+      node = node.connect(f);
+    }
+    node.connect(g).connect(o.dest ?? this.out);
+    osc.start(t);
+    osc.stop(t + (o.a ?? 0.003) + o.d + 0.05);
+  }
+
+  /** FM bell: glassy, inharmonic. */
+  protected bell(t: number, n: number, vol: number, d: number, ratio = 3.5, dest: AudioNode = this.out) {
+    const c = this.ctx;
+    const f = midi(n);
+    const car = c.createOscillator();
+    const mod = c.createOscillator();
+    const mg = c.createGain();
+    car.frequency.value = f;
+    mod.frequency.value = f * ratio;
+    mg.gain.setValueAtTime(f * 2, t);
+    mg.gain.exponentialRampToValueAtTime(f * 0.05, t + d);
+    mod.connect(mg).connect(car.frequency);
+    const g = c.createGain();
+    this.env(g.gain, t, 0.002, vol, d);
+    car.connect(g).connect(dest);
+    car.start(t);
+    mod.start(t);
+    car.stop(t + d + 0.05);
+    mod.stop(t + d + 0.05);
+  }
+
+  /** Its own tempo-synced echo (the shared one isn't on the beat): returns the send to feed. */
+  protected tempoEcho(steps: number, fb: number, tone: number) {
+    const c = this.ctx;
+    const inp = c.createGain();
+    const d = c.createDelay(2);
+    d.delayTime.value = (this.beat / 4) * steps;
+    const f = c.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = tone;
+    f.Q.value = 0.7;
+    const g = c.createGain();
+    g.gain.value = fb;
+    inp.connect(d).connect(f).connect(g).connect(d);
+    f.connect(this.out);
+    return inp;
+  }
+
   protected hat(t: number, open: boolean, vol: number) {
     this.noiseHit(t, 'highpass', open ? 7000 : 8500, open ? 0.22 : 0.035, vol);
     this.noiseHit(t, 'bandpass', 10000, open ? 0.15 : 0.02, vol * 0.5, 2);
@@ -236,17 +331,17 @@ abstract class Base implements Song {
   }
 }
 
-// ---------------------------------------------------------------- Kettle: acid techno
+// ---------------------------------------------------------------- The Crucible: acid techno
 
 interface AcidStep { note: number; on: boolean; accent: boolean; slide: boolean }
 
 /**
- * Kettle: acid techno at 135. Four to the floor, off-beat hats, a 303-style line (one held oscillator, so
+ * The Crucible (the anchors fight): acid techno at 135. Four to the floor, off-beat hats, a 303-style line (one held oscillator, so
  * slides glide) through a squelchy resonant filter that drifts open and shut over the phrases. Eight-bar
  * phrases cycle intro, groove, peak and breakdown; the line mutates every couple of phrases.
  */
 class Acid extends Base {
-  bpm = 135;
+  bpm: number;
   private pattern: AcidStep[] = [];
   private seed = Math.floor(Math.random() * 1e9);
   private osc: OscillatorNode;
@@ -255,8 +350,10 @@ class Acid extends Base {
   private stabBus: GainNode;
   private padBus: GainNode;
 
-  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+  /** The fight inside Kettle: faster, no let-up, the line wide open and dirtier. */
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music, private hard = false) {
     super(ctx, noise, m);
+    this.bpm = hard ? 141 : 135;
     this.makePattern();
     // The 303: a held saw → resonant lowpass → amp, gated per step.
     this.osc = ctx.createOscillator();
@@ -299,7 +396,8 @@ class Acid extends Base {
     const bar = Math.floor(n / 16);
     const phrase = Math.floor(bar / 8) % 4;
     const inBar = bar % 8;
-    const e = this.m.energy;
+    const e = Math.max(this.m.energy, this.hard ? 0.9 : 0);
+    if (this.hard && s16 % 2 === 0) this.noiseHit(t, 'bandpass', 6000, 0.08, s16 % 4 === 2 ? 0.05 : 0.03, 3); // ride
     // Mutate the line every two phrases: a fresh seed for a few of its steps.
     if (n > 0 && n % 256 === 0) {
       const old = this.pattern;
@@ -310,7 +408,7 @@ class Acid extends Base {
     const breakdown = phrase === 3 && e < 0.7;
     const kickOn = !(breakdown && inBar < 6);
 
-    if (kickOn && s16 % 4 === 0) this.kick(t);
+    if (kickOn && s16 % 4 === 0) this.kick(t, this.hard ? 1.15 : 1);
     // Hats: off-beat opens, sixteenths with a swing of accents.
     if (s16 % 4 === 2) this.hat(t, phrase > 0 || e > 0.4, 0.16);
     else if (phrase > 0 || e > 0.3) this.hat(t, false, s16 % 2 ? 0.05 : 0.08);
@@ -383,29 +481,31 @@ class Drift extends Base {
   step(n: number, t: number) {
     const s16 = n % 16;
     const bar = Math.floor(n / 16);
-    const len = this.beat * 8; // a chord per two bars
-    if (n % 32 === 0) {
-      const ch = this.chords[(n / 32) % this.chords.length];
-      const sweep = 900 + 700 * Math.sin(bar * 0.4) + this.m.open * 2000;
-      this.chord(t, ch, { a: 1.6, hold: len - 1.2, r: 2.4, vol: 0.075, cutoff: 350, sweep, dest: this.padBus });
+    // A chord per bar (warps are short): in at once, released long so each one washes into the next,
+    // and the last into the arrival.
+    const len = this.beat * 4;
+    if (n % 16 === 0) {
+      const ch = this.chords[(n / 16) % this.chords.length];
+      const sweep = 1100 + 600 * Math.sin(bar * 0.9) + this.m.open * 2000;
+      this.chord(t, ch, { a: n === 0 ? 0.4 : 0.9, hold: len - 0.6, r: 4.5, vol: 0.075, cutoff: 450, sweep, dest: this.padBus });
       // Sub on the root, two octaves down.
       const c = this.ctx;
       const o = c.createOscillator();
       o.frequency.value = midi(ch[0] - 24);
       const g = c.createGain();
       g.gain.setValueAtTime(0.0001, t);
-      g.gain.linearRampToValueAtTime(0.12, t + 1);
-      g.gain.setValueAtTime(0.12, t + len - 0.5);
+      g.gain.linearRampToValueAtTime(0.12, t + 0.5);
+      g.gain.setValueAtTime(0.12, t + len - 0.3);
       g.gain.exponentialRampToValueAtTime(0.0001, t + len + 1);
       o.connect(g).connect(this.out);
       o.start(t);
       o.stop(t + len + 1.1);
     }
     // Hats: a quiet tick on the off-beats, joining as it goes.
-    if (s16 % 4 === 2 && bar % 8 >= 2) this.hat(t, false, 0.035);
+    if (s16 % 4 === 2 && bar >= 1) this.hat(t, false, 0.035);
     // Bleeps: now and then, a note from the chord, high up, into the echo.
     if (s16 % 2 === 0 && this.r() < 0.09) {
-      const ch = this.chords[Math.floor(n / 32) % this.chords.length];
+      const ch = this.chords[Math.floor(n / 16) % this.chords.length];
       const note = ch[Math.floor(this.r() * ch.length)] + 24;
       const c = this.ctx;
       const o = c.createOscillator();
@@ -420,5 +520,443 @@ class Drift extends Base {
       o.start(t);
       o.stop(t + 0.25);
     }
+  }
+}
+
+// ---------------------------------------------------------------- Halo: drum and bass
+
+/**
+ * Halo (swarms and dashers): drum and bass at 172. A two-step break with ghost snares, a reese bass (two
+ * detuned saws and a sub, its filter rolling slowly), and a high pad when things heat up.
+ */
+class Jungle extends Base {
+  bpm = 172;
+  private reese: OscillatorNode[] = [];
+  private sub: OscillatorNode;
+  private rf: BiquadFilterNode;
+  private padBus: GainNode;
+  private roots = [45, 41, 43, 40];
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.rf = ctx.createBiquadFilter();
+    this.rf.type = 'lowpass';
+    this.rf.Q.value = 4;
+    this.rf.frequency.value = 400;
+    const g = ctx.createGain();
+    g.gain.value = 0.16;
+    for (const det of [-14, 14]) {
+      const o = ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.detune.value = det;
+      o.frequency.value = midi(45);
+      o.connect(this.rf);
+      o.start();
+      this.reese.push(o);
+    }
+    this.rf.connect(g).connect(this.out);
+    this.sub = ctx.createOscillator();
+    this.sub.frequency.value = midi(33);
+    const sg = ctx.createGain();
+    sg.gain.value = 0.22;
+    this.sub.connect(sg).connect(this.out);
+    this.sub.start();
+    this.padBus = this.bus(0.6, 0.3);
+  }
+
+  stop(t: number) {
+    for (const o of [...this.reese, this.sub]) o.stop(t);
+    super.stop(t);
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const e = this.m.energy;
+    const fill = bar % 4 === 3;
+    // Break.
+    if (s16 === 0 || s16 === 10 || (fill && s16 === 11)) this.kick(t, 0.9);
+    if (s16 === 4 || s16 === 12 || (fill && s16 === 14)) this.snare(t, 0.5);
+    if ([7, 9, 15].includes(s16) && (e > 0.3 || bar % 2)) this.snare(t, 0.1);
+    if (s16 % 2 === 0) this.hat(t, s16 === 6 && e > 0.5, 0.07);
+    else if (e > 0.4) this.hat(t, false, 0.03);
+    // Reese: a root per two bars, the filter rolling.
+    if (s16 === 0 && bar % 2 === 0) {
+      const r = this.roots[(bar / 2) % this.roots.length];
+      for (const o of this.reese) o.frequency.setTargetAtTime(midi(r), t, 0.02);
+      this.sub.frequency.setTargetAtTime(midi(r - 12), t, 0.02);
+    }
+    const lfo = 0.5 + 0.5 * Math.sin(n * 0.09);
+    this.rf.frequency.setTargetAtTime(220 + lfo * (500 + e * 900) + this.m.open * 1500, t, 0.05);
+    // Pad, once there's something to fight.
+    if (e > 0.45 && s16 === 0 && bar % 4 === 0) {
+      const r = this.roots[(bar / 2) % this.roots.length];
+      this.chord(t, [r + 24, r + 27, r + 31, r + 34], { a: 0.8, hold: this.beat * 12, r: 1.5, vol: 0.03, cutoff: 900, sweep: 2500, dest: this.padBus });
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Mire: IDM
+
+/**
+ * Mire (the minefield): IDM at 104. A seven-step drum loop against sixteen-step bells, so they slip past
+ * each other; clicky hats, ratcheted stutters, a crushed snare, warm pads underneath.
+ */
+class Glitch extends Base {
+  bpm = 104;
+  private r = rng(Math.floor(Math.random() * 1e9));
+  private drums: number[] = [];
+  private bells: (number | null)[] = [];
+  private padBus: GainNode;
+  private bellBus: GainNode;
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.padBus = this.bus(0.6, 0.2);
+    this.bellBus = this.bus(0.3, 0.4);
+    this.roll();
+  }
+
+  private roll() {
+    const r = this.r;
+    // Drums over 14 steps: 1 kick, 2 snare, 3 click, 0 rest.
+    this.drums = Array.from({ length: 14 }, (_, i) => (i === 0 ? 1 : i === 7 ? 2 : r() < 0.18 ? 1 : r() < 0.45 ? 3 : 0));
+    const scale = [57, 60, 62, 64, 67, 69, 72, 76];
+    this.bells = Array.from({ length: 16 }, () => (r() < 0.4 ? scale[Math.floor(r() * scale.length)] : null));
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const e = this.m.energy;
+    if (n > 0 && n % 128 === 0) this.roll();
+    const d = this.drums[n % 14];
+    if (d === 1) this.kick(t, 0.75);
+    if (d === 2) this.snare(t, 0.35);
+    if (d === 3) this.noiseHit(t, 'highpass', 9000, 0.006, 0.12);
+    // Ratchets: now and then a step stutters into 32nds.
+    if (e > 0.3 && this.r() < 0.05) for (let i = 1; i < 4; i++) this.noiseHit(t + (i * this.beat) / 8, 'bandpass', 3000 + i * 1500, 0.01, 0.08, 4);
+    const b = this.bells[s16];
+    if (b !== null) this.bell(t, b, 0.05, 0.6, s16 % 3 ? 3.5 : 1.41, this.bellBus);
+    // Pads: a chord every two bars, warm and slow.
+    if (s16 === 0 && bar % 2 === 0) {
+      const chords = [[57, 60, 64, 67], [55, 59, 62, 65], [53, 57, 60, 64], [52, 55, 59, 62]];
+      this.chord(t, chords[(bar / 2) % 4], { a: 1, hold: this.beat * 6, r: 1.5, vol: 0.035, cutoff: 600, sweep: 1200 + e * 1500, dest: this.padBus, wave: 'triangle' });
+      this.note(t, chords[(bar / 2) % 4][0] - 24, { wave: 'sine', a: 0.05, d: this.beat * 7, vol: 0.2 });
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Hollow: Drexciyan electro
+
+/**
+ * The hollow inside Mire: Detroit electro at 128, deep-water style. 808 boom kick on a broken pattern,
+ * hand claps on two and four, sixteenth hats that shuffle, a portamento square bass that squelches,
+ * cold minor arps into a long murky echo, and sonar pings from far off.
+ */
+class Electro extends Base {
+  bpm = 128;
+  private r = rng(Math.floor(Math.random() * 1e9));
+  private deep: GainNode;
+  private arpBus: GainNode;
+  private bass: OscillatorNode;
+  private bf: BiquadFilterNode;
+  private bg: GainNode;
+  private kicks: boolean[] = [];
+  private line: (number | null)[] = [];
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.deep = this.tempoEcho(3, 0.55, 700);
+    const s = ctx.createGain();
+    s.gain.value = 0.5;
+    this.deep.connect(s).connect(m.verb);
+    this.arpBus = this.bus(0.3, 0);
+    this.arpBus.connect(this.deep);
+    // One held square for the bass so it glides note to note.
+    this.bass = ctx.createOscillator();
+    this.bass.type = 'square';
+    this.bf = ctx.createBiquadFilter();
+    this.bf.type = 'lowpass';
+    this.bf.Q.value = 9;
+    this.bf.frequency.value = 300;
+    this.bg = ctx.createGain();
+    this.bg.gain.value = 0;
+    this.bass.connect(this.bf).connect(this.bg).connect(this.out);
+    this.bass.start();
+    this.roll();
+  }
+
+  stop(t: number) {
+    this.bass.stop(t);
+    super.stop(t);
+  }
+
+  private roll() {
+    const r = this.r;
+    // Electro kick: one, the "and" of two, three-and-a-half... a few fixed shapes, one picked.
+    const shapes = [[0, 6, 10], [0, 3, 10, 11], [0, 7, 10], [0, 6, 9, 14]];
+    const k = shapes[Math.floor(r() * shapes.length)];
+    this.kicks = Array.from({ length: 16 }, (_, i) => k.includes(i));
+    const scale = [45, 48, 50, 52, 55, 57]; // A minor-ish, low
+    this.line = Array.from({ length: 16 }, (_, i) => (i === 0 || r() < 0.45 ? scale[Math.floor(r() * scale.length)] : null));
+    this.line[0] = 45;
+  }
+
+  /** 808 kick: long sine boom with a short pitch drop. */
+  private boom(t: number, vol: number) {
+    const c = this.ctx;
+    const o = c.createOscillator();
+    o.frequency.setValueAtTime(120, t);
+    o.frequency.exponentialRampToValueAtTime(46, t + 0.06);
+    const g = c.createGain();
+    this.env(g.gain, t, 0.002, vol, 0.7);
+    o.connect(g).connect(this.out);
+    o.start(t);
+    o.stop(t + 0.8);
+    this.noiseHit(t, 'highpass', 3000, 0.008, 0.15 * vol);
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const e = this.m.energy;
+    if (n > 0 && n % 256 === 0) this.roll();
+    if (this.kicks[s16]) this.boom(t, 0.85);
+    if (s16 === 4 || s16 === 12) this.clap(t, 0.3);
+    if (e > 0.5 && s16 === 15 && bar % 2) this.clap(t, 0.15);
+    // Hats: every sixteenth, accents on the off-beat, a little swing.
+    const sw = s16 % 2 ? this.beat * 0.04 : 0;
+    this.noiseHit(t + sw, 'highpass', 9000, s16 % 4 === 2 ? 0.05 : 0.02, s16 % 4 === 2 ? 0.07 : 0.035);
+    // Bass: glide on, gate per step.
+    const nn = this.line[s16];
+    const bf = this.bf.frequency;
+    const g = this.bg.gain;
+    if (nn !== null) {
+      this.bass.frequency.setTargetAtTime(midi(nn), t, 0.025);
+      const top = 500 + 900 * (0.5 + 0.5 * Math.sin(bar * 0.35)) + e * 900;
+      bf.cancelScheduledValues(t);
+      bf.setValueAtTime(top, t);
+      bf.setTargetAtTime(220, t + 0.01, 0.07);
+      g.cancelScheduledValues(t);
+      g.setTargetAtTime(0.11, t, 0.004);
+      g.setTargetAtTime(0.0, t + this.beat / 4 * 0.8, 0.02);
+    }
+    // Arps: cold minor triad up the octave, into the deep echo, every other bar.
+    if (bar % 2 === 1 && s16 % 2 === 0) {
+      const tri = bar % 8 < 4 ? [69, 72, 76, 81] : [65, 69, 72, 77];
+      this.note(t, tri[(s16 / 2) % 4], { wave: 'square', d: 0.09, vol: 0.03, cutoff: 1800, q: 3, fenv: 2, dest: this.arpBus });
+    }
+    // Sonar: a lone high ping, far away.
+    if (s16 === 0 && bar % 4 === 2) this.note(t, 93, { wave: 'sine', a: 0.002, d: 1.2, vol: 0.025, dest: this.deep });
+    // Pad under it all when things get busy.
+    if (e > 0.4 && s16 === 0 && bar % 4 === 0) {
+      const ch = bar % 8 < 4 ? [57, 60, 64, 67] : [53, 57, 60, 64];
+      this.chord(t, ch, { a: 1.5, hold: this.beat * 12, r: 2, vol: 0.03, cutoff: 500, sweep: 1100, dest: this.arpBus, wave: 'triangle' });
+    }
+  }
+}
+
+// ---------------------------------------------------------------- Kettle: UK bleep
+
+/**
+ * Kettle: Sheffield bleep and bass at 122. A spare 808 kick, a sub that drops an octave and shakes the
+ * room, pure sine bleeps in short call-and-answer figures, rimshots and a tambourine, lots of space.
+ */
+class Bleep extends Base {
+  bpm = 122;
+  private r = rng(Math.floor(Math.random() * 1e9));
+  private bleepBus: GainNode;
+  private figs: number[][] = [];
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.bleepBus = this.bus(0.15, 0.25);
+    this.roll();
+  }
+
+  private roll() {
+    const r = this.r;
+    const scale = [69, 72, 74, 76, 79, 81, 84];
+    // Two short figures, call and answer: step offsets within a bar, each with a note or a rest.
+    this.figs = [0, 1].map(() => Array.from({ length: 8 }, () => (r() < 0.6 ? scale[Math.floor(r() * scale.length)] : 0)));
+  }
+
+  /** The bleep: a sine with a hard, short envelope and a touch of square underneath. */
+  private bleep(t: number, n: number, vol: number) {
+    this.note(t, n, { wave: 'sine', a: 0.001, d: 0.11, vol, dest: this.bleepBus });
+    this.note(t, n - 12, { wave: 'square', a: 0.001, d: 0.05, vol: vol * 0.15, cutoff: 1500, dest: this.bleepBus });
+  }
+
+  /** The bass: a sine that falls an octave and holds, loud. */
+  private sub(t: number, n: number, d: number) {
+    const c = this.ctx;
+    const o = c.createOscillator();
+    o.frequency.setValueAtTime(midi(n + 12), t);
+    o.frequency.exponentialRampToValueAtTime(midi(n), t + 0.08);
+    const g = c.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.32, t + 0.01);
+    g.gain.setTargetAtTime(0.0001, t + d, 0.05);
+    const sh = c.createWaveShaper();
+    const k = new Float32Array(256);
+    for (let i = 0; i < 256; i++) { const x = (i / 255) * 2 - 1; k[i] = Math.tanh(x * 1.6); }
+    sh.curve = k;
+    o.connect(sh).connect(g).connect(this.out);
+    o.start(t);
+    o.stop(t + d + 0.4);
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const e = this.m.energy;
+    if (n > 0 && n % 256 === 0) this.roll();
+    if (s16 % 4 === 0) this.kick(t, 0.65);
+    if (s16 === 4 || s16 === 12) this.noiseHit(t, 'bandpass', 1700, 0.03, 0.22, 3); // rimshot
+    if (s16 % 4 === 2) this.hat(t, false, 0.05);
+    if (e > 0.35 && s16 % 2 === 1) this.noiseHit(t, 'bandpass', 7000, 0.05, 0.04, 1.5); // tambourine
+    // Bass: on the one and the off-beat of two, roots move every two bars.
+    const roots = [33, 33, 31, 36];
+    const root = roots[Math.floor(bar / 2) % 4];
+    if (s16 === 0) this.sub(t, root, this.beat * 1.2);
+    if (s16 === 6) this.sub(t, root, this.beat * 0.4);
+    if (s16 === 10 && bar % 2) this.sub(t, root + 7, this.beat * 0.4);
+    // Bleeps: the call on odd bars, the answer on even, eighth notes; thicker as it gets busy.
+    if (s16 % 2 === 0 && (bar % 4 !== 3 || e > 0.5)) {
+      const f = this.figs[bar % 2][s16 / 2];
+      if (f) this.bleep(t, f, 0.07);
+    }
+    if (e > 0.6 && s16 % 2 === 1 && this.r() < 0.25) this.bleep(t, 96, 0.03);
+  }
+}
+
+// ---------------------------------------------------------------- Vane: goa trance
+
+/**
+ * Vane: goa trance at 145. Four to the floor with the rolling bass on every sixteenth the kick isn't, a
+ * sixteenth-note arpeggio in A Phrygian through a slow resonant sweep, risers every eight bars.
+ */
+class Goa extends Base {
+  bpm = 145;
+  private arpBus: GainNode;
+  private scale = [57, 58, 60, 62, 64, 65, 67, 69];
+  private riffs = [[0, 7, 3, 7, 1, 7, 3, 5], [0, 4, 7, 4, 2, 5, 7, 5]];
+  private roots = [45, 45, 46, 43];
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.arpBus = this.bus(0.25, 0.4);
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const e = this.m.energy;
+    const phrase = Math.floor(bar / 8) % 4;
+    const drop = phrase !== 3 || e > 0.7;
+    if (drop && s16 % 4 === 0) this.kick(t, 0.95);
+    // Rolling bass: da-da-da between the kicks.
+    if (s16 % 4 !== 0) {
+      const root = this.roots[bar % 4];
+      this.note(t, root, { wave: 'sawtooth', d: 0.08, vol: drop ? 0.2 : 0.1, cutoff: 300 + e * 300 + this.m.open * 800, fenv: 4, q: 3 });
+    }
+    if (s16 % 4 === 2) this.hat(t, e > 0.4, 0.1);
+    if (drop && (s16 === 4 || s16 === 12) && phrase > 0) this.clap(t, 0.22);
+    // The arp: on through everything, its filter breathing over sixteen bars.
+    const riff = this.riffs[Math.floor(bar / 4) % 2];
+    const nt = this.scale[riff[s16 % 8]] + (s16 >= 8 && bar % 2 ? 12 : 0);
+    const sweep = 600 + 2600 * (0.5 + 0.5 * Math.sin((n / 256) * Math.PI * 2)) * (0.5 + e * 0.5);
+    this.note(t, nt, { wave: 'square', d: 0.1, vol: 0.05, cutoff: sweep, q: 6, dest: this.arpBus });
+    // Riser into each phrase.
+    if (bar % 8 === 6 && s16 === 0) this.noiseHit(t, 'bandpass', 800, this.beat * 8, 0.06, 3);
+  }
+}
+
+// ---------------------------------------------------------------- Crown: hard rave
+
+/**
+ * Crown (the giant): hard rave at 140. A driven kick, claps, open hats, and a hoover riff: a stack of
+ * detuned saws swooping up into each note.
+ */
+class Rave extends Base {
+  bpm = 140;
+  private leadBus: GainNode;
+  // Two-bar riff, eighth notes (null rests): A minor with a sting of the flat second.
+  private riff: (number | null)[] = [57, null, 57, 60, null, 57, 58, null, 57, null, 64, 62, null, 60, 58, 55];
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.leadBus = this.bus(0.3, 0.25);
+  }
+
+  private hoover(t: number, n: number, d: number, vol: number) {
+    const c = this.ctx;
+    const f = c.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.value = 2400;
+    const g = c.createGain();
+    this.env(g.gain, t, 0.01, vol, d);
+    f.connect(g).connect(this.leadBus);
+    for (const det of [-25, -8, 8, 25]) {
+      const o = c.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(midi(n - 5), t);
+      o.frequency.exponentialRampToValueAtTime(midi(n), t + 0.06);
+      o.detune.value = det;
+      o.connect(f);
+      o.start(t);
+      o.stop(t + d + 0.1);
+    }
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const e = this.m.energy;
+    const phrase = Math.floor(bar / 8) % 4;
+    const brk = phrase === 3 && e < 0.7;
+    if (!brk && s16 % 4 === 0) this.kick(t, 1.2);
+    if (!brk && (s16 === 4 || s16 === 12)) this.clap(t, 0.35);
+    if (s16 % 4 === 2) this.hat(t, true, 0.12);
+    if (!brk && s16 % 4 === 2) this.note(t, 33, { wave: 'sine', d: this.beat * 0.4, vol: 0.3 }); // off-beat sub
+    // Riff on the eighths (a two-bar loop); in the break it's held long and sparse.
+    if (s16 % 2 === 0 && (phrase > 0 || e > 0.4)) {
+      const i = ((bar % 2) * 8 + s16 / 2) % 16;
+      const nt = this.riff[i];
+      if (nt !== null && (!brk || i % 4 === 0)) this.hoover(t, nt, brk ? this.beat * 1.5 : this.beat * 0.4, brk ? 0.05 : 0.06);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the slide: breakbeat hardcore
+
+/**
+ * The slide home: breakbeat hardcore at 155. A chopped break, piano-ish stabs (FM, fast decay) on a
+ * classic minor progression, and a sub on the off-beats.
+ */
+class Hardcore extends Base {
+  bpm = 155;
+  private stabBus: GainNode;
+  private prog = [[57, 60, 64, 69], [53, 57, 60, 65], [55, 59, 62, 67], [52, 55, 59, 64]];
+
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+    super(ctx, noise, m);
+    this.stabBus = this.bus(0.3, 0.2);
+  }
+
+  step(n: number, t: number) {
+    const s16 = n % 16;
+    const bar = Math.floor(n / 16);
+    const alt = bar % 2 === 1;
+    if (s16 === 0 || s16 === 6 || (alt && s16 === 10)) this.kick(t, 1);
+    if (s16 === 4 || s16 === 12 || (alt && s16 === 15)) this.snare(t, 0.5);
+    if ((s16 === 9 || s16 === 14) && !alt) this.snare(t, 0.15);
+    this.hat(t, s16 === 14, s16 % 2 ? 0.04 : 0.08);
+    const ch = this.prog[Math.floor(bar / 2) % 4];
+    if ([0, 3, 6, 10].includes(s16) && (bar % 4 !== 3 || s16 < 8)) {
+      for (const nt of ch) this.bell(t, nt + 12, 0.035, 0.35, 1, this.stabBus);
+    }
+    if (s16 % 4 === 2) this.note(t, ch[0] - 24, { wave: 'sine', d: this.beat * 0.45, vol: 0.3 });
   }
 }

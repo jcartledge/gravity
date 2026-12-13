@@ -3,7 +3,7 @@ import type { Body, CoreFight, Hole, SocketRing } from './body';
 import { Strikes, type Strike } from './strikes';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
-import { Music } from './music';
+import { Music, type TrackName } from './music';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -1022,10 +1022,11 @@ export class Game {
   private updateMusic(dt: number) {
     const m = this.music;
     if (!m) return;
-    const F = this.fight;
     const b = this.current;
-    const home = !this.transit && (b.name === 'Kettle' || (F && (b === F.chamber || b === F.core)));
-    m.play(home ? 'kettle' : 'warp');
+    const tr = this.transit;
+    const worlds: Record<string, TrackName> = { Kettle: 'kettle', Halo: 'halo', Mire: 'mire', Hollow: 'hollow', Vane: 'vane', Crown: 'crown', Crucible: 'crucible', Core: 'core' };
+    // A drop through a hole goes straight to the inside world's track.
+    m.play(tr ? (tr.kind === 'slide' ? 'slide' : tr.kind === 'hole' ? worlds[tr.target.name] ?? 'warp' : 'warp') : worlds[b.name] ?? 'warp');
     let near = 0;
     if (this.mode === 'surface') for (const e of this.field.enemies) if (e.pos.distanceTo(this.pos) < 80) near++;
     const fight = this.phase === 'off' ? 0 : this.phase === 'core' || this.phase === 'dying' ? 0.8 : 0.45;
