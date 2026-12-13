@@ -196,6 +196,7 @@ export class Radar {
       else if (s.kind === 'depot') this.small.add(s.u, 0.02, COL.depot, d, false);
       else if (s.kind === 'cache') this.small.add(s.u, 0.02, s.base, d, false);
       else if (s.kind === 'beacon') this.small.add(s.u, 0.03, s.base, d, false);
+      else if (s.kind === 'anchor' || s.kind === 'vent') this.big.add(s.u, 0.32, s.base, d);
       else this.tiny.add(s.u, 0.01, COL.pylon, d, false);
     }
     for (const e of enemies) this.units.add(e.u, e.alt * altK, COL.enemy, this.dim(e.u));

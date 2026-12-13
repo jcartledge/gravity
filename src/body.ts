@@ -45,6 +45,23 @@ export interface SocketRing {
 }
 
 /**
+ * The last fight, inside Kettle. Phase 1 on the chamber wall (`chamber`, inverted): break the anchors
+ * tethering the shielded core at the centre. Then the core swells to fill the chamber, you turn over onto it,
+ * and phase 2 is on the core itself (`core`): break its vents.
+ */
+export interface CoreFight {
+  chamber: Body;
+  core: Body;
+  anchors: Structure[];
+  vents: Structure[];
+  /** The core's size during phase 1, as a fraction of its full radius. */
+  small: number;
+  /** Shield round the small core, and its glow (both in the chamber's frame, at the centre). */
+  shield: THREE.Object3D;
+  glow: THREE.Sprite;
+}
+
+/**
  * A way through a body's shell. Fly low over an open one and you drop through to `to` (the
  * hollow inside, or back out). A hatch keeps it sealed until it's bombed.
  */

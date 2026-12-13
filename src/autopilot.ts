@@ -26,6 +26,8 @@ export interface DemoView {
   pickups: readonly { pos: V3 }[];
   bombs: number;
   bombImpact: V3;
+  /** Strikes coming down: ground spots (surface directions) and their radius. */
+  hazards: readonly { u: V3; r: number }[];
   launch: { state: 'none' | 'locked' | 'ready'; link: Link | null };
   transit: null | {
     pos: V3;
@@ -124,7 +126,17 @@ export class Autopilot implements Controls {
     // Crown's master key, once its dome is down.
     const ringTarget = b.ring?.armed && b.ring.master.alive && !b.ring.master.shield ? b.ring.master : null;
     const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
-    if (exit && (!cache || this.time > DWELL * 2)) {
+    // Inside Kettle: the anchors on the chamber wall, then the vents on the core.
+    const fort = this.nearestOf(v, 'anchor') ?? this.nearestOf(v, 'vent');
+    if (fort) {
+      // Low, so auto-fire hits it, and a bomb whenever the drop would land on it.
+      steer = this.attack(v, fort.u);
+      target = fort.u;
+      this.altTarget = b.altMin + 0.6;
+      b.locate(v.bombImpact, ground);
+      this.bomb = v.bombs > 0 && ground.angleTo(fort.u) * b.radius < CFG.bomb.radius * 0.55;
+      this.intent = `attacking ${fort.kind}`;
+    } else if (exit && (!cache || this.time > DWELL * 2)) {
       // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
       steer = this.steerToward(v, this.dirTo(v, exit.u));
       target = exit.u;
@@ -224,6 +236,7 @@ export class Autopilot implements Controls {
     // Bullets first, then structures: a post is a certain hit, a bullet only a likely one, so structure
     // avoidance gets the last word on steering and sets a height floor that dodging can't undercut.
     steer = this.dodge(v, steer);
+    steer = this.avoidStrikes(v, steer);
     steer = this.avoidStructures(v, steer, target);
     this.weave = false;
 
@@ -249,7 +262,7 @@ export class Autopilot implements Controls {
   }
 
   private nearestOf(v: DemoView, kind: Structure['kind']) {
-    let best: { u: V3 } | null = null;
+    let best: Structure | null = null;
     let bestD = -2;
     for (const s of v.body.structures) {
       if (s.kind !== kind || !s.alive) continue;
@@ -385,6 +398,25 @@ export class Autopilot implements Controls {
       else if (Math.sign(steer) === -this.avoidDir) return steer * 0.25;
     }
     return steer;
+  }
+
+  /** Get out from under a strike that's coming down on the line ahead. */
+  private avoidStrikes(v: DemoView, steer: number) {
+    const b = v.body;
+    let push = 0;
+    for (const h of v.hazards) {
+      b.worldPos(h.u, 0, ground);
+      rel.copy(ground).sub(v.pos);
+      const ahead = rel.dot(v.f);
+      if (ahead < -h.r || ahead > v.speed * 1.8) continue;
+      const side = rel.dot(right);
+      if (Math.abs(side) > h.r + 3) continue;
+      const dir = Math.abs(side) > 0.5 ? -Math.sign(side) : steer >= 0 ? 1 : -1;
+      push += dir * 2.5;
+    }
+    if (push === 0) return steer;
+    this.intent = 'evading strike';
+    return steer * 0.2 + push;
   }
 
   /**

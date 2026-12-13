@@ -73,7 +73,7 @@ export const CFG = {
     drop: {
       drone: 0.1, lancer: 0.3, spinner: 0.6, dasher: 0.2,
       leech: 0.04, minelayer: 0.35, splitter: 0.2, splitter2: 0.08, splitter3: 0.03,
-      turret: 0.35, flak: 0.4, depot: 0, key: 1,
+      turret: 0.35, flak: 0.4, depot: 0, key: 1, anchor: 1, vent: 1,
     } as Record<string, number>,
     tierDrop: [0.45, 0.7, 0.9, 1], // drop chances × this, by body tier
     spreadAngle: 0.13, // rad between spread streams

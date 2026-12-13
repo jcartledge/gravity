@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { Body, Hole, SocketRing } from './body';
+import type { Body, CoreFight, Hole, SocketRing } from './body';
+import { Strikes, type Strike } from './strikes';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -183,6 +184,14 @@ export class Game {
   private finalGate: { axis: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite } | null = null;
   /** Counts down after flying through the final gate; the game starts over when it runs out. */
   private won = 0;
+  /** The fight inside Kettle, and where it's up to. */
+  private fight: CoreFight | null = null;
+  private phase: 'off' | 'anchors' | 'flip' | 'core' | 'dying' = 'off';
+  private strikes = new Strikes(this.scene);
+  private strikeCd = 0;
+  /** The turn-over onto the core: seconds in, and the distance from the centre it started at. */
+  private flipT = 0;
+  private flipFrom = 0;
   private hitTint = 0;
   /** Eased hull condition, 0..1, driving the ship's fade. */
   private shipCond = 1;
@@ -265,7 +274,26 @@ export class Game {
       if (!e.shiftKey) return;
       if (e.code === 'KeyC') this.debugJump(false);
       if (e.code === 'KeyS') this.debugJump(true);
+      if (e.code === 'KeyK') this.debugFight(false);
+      if (e.code === 'KeyJ') this.debugFight(true);
     });
+    // On a phone: triple-tap the planet name (top left) to jump to the fight inside Kettle; again, for its
+    // second phase. Or load the page with #kettle / #core.
+    let taps: number[] = [];
+    addEventListener('touchstart', (e) => {
+      const t = e.changedTouches[0];
+      if (!t || t.clientX > 160 || t.clientY > 80) return;
+      const now = performance.now();
+      taps = [...taps.filter((x) => now - x < 900), now];
+      if (taps.length < 3) return;
+      taps = [];
+      if (this.phase === 'off') this.debugFight(false);
+      else if (this.phase === 'anchors') {
+        for (const a of this.fight!.anchors) if (a.alive) this.structs.kill(this.fight!.chamber, a);
+      }
+    }, { capture: true, passive: true });
+    if (location.hash === '#kettle') this.debugFight(false);
+    if (location.hash === '#core') this.debugFight(true);
     this.hud.message(`orbit: ${this.current.name}`);
     this.hud.ships(this.lives, CFG.ship.lives, 2.5);
   }
@@ -294,6 +322,7 @@ export class Game {
       get pickups() { return g.pickups.list; },
       get bombs() { return g.bombs; },
       get bombImpact() { return g.bombSys.impact; },
+      get hazards() { return g.strikes.list.filter((x) => x.body === g.current); },
       get launch() { return g.launchState(); },
       get transit() {
         const tr = g.transit;
@@ -332,8 +361,9 @@ export class Game {
     // system stays in view from the hollow.
     const tr = this.transit;
     const within = (b: Body) => this.current === b || (!!tr && (tr.target === b || tr.from === b));
+    const nested = (b: Body | null): boolean => !!b && (within(b) || nested(b.interior));
     for (const b of this.bodies) {
-      if (b.interior) b.setSolid(!within(b.interior));
+      if (b.interior) b.setSolid(!nested(b.interior));
       const core = b.userData.core as THREE.Object3D | undefined;
       if (core) {
         core.rotation.y += dt * 0.15;
@@ -377,15 +407,17 @@ export class Game {
       this.gameOver -= this.realDt;
       this.invuln = 1;
       if (this.gameOver <= 0) this.reset();
-    } else if (this.mode === 'surface') this.updateSurface(dt);
+    } else if (this.phase === 'flip') this.updateFlip(dt);
+    else if (this.mode === 'surface') this.updateSurface(dt);
     else this.updateTransit(dt);
+    this.updateFight(dt);
     this.shipMesh.visible = this.gameOver <= 0;
 
     this.updateBullets(dt);
     const body = this.mode === 'surface' ? this.current : null;
     const inside = (p: THREE.Vector3) => !!body && !!this.structs.inside(body, p);
     this.bombSys.update(dt, body, inside, (at) => this.explode(at));
-    if (this.mode === 'surface') {
+    if (this.mode === 'surface' && this.phase !== 'flip') {
       this.field.update(dt, this.invuln <= 0);
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
@@ -604,6 +636,11 @@ export class Game {
       if (ring.master.alive) marks.push({ u: ring.master.u, color: ring.armed ? WHITE_C : new THREE.Color(0x666666) });
     }
     if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C });
+    // Inside Kettle: the anchors, then the vents.
+    const F = this.fight;
+    if (F && (b === F.chamber || b === F.core)) {
+      for (const s of b === F.chamber ? F.anchors : F.vents) if (s.alive) marks.push({ u: s.u, color: s.base });
+    }
     for (const m of marks) {
       const dir = tangentToward(this.u, m.u, tmp);
       const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
@@ -946,6 +983,246 @@ export class Game {
     this.hud.message('STAGE CLEAR', 9);
   }
 
+  // ---------------------------------------------------------------- the fight inside Kettle
+
+  /** A face broken on the way in: a ripple across it, sparks, a kick of FOV. */
+  private punch(body: Body, c: THREE.Color, big: boolean) {
+    const u = new THREE.Vector3();
+    body.locate(this.pos, u);
+    const g = body.worldPos(u, 0.1, new THREE.Vector3());
+    this.blasts.ring(g, u, c, big ? 55 : 40, 0.9);
+    this.blasts.ring(g, u, 0xffffff, big ? 16 : 12, 0.35, 0.04);
+    this.particles.burst(g, c, big ? 120 : 70, 22, 0.7);
+    this.particles.burst(g, new THREE.Color(0xffffff), 30, 14, 0.35);
+    this.hud.flash('#ffffff', big ? 0.18 : 0.12, 0.2);
+    this.fovKick = big ? 16 : 10;
+    this.addShake(big ? 0.6 : 0.4);
+    this.bloomBoost = Math.max(this.bloomBoost, big ? 0.3 : 0.2);
+  }
+
+  /** Out of the slide onto the chamber wall: the anchors hold the core, the core holds the line. */
+  private startFight() {
+    const F = this.fight!;
+    this.phase = 'anchors';
+    this.strikeCd = 4;
+    const hot = F.core.color;
+    this.blasts.flash(this.pos, hot, 20, 0.6);
+    this.blasts.shell(this.pos, hot, 16, 0.8);
+    this.addRumble(0.8);
+    this.hud.message('CORE', 2.2);
+    // The core answers: a flare at the centre.
+    this.blasts.shell(F.chamber.center, hot, 30, 1.4, 0.3);
+    this.particles.burst(F.chamber.center, hot, 120, 30, 1.2);
+  }
+
+  private updateFight(dt: number) {
+    const F = this.fight;
+    if (!F || this.phase === 'off') return;
+    const t = this.rumbleT;
+    const hot = F.core.color;
+    const live = F.anchors.filter((a) => a.alive).length;
+    // Phase 1: the shield turns and throbs; it charges up (brighter, bigger glow) as a strike comes due.
+    const due = this.strikes.list.reduce((m, s) => Math.max(m, s.t / s.T), 0);
+    F.shield.rotation.y += dt * 0.5;
+    F.shield.rotation.x += dt * 0.2;
+    (F.shield as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = F.shield.visible ? 0.25 + 0.1 * Math.sin(t * 3) + 0.4 * due : 0;
+    if (this.phase !== 'flip') F.glow.material.opacity = 0.4 + 0.1 * Math.sin(t * 2) + 0.5 * due;
+    if (this.phase === 'anchors' || this.phase === 'flip') {
+      F.core.group.rotation.y += dt * 0.2;
+      for (const a of F.anchors) {
+        if (!a.alive || !a.tether) continue;
+        ((a.tether as THREE.Line).material as THREE.LineBasicMaterial).opacity = 0.3 + 0.25 * Math.sin(t * 5 + a.id) + 0.3 * due;
+      }
+    }
+    if (this.phase === 'dying') return;
+
+    // Strikes: called down where you're heading. More often as the anchors fall (the core's getting desperate).
+    const b = this.current;
+    const ok = this.mode === 'surface' && this.gameOver <= 0 && this.ghost <= 0 && (b === F.chamber || b === F.core) && this.phase !== 'flip';
+    this.strikeCd -= dt;
+    if (ok && this.strikeCd <= 0) {
+      const onCore = this.phase === 'core';
+      this.strikeCd = onCore ? 3.2 + Math.random() : 2.6 + live * 0.5 + Math.random();
+      const T = 1.5;
+      const ahead = (s: number) => {
+        const u = this.u.clone(), f = this.f.clone();
+        moveAlong(u, f, s, b.orbit(0));
+        return u;
+      };
+      // From the core (phase 1), or from the chamber wall overhead (phase 2).
+      const src = (u: THREE.Vector3) => (onCore ? F.chamber.worldPos(u, 0, new THREE.Vector3()) : F.core.center.clone().addScaledVector(u, F.core.radius * F.small));
+      const lead = this.speed * T * 0.9;
+      // One at first; a line of them down your path once it's down to its last anchors, and on the core.
+      const ks = onCore ? [0.4, 1, 1.6] : live <= 2 ? [0.6, 1, 1.4] : [1];
+      for (const k of ks) {
+        const u = ahead(lead * k);
+        this.strikes.add(b, u, src(u), T + (k - 1) * 0.4, 5.5, hot);
+      }
+    }
+    this.strikes.update(dt, (s) => this.strikeLands(s));
+  }
+
+  private strikeLands(s: Strike) {
+    const b = s.body;
+    const g = b.worldPos(s.u, 0.2, new THREE.Vector3());
+    const up = b.upAt(s.u, new THREE.Vector3());
+    const c = this.fight!.core.color;
+    const len = s.src.distanceTo(g);
+    this.blasts.pillar(g, up, c, len, s.r * 0.9, 0.6);
+    this.blasts.pillar(g, up, 0xffffff, len, s.r * 0.3, 0.35);
+    this.blasts.ring(g, up, c, s.r * 3, 0.6);
+    this.blasts.ring(g, up, 0xffffff, s.r * 1.4, 0.3);
+    this.blasts.flash(g, c, s.r * 3, 0.3);
+    this.particles.burst(g, c, 60, 18, 0.7);
+    const near = this.pos.distanceTo(g);
+    this.addShake(Math.max(0, 0.6 - near / 120));
+    if (b !== this.current || this.mode !== 'surface') return;
+    // A column: height doesn't save you, only getting out from under it.
+    if (this.u.angleTo(s.u) * b.radius < s.r && this.invuln <= 0) this.hurt();
+  }
+
+  private anchorDown(s: Structure) {
+    const F = this.fight!;
+    const b = F.chamber;
+    if (s.tether) b.group.remove(s.tether);
+    const g = b.worldPos(s.u, 0.2, new THREE.Vector3());
+    const up = b.upAt(s.u, new THREE.Vector3());
+    const c = F.core.color;
+    // The tether snaps: a flash running up it to the core, which flinches.
+    this.blasts.pillar(g, up, c, b.radius, 3, 1.2);
+    this.blasts.pillar(g, up, 0xffffff, b.radius, 1, 0.7);
+    for (let i = 0; i < 2; i++) this.blasts.ring(g, up, i ? c : 0xffffff, 14 + i * 12, 0.9 + i * 0.3, i * 0.12);
+    this.blasts.shell(F.chamber.center, c, 22, 0.8, 0.25);
+    this.particles.burst(g, c, 200, 28, 1.2);
+    this.addRumble(0.8);
+    this.slowmo = Math.max(this.slowmo, 0.4);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.4);
+    const left = F.anchors.filter((a) => a.alive).length;
+    if (left > 0) {
+      this.hud.message(`anchor ${F.anchors.length - left}/${F.anchors.length}`, 1.4);
+      return;
+    }
+    // Last one: the shield goes, and the core starts to swell.
+    this.strikes.clear();
+    this.slowmo = 0.9;
+    this.beats.push({ t: 0.6, fn: () => {
+      F.shield.visible = false;
+      const o = F.chamber.center;
+      this.blasts.flash(o, 0xffffff, 50, 0.8);
+      this.blasts.shell(o, c, 40, 1.4);
+      this.blasts.shell(o, 0xffffff, 24, 0.8);
+      this.particles.burst(o, c, 300, 40, 1.6);
+      this.hud.flash('#ffffff', 0.35, 0.8);
+      this.addRumble(1.4);
+      this.addShake(0.8);
+      this.bloomBoost = 0.7;
+      this.startFlip();
+    } });
+  }
+
+  /** The core swells to fill the chamber, and you turn over onto it: the floor becomes the sky. */
+  private startFlip() {
+    this.phase = 'flip';
+    this.strikes.clear();
+    this.flipT = 0;
+    this.flipFrom = this.current.orbit(this.alt);
+    this.field.clear();
+    this.clearBullets();
+    this.bombSys.clear();
+    this.pickups.clear();
+    this.hud.pointers([]);
+    this.invuln = Math.max(this.invuln, 99);
+  }
+
+  private static readonly FLIP = 4.5;
+
+  private updateFlip(dt: number) {
+    const F = this.fight!;
+    const core = F.core;
+    this.flipT += dt;
+    const k = Math.min(1, this.flipT / Game.FLIP);
+    const e = k * k * (3 - 2 * k);
+    const altEnd = (core.altMin + core.altMax) * 0.5;
+    core.group.scale.setScalar(THREE.MathUtils.lerp(F.small, 1, e));
+    F.glow.scale.setScalar(THREE.MathUtils.lerp(60, 260, e));
+    F.glow.material.opacity = 0.5 * (1 - e);
+    const d = THREE.MathUtils.lerp(this.flipFrom, core.orbit(altEnd), e);
+    this.speed += (CFG.ship.speed - this.speed) * damp(3, dt);
+    moveAlong(this.u, this.f, this.speed * dt, d);
+    // Half a barrel roll about the heading: belly to the wall, then belly to the core.
+    const roll = Math.PI * THREE.MathUtils.smoothstep(k, 0.3, 0.85);
+    this.up.copy(this.u).negate().applyAxisAngle(this.f, roll);
+    this.fwd.copy(this.f);
+    this.pos.copy(core.center).addScaledVector(this.u, d);
+    this.addRumble(0.5 * dt * 4);
+    if (Math.random() < dt * 6) {
+      const p = core.worldPos(randomUnit(new THREE.Vector3()), 0, new THREE.Vector3());
+      p.sub(core.center).multiplyScalar(core.group.scale.x).add(core.center);
+      this.particles.burst(p, core.color, 30, 10, 0.6);
+    }
+    if (k < 1) return;
+    // On the core.
+    this.phase = 'core';
+    this.current = core;
+    this.alt = altEnd;
+    this.vAlt = 0;
+    core.worldPos(this.u, this.alt, this.pos);
+    core.upAt(this.u, this.up);
+    this.invuln = CFG.ship.respawnInvuln;
+    this.strikeCd = 4;
+    this.radar.setBody(core);
+    this.buildBeacon();
+    this.field.enter(core, core.roster, this.playerView);
+    const g = core.worldPos(this.u, 0.2, new THREE.Vector3());
+    this.blasts.ring(g, this.u, core.color, 60, 1.4);
+    this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
+    this.addShake(0.5);
+    this.hud.message('CORE', 2.2);
+  }
+
+  private ventDown(s: Structure) {
+    const F = this.fight!;
+    const b = F.core;
+    const g = b.worldPos(s.u, 0.2, new THREE.Vector3());
+    const up = b.upAt(s.u, new THREE.Vector3());
+    const c = b.color;
+    this.blasts.pillar(g, up, c, 60, 4, 1.4);
+    this.blasts.pillar(g, up, 0xffffff, 60, 1.5, 0.8);
+    for (let i = 0; i < 3; i++) this.blasts.ring(g, up, i === 1 ? 0xffffff : c, 12 + i * 8, 1 + i * 0.25, i * 0.12);
+    this.particles.burst(g, c, 250, 30, 1.3);
+    this.addRumble(1);
+    this.slowmo = Math.max(this.slowmo, 0.5);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.5);
+    const left = F.vents.filter((v) => v.alive).length;
+    if (left > 0) {
+      this.hud.message(`vent ${F.vents.length - left}/${F.vents.length}`, 1.4);
+      return;
+    }
+    // The last vent: the core comes apart under you, then the stage is clear.
+    this.phase = 'dying';
+    this.strikes.clear();
+    // (Called from inside the shot loop: clear the field once it's finished.)
+    this.beats.push({ t: 0, fn: () => {
+      this.field.clear();
+      this.clearBullets();
+    } });
+    this.invuln = 99;
+    this.slowmo = 0.6;
+    for (let i = 0; i < 14; i++) {
+      this.beats.push({ t: 0.3 + i * 0.18, fn: () => {
+        const u = this.u.clone().add(randomUnit(new THREE.Vector3()).multiplyScalar(0.9)).normalize();
+        const p = b.worldPos(u, 0.2, new THREE.Vector3());
+        const n = b.upAt(u, new THREE.Vector3());
+        this.blasts.pillar(p, n, i % 3 ? c : 0xffffff, 80, 3, 1);
+        this.blasts.ring(p, n, c, 16, 0.8);
+        this.particles.burst(p, c, 80, 24, 1);
+        this.addShake(0.4);
+        this.addRumble(0.5);
+      } });
+    }
+    this.beats.push({ t: 3.2, fn: () => this.win() });
+  }
+
   private nearestGate() {
     let best: (typeof this.gates)[number] | null = null;
     let bestDot = -2;
@@ -1105,7 +1382,7 @@ export class Game {
     if (s.kind === 'turret' || s.kind === 'flak') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
-    this.score += { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, beacon: 0, master: 5000 }[s.kind];
+    this.score += { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, beacon: 0, master: 5000, anchor: 2000, vent: 2500 }[s.kind] ?? 0;
     if (s.kind === 'depot') {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
@@ -1124,6 +1401,8 @@ export class Game {
       }
     }
     if (s.kind === 'master' && this.current.ring) this.clearRing(this.current.ring);
+    if (s.kind === 'anchor') this.anchorDown(s);
+    if (s.kind === 'vent') this.ventDown(s);
     if (s.kind === 'key' && s.link) {
       s.link.open = true;
       this.buildBeacon();
@@ -1247,6 +1526,37 @@ export class Game {
   }
 
   /** Test jump: open every route (keys and guards gone), land on Crown by its ring, or go straight down the slide. */
+  /** Test jump: straight onto the chamber wall inside Kettle, every route open; `core` skips to phase 2. */
+  private debugFight(core: boolean) {
+    if (this.transit || this.won > 0 || this.gameOver > 0 || this.phase !== 'off') return;
+    const F = this.fight!;
+    for (const b of this.bodies) for (const l of b.links) l.open = true;
+    this.field.clear();
+    this.clearBullets();
+    this.bombSys.clear();
+    this.pickups.clear();
+    this.current = F.chamber;
+    F.chamber.visited = true;
+    this.u.copy(F.anchors[0].u).applyAxisAngle(new THREE.Vector3(1, 0, 0), 60 / F.chamber.radius);
+    tangentToward(this.u, F.anchors[0].u, this.f);
+    this.alt = 6;
+    F.chamber.worldPos(this.u, this.alt, this.pos);
+    this.buildBeacon();
+    this.radar.setBody(F.chamber);
+    this.bombs = CFG.bomb.max;
+    this.field.enter(F.chamber, F.chamber.roster, this.playerView);
+    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
+    this.startFight();
+    if (!core) return;
+    for (const a of F.anchors) {
+      a.alive = false;
+      F.chamber.group.remove(a.mesh);
+      if (a.tether) F.chamber.group.remove(a.tether);
+    }
+    F.shield.visible = false;
+    this.startFlip();
+  }
+
   private debugJump(slide: boolean) {
     if (this.transit || this.won > 0 || this.gameOver > 0) return;
     for (const b of this.bodies) {
@@ -1297,7 +1607,8 @@ export class Game {
     if (key === this.shownKey) return;
     this.shownKey = key;
     for (const o of this.bodies) {
-      const on = o === a || o === b;
+      // From the chamber wall, the core at the centre (small, till it grows).
+      const on = o === a || o === b || (a.inverted && o === a.interior);
       for (const s of o.structures) s.mesh.visible = on;
       if (o.ring) o.ring.line.visible = on;
       for (const s of o.structures) if (s.tether && s.kind === 'beacon') s.tether.visible = on;
@@ -1322,7 +1633,8 @@ export class Game {
     const crown = this.current;
     const by = (n: string) => this.bodies.find((o) => o.name === n)!;
     const kettle = by('Kettle');
-    this.leaveSurface(kettle);
+    const into = this.fight!.chamber;
+    this.leaveSurface(into);
     const c = new THREE.Color(0xffffff);
     this.blasts.flash(this.pos, 0xffffff, 24, 0.7);
     this.blasts.shell(this.pos, 0xffffff, 14, 0.7);
@@ -1333,10 +1645,22 @@ export class Game {
     this.addRumble(1);
     this.bloomBoost = 0.7;
 
-    const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo')]);
+    const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo')], into);
     const T = CFG.transfer;
-    const tr: Transit = { kind: 'slide', rail: sl.rail, from: crown, target: kettle, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed,
-      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [] };
+    const tr: Transit = { kind: 'slide', rail: sl.rail, from: crown, target: into, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed,
+      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [], events: [] };
+    // Nothing standing where you come out on the chamber wall.
+    for (const st of into.structures) {
+      if (!st.alive || st.kind === 'anchor' || st.u.angleTo(sl.arrivalU) * into.radius > 22) continue;
+      st.alive = false;
+      into.group.remove(st.mesh);
+    }
+    // Punching in: through Kettle's shell, then out of the crust onto the chamber wall.
+    let crossed = false;
+    const dShell = sl.rail.distWhere((p) => (crossed ||= kettle.locate(p) < 30) && kettle.locate(p) < 0);
+    const dWall = sl.rail.distWhere((p) => crossed && into.locate(p) > 0);
+    if (dShell >= 0) tr.events!.push({ at: dShell, fn: () => this.punch(kettle, kettle.color, true) });
+    if (dWall >= 0) tr.events!.push({ at: dWall, fn: () => this.punch(into, new THREE.Color(0xff8a3a), false) });
     for (const t of tr.tunnels) this.scene.add(t.group);
 
     const fr = newFrame();
@@ -1506,7 +1830,7 @@ export class Game {
     // Corridor opens after launch and closes on approach so both ends meet the rail exactly.
     const maxR = tr.strafe * Math.min(inK, 1 - outK);
     // Capture rings start closing well before the corridor does.
-    if (tr.kind !== 'hole') this.tfx.capture(tr.target, this.pos, THREE.MathUtils.smoothstep(tr.dist, len - tr.ramp * 2.2, len));
+    if (tr.kind === 'warp') this.tfx.capture(tr.target, this.pos, THREE.MathUtils.smoothstep(tr.dist, len - tr.ramp * 2.2, len));
     const r = Math.hypot(tr.ox, tr.oy);
     if (r > maxR) {
       const s = maxR / Math.max(r, 1e-6);
@@ -1616,7 +1940,7 @@ export class Game {
     this.field.enter(b, b.roster, this.playerView);
     this.tfx.hideCapture();
     if (tr.kind === 'slide') {
-      this.win();
+      this.startFight();
       return;
     }
     if (tr.kind === 'hole') {
@@ -1791,7 +2115,10 @@ export class Game {
     for (const b of this.bodies) this.scene.add(b.group);
     this.startU = world.startU;
     world.start.visited = true;
-    for (const b of this.bodies) if (b.inverted) this.buildCore(b);
+    this.fight = world.fight;
+    this.fight.glow.material.map = this.glowTex;
+    this.fight.core.visited = true;
+    for (const b of this.bodies) if (b.inverted && !b.interior) this.buildCore(b);
     for (const b of this.bodies) b.applyDim(); // structures are in the groups now
     return world.start;
   }
@@ -1825,6 +2152,8 @@ export class Game {
     this.ghostFinal = false;
     this.won = 0;
     this.beats = [];
+    this.phase = 'off';
+    this.strikes.clear();
     if (this.transit) {
       const tr = this.transit;
       for (const r of tr.rocks) this.scene.remove(r.mesh);

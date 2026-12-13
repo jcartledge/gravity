@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { Body } from './body';
-import { addBeacon, addMaster, addMasterFort, populate, windowAxis } from './structures';
+import { Body, type CoreFight } from './body';
+import { addAnchor, addBeacon, addFort, addMaster, addMasterFort, addVent, populate, windowAxis } from './structures';
 import { tangentToward } from './sphere';
 
 // The v0 system: five bodies and directed routes between them. Each route has its own warp key
@@ -87,11 +87,13 @@ export function createWorld() {
   addMasterFort(crown, master, angle * crown.radius);
   crown.ring = { axis: pole, angle, beacons: links.map((l, i) => addBeacon(crown, spots[i], l, master)), master, line, armed: false, cleared: false };
 
+  const fight = buildFight(by.Kettle, bodies);
+
   // Mire is hollow. A hatch on the surface (see populate) seals a hole through the shell; under
   // it, the inside face of the shell is a world of its own, with caches worth the detour.
   const mire = by.Mire;
   const hatch = mire.structures.find((s) => s.kind === 'hatch');
-  if (!hatch) return { bodies, start, startU };
+  if (!hatch) return { bodies, start, startU, fight };
   const hollow = new Body({ name: 'Hollow', center: mire.center, radius: 128, gravity: 1.1, color: 0xff7ae0, detail: 9,
     tier: 2, inverted: true,
     roster: { count: 5, weights: { leech: 2, drone: 2, spinner: 1 } },
@@ -104,5 +106,62 @@ export function createWorld() {
   hollow.holes.push({ u: exit, to: mire, open: true });
   populate(hollow, [], hollow.features, [exit]);
   bodies.push(hollow);
-  return { bodies, start, startU };
+  return { bodies, start, startU, fight };
+}
+
+/** Points spread evenly over a sphere (golden spiral), turned by `twist`. */
+function spread(n: number, twist: number) {
+  const golden = Math.PI * (3 - Math.sqrt(5));
+  return Array.from({ length: n }, (_, i) => {
+    const y = 1 - ((i + 0.5) / n) * 2;
+    const r = Math.sqrt(1 - y * y);
+    const t = golden * i + twist;
+    return new THREE.Vector3(Math.cos(t) * r, y, Math.sin(t) * r);
+  });
+}
+
+/**
+ * Inside Kettle: the chamber (the inner face of its shell) with the anchors on its wall, and the core at
+ * the centre, small and shielded until the anchors are down.
+ */
+function buildFight(kettle: Body, bodies: Body[]): CoreFight {
+  const hot = new THREE.Color(0xff8a3a);
+  const chamber = new Body({ name: 'Crucible', center: kettle.center, radius: 112, gravity: 1.0, color: 0x2affc0, detail: 12,
+    tier: 3, inverted: true,
+    roster: { count: 7, weights: { drone: 3, lancer: 2, dasher: 2, spinner: 1 } },
+    features: { pylonClusters: 4, turrets: 4, depots: 5 } });
+  const core = new Body({ name: 'Core', center: kettle.center, radius: 72, gravity: 1.4, color: hot.getHex(), detail: 10,
+    tier: 3,
+    roster: { count: 8, weights: { lancer: 3, spinner: 2, dasher: 2, minelayer: 1 } },
+    features: { pylonClusters: 3, turrets: 6, depots: 4 } });
+  kettle.interior = chamber;
+  chamber.shell = kettle;
+  chamber.interior = core;
+  core.shell = chamber;
+
+  const anchorDirs = spread(5, 0.7);
+  populate(chamber, [], chamber.features);
+  const anchors = anchorDirs.map((u, i) => {
+    addFort(chamber, u, 3, 2, i * 1.7);
+    return addAnchor(chamber, u, hot);
+  });
+  const ventDirs = spread(6, 2.1);
+  populate(core, [], core.features);
+  const vents = ventDirs.map((u, i) => {
+    addFort(core, u, 3, 1, i * 2.3);
+    return addVent(core, u, hot);
+  });
+
+  const small = 10 / core.radius;
+  core.group.scale.setScalar(small);
+  const shield = new THREE.Mesh(
+    new THREE.IcosahedronGeometry(15, 1),
+    new THREE.MeshBasicMaterial({ color: hot, wireframe: true, transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  chamber.group.add(shield);
+  const glow = new THREE.Sprite(new THREE.SpriteMaterial({ color: hot, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+  glow.scale.setScalar(60);
+  chamber.group.add(glow);
+  bodies.push(chamber, core);
+  return { chamber, core, anchors, vents, small, shield, glow };
 }

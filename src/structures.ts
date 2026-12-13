@@ -22,8 +22,11 @@ import { orient, tangentToward } from './sphere';
 //          it lights in its route's colour when that route opens.
 //  master  Crown's master key, on the pole. Sealed under a dome until every beacon is lit; then
 //          bomb it to open the final gate.
+//  anchor  inside Kettle: a mast on the chamber wall, tethered to the core. Shoot or bomb it; the core's
+//          shield holds while any stands.
+//  vent    a weak point on the core itself, once it's grown. Take them all and the core goes.
 
-export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache' | 'beacon' | 'master';
+export type StructKind = 'turret' | 'pylon' | 'key' | 'depot' | 'flak' | 'hatch' | 'cache' | 'beacon' | 'master' | 'anchor' | 'vent';
 
 export interface Link {
   from: Body;
@@ -80,6 +83,8 @@ export const SPECS: Record<StructKind, Spec> = {
   cache: { radius: 1.8, height: 3.6, hp: 5, score: 300, shielded: false, bombDamage: 5 },
   beacon: { radius: 1.4, height: 6, hp: Infinity, score: 0, shielded: true, bombDamage: 0 },
   master: { radius: 4.2, height: 12, hp: 3, score: 5000, shielded: true, bombDamage: 1 },
+  anchor: { radius: 2.6, height: 6.5, hp: 14, score: 2000, shielded: false, bombDamage: 7 },
+  vent: { radius: 3, height: 1.6, hp: 12, score: 2500, shielded: false, bombDamage: 6 },
 };
 
 export const COLORS = {
@@ -275,6 +280,97 @@ export function addMaster(body: Body, u: THREE.Vector3): Structure {
   };
   body.structures.push(s);
   return s;
+}
+
+/** A tripod mast with a ring and a spinning crystal at the top, where the tether to the core leaves. */
+function anchorMesh(color: THREE.Color) {
+  const g = new THREE.Group();
+  g.add(wire(new THREE.CylinderGeometry(1.6, 2.6, 0.8, 6).translate(0, 0.4, 0), color, 0.08));
+  g.add(wire(new THREE.ConeGeometry(1.5, 5.2, 3, 1, true).translate(0, 3.2, 0), color, 0.05));
+  const head = new THREE.Group();
+  head.position.y = 6.2;
+  head.add(wire(new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.7, 1), 0xffffff, 0.3));
+  const ring = new THREE.LineLoop(
+    new THREE.BufferGeometry().setFromPoints(Array.from({ length: 12 }, (_, i) => new THREE.Vector3(Math.cos((i / 12) * Math.PI * 2) * 2.2, 0, Math.sin((i / 12) * Math.PI * 2) * 2.2))),
+    new THREE.LineBasicMaterial({ color }),
+  );
+  head.add(ring);
+  g.add(head);
+  return { g, head };
+}
+
+/** A crater on the core: a broken collar round a glowing throat. */
+function ventMesh(color: THREE.Color) {
+  const g = new THREE.Group();
+  g.add(wire(new THREE.CylinderGeometry(2.2, 3, 1.4, 8, 1, true).translate(0, 0.7, 0), color, 0.1));
+  const head = new THREE.Group();
+  head.position.y = 0.6;
+  head.add(wire(new THREE.OctahedronGeometry(1.2, 0).scale(1, 0.6, 1), 0xffffff, 0.35));
+  g.add(head);
+  return { g, head };
+}
+
+/**
+ * An anchor at `u` on Kettle's chamber wall, its tether running up to the core at the centre (drawn in
+ * the body's frame, so it's a straight line from the mast's head to the middle).
+ */
+export function addAnchor(body: Body, u: THREE.Vector3, color: THREE.Color): Structure {
+  const spec = SPECS.anchor;
+  const { g, head } = anchorMesh(color);
+  const f = tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  g.position.copy(u).multiplyScalar(body.orbit(0));
+  orient(g, body.upAt(u, new THREE.Vector3()), f);
+  body.group.add(g);
+  const tether = new THREE.Line(
+    new THREE.BufferGeometry().setFromPoints([u.clone().multiplyScalar(body.orbit(spec.height)), new THREE.Vector3()]),
+    new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }),
+  );
+  body.group.add(tether);
+  const s: Structure = {
+    id: nextId++, kind: 'anchor', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
+    mesh: g, mats: mats(g), base: color.clone(), flash: 0, cd: 0, burst: 0, head, tether,
+  };
+  body.structures.push(s);
+  return s;
+}
+
+export function addVent(body: Body, u: THREE.Vector3, color: THREE.Color): Structure {
+  const spec = SPECS.vent;
+  const { g, head } = ventMesh(color);
+  const f = tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  g.position.copy(u).multiplyScalar(body.orbit(0));
+  orient(g, body.upAt(u, new THREE.Vector3()), f);
+  body.group.add(g);
+  const s: Structure = {
+    id: nextId++, kind: 'vent', u: u.clone(), f, radius: spec.radius, height: spec.height, hp: spec.hp, alive: true,
+    mesh: g, mats: mats(g), base: color.clone(), flash: 0, cd: 0, burst: 0, head,
+  };
+  body.structures.push(s);
+  return s;
+}
+
+/**
+ * A small fort round an anchor or vent: turrets close in, flak further out. It first clears whatever
+ * `populate` had put too close first, so nothing stands on top of anything else.
+ */
+export function addFort(body: Body, at: THREE.Vector3, turrets: number, flak: number, seed: number) {
+  const clear = 14;
+  body.structures = body.structures.filter((s) => {
+    if (s.kind === 'anchor' || s.kind === 'vent') return true;
+    if (Math.acos(THREE.MathUtils.clamp(s.u.dot(at), -1, 1)) * body.radius > clear + 6) return true;
+    body.group.remove(s.mesh);
+    return false;
+  });
+  const e1 = tangentToward(at, new THREE.Vector3(Math.sin(seed), Math.cos(seed), 0.3), new THREE.Vector3());
+  const ring = (arc: number, angle: number) => {
+    const dir = e1.clone().applyAxisAngle(at, angle);
+    return at.clone().applyAxisAngle(new THREE.Vector3().crossVectors(at, dir).normalize(), arc / body.radius);
+  };
+  const TAU = Math.PI * 2;
+  const add = (kind: StructKind, u: THREE.Vector3, cd: number) =>
+    body.structures.push(build(body, kind, u, tangentToward(u, at, new THREE.Vector3()), undefined, undefined, cd));
+  for (let i = 0; i < turrets; i++) add('turret', ring(10, (i / turrets) * TAU), 1 + i * 0.5);
+  for (let i = 0; i < flak; i++) add('flak', ring(17, ((i + 0.5) / flak) * TAU), 2 + i * 0.7);
 }
 
 function depotMesh() {
@@ -549,6 +645,11 @@ export class StructureSystem {
         s.head!.rotation.y = t * 1.5 + s.id;
         continue;
       }
+      if (s.kind === 'anchor' || s.kind === 'vent') {
+        s.head!.rotation.y = t * (s.kind === 'anchor' ? 2 : 3) + s.id;
+        if (s.kind === 'vent') s.head!.scale.setScalar(1 + 0.25 * Math.sin(t * 6 + s.id));
+        continue;
+      }
       if (s.kind === 'hatch') {
         // Something stirs underneath: a thin wisp of vapour leaks out through the bars.
         if (Math.random() < dt * 5) {
@@ -656,6 +757,11 @@ export class StructureSystem {
       }
       this.damage(body, s, SPECS[s.kind].bombDamage, p);
     }
+  }
+
+  /** Destroy outright (test jumps). */
+  kill(body: Body, s: Structure) {
+    if (s.alive) this.damage(body, s, s.hp, body.worldPos(s.u, s.height * 0.5, new THREE.Vector3()));
   }
 
   private hitShield(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number) {
