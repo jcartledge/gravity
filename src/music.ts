@@ -637,7 +637,7 @@ class Drift extends Base {
     // Amniotic: the whole track heard from inside, through a dark lowpass that breathes slowly.
     this.muffle = ctx.createBiquadFilter();
     this.muffle.type = 'lowpass';
-    this.muffle.frequency.value = 420;
+    this.muffle.frequency.value = 300;
     this.muffle.Q.value = 0.7;
     this.out.connect(this.muffle);
     this.tail = this.muffle;
@@ -652,7 +652,7 @@ class Drift extends Base {
     const len = this.beat * 4;
     if (n % 16 === 0) {
       // Breathe: in and out over two bars.
-      this.muffle.frequency.setTargetAtTime(bar % 2 === 0 ? 560 : 330, t, len * 0.45);
+      this.muffle.frequency.setTargetAtTime(bar % 2 === 0 ? 380 : 220, t, len * 0.45);
       const ch = this.chords[(n / 16) % this.chords.length];
       const sweep = 1100 + 600 * Math.sin(bar * 0.9) + this.m.open * 2000;
       this.chord(t, ch, { a: n === 0 ? 0.4 : 0.9, hold: len - 0.6, r: 4.5, vol: 0.075, cutoff: 450, sweep, dest: this.padBus });
