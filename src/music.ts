@@ -129,7 +129,7 @@ export class Music {
       core: () => new Acid(this.ctx, this.noise, this, true),
       warp: () => new Drift(this.ctx, this.noise, this),
       halo: () => new Jungle(this.ctx, this.noise, this),
-      mire: () => new Glitch(this.ctx, this.noise, this),
+      mire: () => new Electro(this.ctx, this.noise, this, true),
       hollow: () => new Electro(this.ctx, this.noise, this),
       vane: () => new Goa(this.ctx, this.noise, this),
       crown: () => new Loop(this.ctx, this.noise, this),
@@ -782,123 +782,7 @@ class Jungle extends Base {
   }
 }
 
-// ---------------------------------------------------------------- Mire: IDM, warm and worn
-
-/**
- * Mire (the minefield): IDM at 128, warm and worn, like a tape left in the sun. A round soft kick and a
- * crunchy snare on a shuffled, triplet-feel groove with edits; an FM electric piano comping jazzy ninth
- * chords; a plucky FM bass; a slow lead that wobbles out of tune; the wash under it all.
- */
-class Glitch extends Base {
-  bpm = 128;
-  protected kit: Kit = {
-    kick: { f0: 110, f1: 42, drop: 0.08, dec: 0.42, drive: 1.3, click: 0.06, clickF: 1500 },
-    snare: { f0: 210, f1: 160, body: 0.5, band: 1500, q: 0.7, dec: 0.2, top: 0.25 },
-    hat: { f: 7000, dec: 0.8 },
-  };
-  private r = rng(Math.floor(Math.random() * 1e9));
-  private epBus: GainNode;
-  private leadBus: GainNode;
-  private crunch: GainNode;
-  private roots = [45, 41, 38, 40]; // A, F, D, E
-  private melody: (number | null)[] = [];
-
-  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
-    super(ctx, noise, m);
-    this.epBus = this.bus(0.35, 0.2);
-    this.leadBus = this.bus(0.45, 0.45);
-    // A crushed path for the snare.
-    this.crunch = ctx.createGain();
-    const ws = ctx.createWaveShaper();
-    const k = new Float32Array(1024);
-    for (let i = 0; i < 1024; i++) { const x = (i / 1023) * 2 - 1; k[i] = Math.round(x * 6) / 6; }
-    ws.curve = k;
-    const lp = ctx.createBiquadFilter();
-    lp.type = 'lowpass';
-    lp.frequency.value = 5000;
-    this.crunch.connect(ws).connect(lp).connect(this.out);
-    // A slow melody: one note every two beats or so, over the chords.
-    const scale = [64, 67, 69, 71, 72, 74, 76];
-    this.melody = Array.from({ length: 8 }, (_, i) => (i % 2 === 0 || this.r() < 0.4 ? scale[Math.floor(this.r() * scale.length)] : null));
-  }
-
-  /** Electric piano: FM, a soft body plus a short bright tine. */
-  private ep(t: number, n: number, vol: number, d: number) {
-    this.bell(t, n, vol, d, 1, this.epBus);
-    this.bell(t, n, vol * 0.25, 0.12, 14, this.epBus);
-  }
-
-  /** A lead note that drifts out of tune and back: a slow vibrato and a sag. */
-  private lead(t: number, n: number, d: number) {
-    const c = this.ctx;
-    const o = c.createOscillator();
-    o.type = 'triangle';
-    o.frequency.value = midi(n);
-    o.detune.setValueAtTime(-25, t);
-    o.detune.linearRampToValueAtTime(0, t + 0.15);
-    o.detune.linearRampToValueAtTime(-18, t + d);
-    const lfo = c.createOscillator();
-    lfo.frequency.value = 4.5 + this.r();
-    const lg = c.createGain();
-    lg.gain.value = 9;
-    lfo.connect(lg).connect(o.detune);
-    const g = c.createGain();
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(0.05, t + 0.08);
-    g.gain.setTargetAtTime(0.0001, t + d, 0.25);
-    o.connect(g).connect(this.leadBus);
-    o.start(t);
-    lfo.start(t);
-    o.stop(t + d + 1.2);
-    lfo.stop(t + d + 1.2);
-  }
-
-  step(n: number, t: number) {
-    const s16 = n % 16;
-    const bar = Math.floor(n / 16);
-    const e = this.m.energy;
-    const r = this.r;
-    const st = this.beat / 4;
-    const root = this.roots[Math.floor(bar / 2) % 4];
-    const sw = s16 % 2 ? st * 0.33 : 0; // heavy shuffle: the off sixteenths lean towards triplets
-    const last = bar % 4 === 3;
-    // Drums.
-    if (s16 === 0 || s16 === 10 || (s16 === 7 && bar % 2) || (last && s16 === 14)) this.kick(t + sw, s16 === 0 ? 1 : 0.8);
-    if (s16 === 4 || s16 === 12) this.snare(t, 0.4, this.crunch);
-    if ((s16 === 15 || s16 === 9) && r() < 0.3 + e * 0.3) this.snare(t + sw, 0.08, this.crunch);
-    this.hat(t + sw, s16 === 14 && bar % 2 === 0, [0.07, 0.025, 0.045, 0.03][s16 % 4]);
-    // Edits: now and then the hat stutters, or a whole beat repeats in 32nds.
-    if (e > 0.3 && r() < 0.08) for (let i = 1; i < 4; i++) this.hat(t + (i * st) / 2, false, 0.03);
-    if (last && s16 === 12 && r() < 0.5) for (let i = 0; i < 6; i++) this.snare(t + (i * st) / 1.5, 0.04 + i * 0.02, this.crunch);
-    // Plucky bass: the root on the one, an answer before three, the fifth pushing into the next bar.
-    if (s16 === 0) this.bell(t, root - 12, 0.22, this.beat * 1.2, 1);
-    if (s16 === 7) this.bell(t + sw, root - 12, 0.15, this.beat * 0.5, 1);
-    if (s16 === 10) this.bell(t, root - 5, 0.16, this.beat * 0.8, 1);
-    if (s16 === 14 && bar % 2) this.bell(t, root - 10, 0.12, this.beat * 0.4, 1);
-    // EP comping: the ninth chord on and off the beat.
-    if ([0, 3, 6].includes(s16) && (bar % 2 === 0 || s16 === 3)) {
-      const pc = ((root % 12) + 12) % 12;
-      const major = [0, 5, 7, 10].includes(pc);
-      let rr = root + 12;
-      while (rr < 52) rr += 12;
-      for (const iv of [0, major ? 4 : 3, 7, major ? 11 : 10, 14]) this.ep(t + sw, rr + iv, s16 === 0 ? 0.035 : 0.025, this.beat * 1.2);
-    }
-    // The lead: slow notes, wobbling, from the second bar of each four, more of it when it's busy.
-    if (s16 % 8 === 0 && (bar % 4 !== 0 || e > 0.5)) {
-      const nt = this.melody[(bar % 4) * 2 + s16 / 8];
-      if (nt !== null) this.lead(t, nt, this.beat * 1.6);
-    }
-    if (s16 === 0 && bar % 8 === 0 && bar > 0) {
-      // Change a note of the melody each phrase.
-      const scale = [64, 67, 69, 71, 72, 74, 76];
-      this.melody[Math.floor(r() * 8)] = scale[Math.floor(r() * scale.length)];
-    }
-    // The wash, always: soft under the EP.
-    if (s16 === 0 && bar % 2 === 0) this.wash(t, root, 2, { vol: 0.03, open: e * 0.5 });
-  }
-}
-
-// ---------------------------------------------------------------- Hollow: deep interior
+// ---------------------------------------------------------------- Hollow (and Mire above it): deep interior
 
 /**
  * The hollow inside Mire: dark, cavernous electro at 128, abstract rather than tuneful. Inside a shell:
@@ -906,6 +790,10 @@ class Glitch extends Base {
  * the shell itself ringing when struck, a slow two-note bass that leans on the flat second, a sparse 808
  * boom and claps far off in the reverb, metallic ticks thrown into the dotted echo, sonar, and the hull
  * groaning now and then. No melody.
+ *
+ * Mire, the surface over it, plays the same piece in the open (`surface`): the same drone, bass and key,
+ * but the drums are close and driving (a steadier kick, claps, sixteenth hats), the drone and the air
+ * brighter, the wind wider and louder, a faint pulse in the echo, the shell heard only now and then.
  */
 class Electro extends Base {
   bpm = 128;
@@ -933,13 +821,13 @@ class Electro extends Base {
     [16, 0, 6], [24, 0, 2], [26, -2, 2], [28, 0, 4, 1],
   ];
 
-  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
+  constructor(ctx: AudioContext, noise: AudioBuffer, m: Music, private surface = false) {
     super(ctx, noise, m);
     this.deep = this.tempoEcho(3, 0.6, 900);
     const ds = ctx.createGain();
     ds.gain.value = 0.6;
     this.deep.connect(ds).connect(m.verb);
-    this.room = this.bus(0.45, 0); // drums: in a big space
+    this.room = this.bus(surface ? 0.12 : 0.45, 0); // drums: in a big space (or close, out in the open)
     // Far away: dull, almost all reverb.
     this.far = ctx.createGain();
     const fl = ctx.createBiquadFilter();
@@ -1001,7 +889,7 @@ class Electro extends Base {
     ws.loop = true;
     this.wind = ctx.createBiquadFilter();
     this.wind.type = 'bandpass';
-    this.wind.Q.value = 9;
+    this.wind.Q.value = surface ? 3.5 : 9;
     this.wind.frequency.value = 600;
     this.windG = ctx.createGain();
     this.windG.gain.value = 0;
@@ -1052,29 +940,38 @@ class Electro extends Base {
     const inBar = bar % 8;
     const st = this.beat / 4;
     const r = this.r;
-    const drums = phrase === 1 || phrase === 2 || (phrase === 0 && inBar >= 4 && e > 0.3);
+    const S = this.surface;
+    const drums = S ? phrase !== 3 || inBar >= 6 : phrase === 1 || phrase === 2 || (phrase === 0 && inBar >= 4 && e > 0.3);
     // Drone breathing (32 bars), air swelling (8), wind wandering.
     if (s16 === 0) {
       const br = 0.5 + 0.5 * Math.sin((bar / 32) * Math.PI * 2);
-      this.droneF.frequency.setTargetAtTime(180 + 380 * br + e * 300 + this.m.open * 1500, t, 1.5);
+      this.droneF.frequency.setTargetAtTime((S ? 320 : 180) + (S ? 600 : 380) * br + e * 300 + this.m.open * 1500, t, 1.5);
       const sw = Math.sin(((bar % 8) / 8) * Math.PI);
-      this.air.gain.setTargetAtTime((phrase === 3 ? 0.012 : 0.006) * sw, t, 1);
-      this.wind.frequency.setTargetAtTime(300 + r() * 1000, t, this.beat * 2);
-      this.windG.gain.setTargetAtTime(0.06 + (phrase === 3 ? 0.06 : 0) + r() * 0.04, t, this.beat * 2);
+      this.air.gain.setTargetAtTime((phrase === 3 ? 0.012 : 0.006) * (S ? 1.8 : 1) * sw, t, 1);
+      this.wind.frequency.setTargetAtTime((S ? 500 : 300) + r() * (S ? 2500 : 1000), t, this.beat * 2);
+      this.windG.gain.setTargetAtTime((S ? 0.09 : 0.06) + (phrase === 3 ? 0.06 : 0) + r() * 0.04, t, this.beat * 2);
     }
     // Drums: a sparse, broken 808 and distant claps.
-    if (drums) {
+    if (drums && S) {
+      // Out in the open: close and driving.
+      const kicks = bar % 2 ? [0, 6, 8, 11] : [0, 6, 10];
+      if (kicks.includes(s16)) this.boom(t, 0.95);
+      if (s16 === 4 || s16 === 12) this.clap(t, 0.45);
+      if (s16 % 2 === 0 || e > 0.5) this.hat(t + (s16 % 2 ? st * 0.12 : 0), s16 % 4 === 2 && bar % 2 === 1, [0.06, 0.02, 0.045, 0.025][s16 % 4]);
+    } else if (drums) {
       const kicks = bar % 2 ? [0, 3, 10] : [0, 10];
       if (kicks.includes(s16)) this.boom(t, 0.85);
       if (s16 === 12 || (s16 === 4 && bar % 2)) this.clap(t, 0.3, this.far);
     } else if (s16 === 0 && bar % 4 === 0) this.boom(t, 0.5);
+    // The pulse (surface only): a faint A on the eighths, into the echo, swelling with the phrases.
+    if (S && s16 % 2 === 0 && phrase !== 3) this.note(t, 69, { wave: 'sine', a: 0.003, d: st * 0.8, vol: 0.01 + [0.004, 0.01, 0.018, 0][phrase] + e * 0.01, dest: this.deep });
     // Ticks: tiny, metallic, at a few fixed pitches, scattered into the echo; denser in the middle.
     const tickP = phrase === 2 ? 0.35 : phrase === 1 ? 0.22 : 0.12;
     if (r() < tickP) {
       const f = [2400, 3300, 5100, 6800][Math.floor(r() * 4)];
       this.noiseHit(t + (s16 % 2 ? st * 0.12 : 0), 'bandpass', f, 0.015, 0.06, 14, this.deep);
     }
-    if (drums && s16 % 2 === 0) this.noiseHit(t, 'highpass', 9500, 0.01, s16 % 4 === 2 ? 0.03 : 0.015);
+    if (drums && !S && s16 % 2 === 0) this.noiseHit(t, 'highpass', 9500, 0.01, s16 % 4 === 2 ? 0.03 : 0.015);
     // Bass: slow, two notes, leaning on the flat second.
     if (phrase !== 3 || inBar >= 6) {
       const ev = Electro.bassline.find((x) => x[0] === n % 32);
@@ -1082,7 +979,7 @@ class Electro extends Base {
         const f = this.bass.frequency;
         if (ev[3]) f.setTargetAtTime(midi(33 + ev[1]), t, 0.06);
         else f.setValueAtTime(midi(33 + ev[1]), t);
-        const top = 260 + [0, 120, 350, 0][phrase] + e * 400 + this.m.open * 1000;
+        const top = (S ? 380 : 260) + [0, 120, 350, 0][phrase] + e * 400 + this.m.open * 1000;
         const bf = this.bf.frequency;
         bf.cancelScheduledValues(t);
         bf.setValueAtTime(top, t);
@@ -1095,7 +992,7 @@ class Electro extends Base {
       }
     }
     // The shell rings: struck on the bar in the peak, now and then otherwise.
-    if (s16 === 0 && (phrase === 2 ? bar % 2 === 0 : r() < 0.12)) this.noiseHit(t, 'bandpass', 1200, 0.02, 0.5, 1, this.shell);
+    if (s16 === 0 && (S ? bar % 8 === 4 : phrase === 2 ? bar % 2 === 0 : r() < 0.12)) this.noiseHit(t, 'bandpass', 1200, 0.02, S ? 0.3 : 0.5, 1, this.shell);
     // Sonar, far off.
     if (s16 === 0 && bar % 4 === 2) this.note(t, 93, { wave: 'sine', a: 0.002, d: 1.2, vol: 0.02, dest: this.deep });
     // The hull groans: a low slow bend every eight bars.
@@ -1211,7 +1108,7 @@ class Goa extends Base {
       this.note(t, root, { wave: 'sawtooth', d: 0.08, vol: drop ? 0.2 : 0.1, cutoff: 300 + e * 300 + this.m.open * 800, fenv: 4, q: 3 });
     }
     if (s16 % 4 === 2) this.hat(t, e > 0.4, 0.1);
-    if (drop && (s16 === 4 || s16 === 12) && phrase > 0) this.clap(t, 0.42);
+    if (drop && (s16 === 4 || s16 === 12) && phrase > 0) this.clap(t, 0.75);
     // The arp: on through everything, its filter breathing over sixteen bars.
     const riff = this.riffs[Math.floor(bar / 4) % 2];
     const nt = this.scale[riff[s16 % 8]] + (s16 >= 8 && bar % 2 ? 12 : 0);
@@ -1387,7 +1284,7 @@ class Loop extends Base {
     if (!brk && (bar >= 4 || phrase > 0) && s16 % 4 !== 2) this.hat(t + sw, false, [0.05, 0.02, 0, 0.03][s16 % 4]);
     if (!brk && (bar >= 4 || phrase > 0)) this.noiseHit(t + sw, 'bandpass', 7000, 0.03, s16 % 2 ? 0.015 : 0.03, 1.5);
     if ((phrase === 1 || phrase === 2) && s16 % 2 === 0) this.noiseHit(t, 'bandpass', 5500, 0.12, s16 % 4 === 2 ? 0.045 : 0.03, 2.5);
-    if (!brk && (phrase > 0 || inBar >= 4) && (s16 === 4 || s16 === 12)) this.clap(t, phrase === 0 ? 0.12 : 0.2);
+    if (!brk && (phrase > 0 || inBar >= 4) && (s16 === 4 || s16 === 12)) this.clap(t, phrase === 0 ? 0.3 : 0.5);
     // The stab: one Am7 voicing, on a dotted (every third sixteenth) loop that turns against the bar.
     if (n % 3 === 0 && (phrase > 0 || inBar >= 2) && !(brk && n % 6)) {
       this.chord(t, [45, 52, 55, 60], { a: 0.003, hold: 0.03, r: 0.18, vol: 0.045, cutoff: 3000, dest: this.stab });
