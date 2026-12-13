@@ -23,6 +23,7 @@ export class Audio {
   /** Sends into the shared reverb and echo (music uses them too). */
   verb!: GainNode;
   echo!: GainNode;
+  room!: GainNode;
   private noiseBuf!: AudioBuffer;
   private crushCurves = new Map<number, Float32Array<ArrayBuffer>>();
   private voices = 0;
@@ -36,13 +37,26 @@ export class Audio {
     try {
       Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) ?? '{}'));
     } catch { /* first visit */ }
+    // iOS: play through the ringer (silent) switch, like a game should. Set before any sound is made.
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    try {
+      if (nav.audioSession) nav.audioSession.type = 'playback';
+    } catch { /* not allowed here */ }
     // Browsers only allow sound after a gesture: start (or resume) on the first one.
-    const go = () => this.start();
+    const go = () => {
+      this.start();
+      this.unmute();
+    };
     for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) addEventListener(ev, go, { capture: true });
     document.addEventListener('visibilitychange', () => {
       if (!this.ctx) return;
-      if (document.hidden) void this.ctx.suspend();
-      else void this.ctx.resume();
+      if (document.hidden) {
+        void this.ctx.suspend();
+        this.silence?.pause();
+      } else {
+        void this.ctx.resume();
+        this.unmute();
+      }
     });
   }
 
@@ -51,9 +65,6 @@ export class Audio {
       if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume();
       return;
     }
-    // iOS: play through the ringer switch, like a game should.
-    const nav = navigator as Navigator & { audioSession?: { type: string } };
-    if (nav.audioSession) nav.audioSession.type = 'playback';
     const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -6;
@@ -64,10 +75,38 @@ export class Audio {
     this.master = ctx.createGain();
     this.master.gain.value = 0.9;
     this.master.connect(limiter).connect(ctx.destination);
+    // Master tone: take the fizz off the top so square waves and noise sit back a little.
+    const air = ctx.createBiquadFilter();
+    air.type = 'lowpass';
+    air.frequency.value = 12000;
+    air.Q.value = 0.5;
+    const warm = ctx.createBiquadFilter();
+    warm.type = 'lowshelf';
+    warm.frequency.value = 160;
+    warm.gain.value = 2;
+    air.connect(warm).connect(this.master);
     this.sfx = ctx.createGain();
     this.music = ctx.createGain();
-    this.sfx.connect(this.master);
-    this.music.connect(this.master);
+    // Effects glue: a touch of saturation and a slow, gentle compressor over everything, so separate
+    // sounds pump and blend as one mix instead of popping out on their own.
+    const sat = ctx.createWaveShaper();
+    const curve = new Float32Array(1024);
+    for (let i = 0; i < 1024; i++) {
+      const x = (i / 1023) * 2 - 1;
+      curve[i] = Math.tanh(x * 1.6) / Math.tanh(1.6);
+    }
+    sat.curve = curve;
+    sat.oversample = '2x';
+    const glue = ctx.createDynamicsCompressor();
+    glue.threshold.value = -20;
+    glue.knee.value = 10;
+    glue.ratio.value = 3;
+    glue.attack.value = 0.012;
+    glue.release.value = 0.25;
+    const makeup = ctx.createGain();
+    makeup.gain.value = 1.5;
+    this.sfx.connect(sat).connect(glue).connect(makeup).connect(air);
+    this.music.connect(air);
 
     // Reverb: a generated tail (decaying stereo noise), darkened.
     const verb = ctx.createConvolver();
@@ -83,6 +122,18 @@ export class Audio {
     dark.frequency.value = 5000;
     this.verb = ctx.createGain();
     this.verb.connect(verb).connect(dark).connect(this.master);
+    // Room: a short, bright space every effect sits in a little, so they share one place.
+    const room = ctx.createConvolver();
+    const rl = Math.floor(ctx.sampleRate * 0.7);
+    const rir = ctx.createBuffer(2, rl, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = rir.getChannelData(c);
+      for (let i = 0; i < rl; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.12));
+    }
+    room.buffer = rir;
+    this.room = ctx.createGain();
+    this.room.gain.value = 0.5;
+    this.room.connect(room).connect(this.master);
     // Echo: dotted-eighth-ish, filtered feedback.
     const delay = ctx.createDelay(2);
     delay.delayTime.value = 0.33;
@@ -101,6 +152,31 @@ export class Audio {
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
     this.apply();
     this.onStart?.();
+  }
+
+  /**
+   * Safari puts Web Audio on the ringer's channel, so the silent switch mutes it. A media element playing
+   * moves the whole page onto the playback channel: loop a moment of silence for as long as the page is open.
+   */
+  private silence: HTMLAudioElement | null = null;
+  private unmute() {
+    if (!this.silence) {
+      const n = 4000;
+      const buf = new ArrayBuffer(44 + n * 2);
+      const v = new DataView(buf);
+      const str = (o: number, t: string) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+      str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      str(36, 'data'); v.setUint32(40, n * 2, true);
+      const a = (this.silence = document.createElement('audio'));
+      a.src = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+      a.loop = true;
+      a.setAttribute('playsinline', '');
+      a.setAttribute('x-webkit-airplay', 'deny');
+      a.preload = 'auto';
+    }
+    if (this.silence.paused && !document.hidden) void this.silence.play().catch(() => {});
   }
 
   /** Push the settings to the mix, and save them. */
@@ -164,6 +240,9 @@ export class Audio {
     const lvl = ctx.createGain();
     lvl.gain.value = p.gain ?? 1;
     pan.connect(lvl).connect(this.sfx);
+    const r = ctx.createGain();
+    r.gain.value = 0.3;
+    lvl.connect(r).connect(this.room);
     if (opts.verb) {
       const s = ctx.createGain();
       s.gain.value = opts.verb;
@@ -287,12 +366,14 @@ export class Audio {
   /** Something blown up. `size` 0..1 (small enemy .. big structure); `combo` pitches quick chains up. */
   kill(size: number, combo: number, p: Pos = {}) {
     if (!this.ok('kill', 0.03, 1)) return;
-    const d = this.out(p, { crush: 8, verb: 0.12 + size * 0.2 });
+    const d = this.out(p, { crush: 8, verb: 0.15 + size * 0.25 });
+    // Chains climb a semitone a kill, from low down.
     const step = Math.pow(2, Math.min(combo, 12) / 12);
-    const dur = 0.18 + size * 0.5;
-    this.noise(d, { type: 'lowpass', f0: 5000 - size * 2500, f1: 180, dur, vol: 0.35 + size * 0.25 });
-    this.tone(d, { wave: 'square', f0: (320 - size * 180) * step, f1: 40, dur: dur * 0.8, vol: 0.12 });
-    if (size > 0.3) this.tone(d, { wave: 'sine', f0: 110, f1: 32, dur: 0.3 + size * 0.5, vol: 0.5 * size });
+    const dur = 0.4 + size * 0.8;
+    this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 70, dur, vol: 0.4 + size * 0.2 });
+    this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: 2, dur: dur * 0.7, vol: 0.2 });
+    this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.8, vol: 0.1 });
+    this.tone(d, { wave: 'sine', f0: 90 - size * 30, f1: 26, dur: dur * 0.9, vol: 0.25 + size * 0.5 });
   }
 
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
@@ -313,9 +394,20 @@ export class Audio {
   /** Shots off a shield: a glassy ping. `k` 1 for a bomb. */
   shield(k: number, p: Pos = {}) {
     if (!this.ok('shield', k >= 1 ? 0.05 : 0.09)) return;
-    const d = this.out(p, { verb: 0.25 });
-    this.fm(d, { f: 1800 + Math.random() * 300, ratio: 1.41, index: 2 + k * 3, dur: 0.12 + k * 0.4, vol: 0.06 + k * 0.12 });
-    if (k >= 1) this.tone(d, { wave: 'sine', f0: 140, f1: 50, dur: 0.3, vol: 0.4 });
+    const d = this.out(p, { verb: 0.35, echo: k >= 1 ? 0.15 : 0 });
+    if (k >= 1) {
+      // Bomb on the dome: a deep, ringing thoom.
+      this.fm(d, { f: 196, ratio: 3.5, index: 2.5, dur: 1.2, vol: 0.14 });
+      this.fm(d, { f: 293.7, ratio: 2.76, index: 1.5, dur: 0.9, vol: 0.06 });
+      this.tone(d, { wave: 'sine', f0: 120, f1: 45, dur: 0.6, vol: 0.4 });
+      this.noise(d, { type: 'bandpass', f0: 3000, f1: 800, q: 4, dur: 0.5, vol: 0.06 });
+      return;
+    }
+    // Shots: a soft bell, picked from a pentatonic set so a stream of hits plays a little shimmer.
+    const notes = [880, 987.8, 1174.7, 1318.5, 1568];
+    const f = notes[Math.floor(Math.random() * notes.length)];
+    this.fm(d, { f, ratio: 3.5, index: 1.1, dur: 0.35, vol: 0.022 });
+    this.noise(d, { type: 'bandpass', f0: f * 3, q: 6, dur: 0.06, vol: 0.02 });
   }
 
   /** A shield gone: falling glass. */
