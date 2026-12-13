@@ -92,6 +92,7 @@ export class Music {
     this.swap(this.ctx.currentTime + 0.02);
   }
   private cut = false;
+  private warned = false;
 
   /** Muffle the music: `depth` 0..1, recovering over `time` seconds. */
   duck(depth: number, time: number) {
@@ -161,7 +162,13 @@ export class Music {
     while (this.next < ahead) {
       // Changes land on the bar (into the warp wash: on the next beat, it has no bar to wait for).
       if (this.pending && this.n % (this.pending === 'warp' ? 4 : 16) === 0) this.swap(this.next);
-      this.song.step(this.n, this.next);
+      try {
+        this.song.step(this.n, this.next);
+      } catch (err) {
+        // A bad step must never stall the sequencer (it would replay the same step forever): skip it.
+        if (!this.warned) console.error('music step', err);
+        this.warned = true;
+      }
       this.next += 60 / this.song.bpm / 4;
       this.n++;
     }
@@ -208,6 +215,7 @@ abstract class Base implements Song {
   protected get beat() { return 60 / this.bpm; }
 
   protected env(g: AudioParam, t: number, a: number, peak: number, d: number) {
+    peak = Math.max(0.0002, peak); // an exponential ramp to 0 throws
     g.setValueAtTime(0.0001, t);
     g.exponentialRampToValueAtTime(peak, t + a);
     g.exponentialRampToValueAtTime(peak * 0.01, t + a + d);
@@ -1249,7 +1257,7 @@ class Loop extends Base {
     if (!brk && s16 % 4 !== 0) this.note(t, 33, { wave: 'sine', a: 0.005, d: st * 0.7, vol: [0, 0.08, 0.06, 0.04][s16 % 4] });
     // Hats and ride.
     if (s16 % 4 === 2) this.hat(t, true, phrase === 0 ? 0.07 : 0.1);
-    if (phrase > 0 && !brk) this.hat(t + sw, false, [0.05, 0.02, 0, 0.03][s16 % 4]);
+    if (phrase > 0 && !brk && s16 % 4 !== 2) this.hat(t + sw, false, [0.05, 0.02, 0, 0.03][s16 % 4]);
     if ((phrase === 1 || phrase === 2) && s16 % 2 === 0) this.noiseHit(t, 'bandpass', 5500, 0.12, s16 % 4 === 2 ? 0.045 : 0.03, 2.5);
     if (phrase > 0 && !brk && (s16 === 4 || s16 === 12)) this.clap(t, 0.2);
     // The stab: one Am7 voicing, on a dotted (every third sixteenth) loop that turns against the bar.
