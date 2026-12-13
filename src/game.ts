@@ -300,6 +300,12 @@ export class Game {
       if (e.code === 'KeyK') this.debugFight(false);
       if (e.code === 'KeyJ') this.debugFight(true);
     });
+    // Test jumps: 1–6 drop you onto Kettle, Halo, Mire, the Hollow, Vane, Crown.
+    addEventListener('keydown', (e) => {
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(e.code);
+      if (i >= 0) this.debugPlanet(['Kettle', 'Halo', 'Mire', 'Hollow', 'Vane', 'Crown'][i]);
+    });
     // On a phone: triple-tap the planet name (top left) to jump to the fight inside Kettle; again, for its
     // second phase. Or load the page with #kettle / #core.
     let taps: number[] = [];
@@ -1639,6 +1645,34 @@ export class Game {
     }
     F.shield.visible = false;
     this.startFlip();
+  }
+
+  /** Test jump: straight onto a world by name, every route open, nothing else changed. */
+  private debugPlanet(name: string) {
+    if (this.transit || this.won > 0 || this.gameOver > 0 || this.phase !== 'off') return;
+    const b = this.bodies.find((o) => o.name === name);
+    if (!b || b === this.current) return;
+    for (const o of this.bodies) for (const l of o.links) l.open = true;
+    this.field.clear();
+    this.clearBullets();
+    this.bombSys.clear();
+    this.pickups.clear();
+    this.current = b;
+    b.visited = true;
+    this.mode = 'surface';
+    // Somewhere on the world, heading off along it.
+    this.u.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+    tangentToward(this.u, new THREE.Vector3(0, 1, 0), this.f);
+    this.alt = THREE.MathUtils.clamp(6, b.altMin, b.altMax);
+    this.vAlt = 0;
+    b.worldPos(this.u, this.alt, this.pos);
+    this.updateBeacons();
+    this.buildBeacon();
+    this.radar.setBody(b);
+    this.bombs = CFG.bomb.max;
+    this.field.enter(b, b.roster, this.playerView);
+    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
+    this.hud.message(b.name.toUpperCase());
   }
 
   private debugJump(slide: boolean) {
