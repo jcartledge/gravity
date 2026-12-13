@@ -127,7 +127,7 @@ export class Music {
     this.song.out.connect(this.mix);
     this.song.out.gain.setValueAtTime(0, t);
     // Level trims, measured so each track sits near the same loudness.
-    const trim: Record<TrackName, number> = { kettle: 1.35, crucible: 0.85, core: 1, warp: 1, halo: 1.1, mire: 1.8, hollow: 1.9, vane: 1.6, crown: 1.4, slide: 2 };
+    const trim: Record<TrackName, number> = { kettle: 1.5, crucible: 0.85, core: 1, warp: 1, halo: 1.1, mire: 1.8, hollow: 1.6, vane: 1.6, crown: 1.1, slide: 2 };
     // Into the warp the wash swells up; out of it the beat lands with the capture's boom.
     this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : 0.03));
     this.n = 0;
@@ -157,6 +157,22 @@ export class Music {
 }
 
 // ---------------------------------------------------------------- shared voices
+
+/** A track's drum sounds: each track tunes its own, so the kicks aren't all the same kick. */
+interface Kit {
+  /** Kick: pitch from `f0` falls to `f1` over `drop` s, decays over `dec` s; `drive` tanh amount; `click` level and its high-pass. */
+  kick: { f0: number; f1: number; drop: number; dec: number; drive: number; click: number; clickF: number; wave?: OscillatorType };
+  /** Snare: tonal body (f0 → f1, `body` level), noise band at `band` (Q `q`) decaying over `dec`, sizzle level `top`. */
+  snare: { f0: number; f1: number; body: number; band: number; q: number; dec: number; top: number };
+  /** Hats: high-pass and decay multiplier. */
+  hat: { f: number; dec: number };
+}
+
+const KIT_909: Kit = {
+  kick: { f0: 190, f1: 48, drop: 0.09, dec: 0.32, drive: 2.2, click: 0.25, clickF: 2500 },
+  snare: { f0: 240, f1: 160, body: 0.7, band: 2600, q: 0.6, dec: 0.14, top: 0.5 },
+  hat: { f: 8500, dec: 1 },
+};
 
 abstract class Base implements Song {
   abstract bpm: number;
@@ -195,22 +211,30 @@ abstract class Base implements Song {
     return g;
   }
 
-  /** 909-ish kick: a falling sine with a click on top (and a little drive, so phone speakers hear it). */
+  protected kit: Kit = KIT_909;
+  private driveCurve: Float32Array<ArrayBuffer> | null = null;
+
+  /** Kick, from the track's kit: a falling oscillator with a click on top, driven (so phone speakers hear it). */
   protected kick(t: number, vol = 1) {
+    const K = this.kit.kick;
     const c = this.ctx;
     const o = c.createOscillator();
-    o.frequency.setValueAtTime(190, t);
-    o.frequency.exponentialRampToValueAtTime(48, t + 0.09);
+    o.type = K.wave ?? 'sine';
+    o.frequency.setValueAtTime(K.f0, t);
+    o.frequency.exponentialRampToValueAtTime(K.f1, t + K.drop);
     const g = c.createGain();
-    this.env(g.gain, t, 0.001, 0.9 * vol, 0.32);
+    this.env(g.gain, t, 0.001, 0.9 * vol, K.dec);
+    if (!this.driveCurve) {
+      const k = new Float32Array(256);
+      for (let i = 0; i < 256; i++) { const x = (i / 255) * 2 - 1; k[i] = Math.tanh(x * K.drive) / Math.tanh(K.drive); }
+      this.driveCurve = k;
+    }
     const drive = c.createWaveShaper();
-    const k = new Float32Array(256);
-    for (let i = 0; i < 256; i++) { const x = (i / 255) * 2 - 1; k[i] = Math.tanh(x * 2.2); }
-    drive.curve = k;
+    drive.curve = this.driveCurve;
     o.connect(drive).connect(g).connect(this.out);
     o.start(t);
-    o.stop(t + 0.4);
-    this.noiseHit(t, 'highpass', 2500, 0.012, 0.25 * vol);
+    o.stop(t + K.dec + 0.1);
+    if (K.click) this.noiseHit(t, 'highpass', K.clickF, 0.012, K.click * vol);
   }
 
   protected noiseHit(t: number, type: BiquadFilterType, f: number, d: number, vol: number, q = 0.7, dest: AudioNode = this.out) {
@@ -230,18 +254,19 @@ abstract class Base implements Song {
 
   /** Snare: a tonal body under a burst of noise. */
   protected snare(t: number, vol: number, dest: AudioNode = this.out) {
+    const S = this.kit.snare;
     const c = this.ctx;
     const o = c.createOscillator();
     o.type = 'triangle';
-    o.frequency.setValueAtTime(240, t);
-    o.frequency.exponentialRampToValueAtTime(160, t + 0.08);
+    o.frequency.setValueAtTime(S.f0, t);
+    o.frequency.exponentialRampToValueAtTime(S.f1, t + 0.08);
     const g = c.createGain();
-    this.env(g.gain, t, 0.001, vol * 0.7, 0.1);
+    this.env(g.gain, t, 0.001, vol * S.body, 0.1);
     o.connect(g).connect(dest);
     o.start(t);
     o.stop(t + 0.15);
-    this.noiseHit(t, 'bandpass', 2600, 0.14, vol, 0.6, dest);
-    this.noiseHit(t, 'highpass', 6000, 0.08, vol * 0.5, 0.7, dest);
+    this.noiseHit(t, 'bandpass', S.band, S.dec, vol, S.q, dest);
+    if (S.top) this.noiseHit(t, 'highpass', 6000, S.dec * 0.6, vol * S.top, 0.7, dest);
   }
 
   /** A plain enveloped oscillator note (through an optional lowpass). */
@@ -306,8 +331,9 @@ abstract class Base implements Song {
   }
 
   protected hat(t: number, open: boolean, vol: number) {
-    this.noiseHit(t, 'highpass', open ? 7000 : 8500, open ? 0.22 : 0.035, vol);
-    this.noiseHit(t, 'bandpass', 10000, open ? 0.15 : 0.02, vol * 0.5, 2);
+    const H = this.kit.hat;
+    this.noiseHit(t, 'highpass', open ? H.f * 0.82 : H.f, (open ? 0.22 : 0.035) * H.dec, vol);
+    this.noiseHit(t, 'bandpass', H.f * 1.18, (open ? 0.15 : 0.02) * H.dec, vol * 0.5, 2);
   }
 
   protected clap(t: number, vol: number, dest: AudioNode = this.out) {
@@ -401,6 +427,8 @@ class Acid extends Base {
   constructor(ctx: AudioContext, noise: AudioBuffer, m: Music, private hard = false) {
     super(ctx, noise, m);
     this.bpm = hard ? 141 : 135;
+    // The core: a harder, more driven 909, shorter and punchier.
+    if (hard) this.kit = { ...KIT_909, kick: { f0: 230, f1: 50, drop: 0.07, dec: 0.28, drive: 4, click: 0.35, clickF: 3000 } };
     this.makePattern();
     // The 303: a held saw → resonant lowpass → amp, gated per step.
     this.osc = ctx.createOscillator();
@@ -575,6 +603,7 @@ class Drift extends Base {
  * detuned saws and a sub, its filter rolling slowly), and a high pad when things heat up.
  */
 class Jungle extends Base {
+  protected kit: Kit = { kick: { f0: 170, f1: 58, drop: 0.05, dec: 0.2, drive: 3, click: 0.4, clickF: 3500 }, snare: { f0: 260, f1: 190, body: 0.9, band: 3200, q: 0.9, dec: 0.18, top: 0.8 }, hat: { f: 7500, dec: 1.3 } };
   bpm = 172;
   private reese: OscillatorNode[] = [];
   private rf: BiquadFilterNode;
@@ -683,6 +712,7 @@ class Jungle extends Base {
  * its harmony: four ninth chords, two bars each.
  */
 class Glitch extends Base {
+  protected kit: Kit = { kick: { f0: 320, f1: 52, drop: 0.035, dec: 0.16, drive: 5, click: 0.35, clickF: 6000 }, snare: { f0: 330, f1: 200, body: 0.4, band: 4200, q: 2.5, dec: 0.07, top: 0.3 }, hat: { f: 10500, dec: 0.6 } };
   bpm = 128;
   private r = rng(Math.floor(Math.random() * 1e9));
   private melody: (number | null)[] = [];
@@ -740,6 +770,7 @@ class Glitch extends Base {
  * cold minor arps into a long murky echo, and sonar pings from far off.
  */
 class Electro extends Base {
+  protected kit: Kit = { kick: { f0: 120, f1: 46, drop: 0.06, dec: 0.7, drive: 1.2, click: 0.15, clickF: 3000 }, snare: { f0: 200, f1: 150, body: 0.6, band: 1800, q: 0.8, dec: 0.12, top: 0.3 }, hat: { f: 9000, dec: 0.8 } };
   bpm = 128;
   private r = rng(Math.floor(Math.random() * 1e9));
   private deep: GainNode;
@@ -846,6 +877,7 @@ class Electro extends Base {
  * room, pure sine bleeps in short call-and-answer figures, rimshots and a tambourine, lots of space.
  */
 class Bleep extends Base {
+  protected kit: Kit = { kick: { f0: 140, f1: 44, drop: 0.07, dec: 0.5, drive: 1.4, click: 0.12, clickF: 2000 }, snare: { f0: 220, f1: 170, body: 0.5, band: 1700, q: 1.5, dec: 0.08, top: 0.2 }, hat: { f: 9500, dec: 0.7 } };
   bpm = 122;
   private r = rng(Math.floor(Math.random() * 1e9));
   private bleepBus: GainNode;
@@ -903,6 +935,7 @@ class Bleep extends Base {
  * sixteenth-note arpeggio in A Phrygian through a slow resonant sweep, risers every eight bars.
  */
 class Goa extends Base {
+  protected kit: Kit = { kick: { f0: 160, f1: 42, drop: 0.11, dec: 0.38, drive: 1.8, click: 0.2, clickF: 2200 }, snare: { f0: 230, f1: 160, body: 0.6, band: 2400, q: 0.7, dec: 0.16, top: 0.5 }, hat: { f: 8000, dec: 1.1 } };
   bpm = 145;
   private arpBus: GainNode;
   private scale = [57, 58, 60, 62, 64, 65, 67, 69];
@@ -943,10 +976,11 @@ class Goa extends Base {
 // ---------------------------------------------------------------- Crown: hard rave
 
 /**
- * Crown (the giant): hard rave at 140. A driven kick, claps, open hats, and a hoover riff: a stack of
+ * Crown (the giant): hard rave at 145. A driven kick, claps, open hats, rolling sixteenth bass, a crash on every phrase, and a hoover riff: a stack of
  * detuned saws swooping up into each note.
  */
 class Rave extends Base {
+  protected kit: Kit = { kick: { f0: 260, f1: 50, drop: 0.07, dec: 0.36, drive: 6, click: 0.3, clickF: 1800 }, snare: { f0: 240, f1: 160, body: 0.7, band: 2600, q: 0.6, dec: 0.14, top: 0.5 }, hat: { f: 7500, dec: 1 } };
   bpm = 140;
   private leadBus: GainNode;
   // Two-bar riff, eighth notes (null rests): A minor with a sting of the flat second.
@@ -982,18 +1016,30 @@ class Rave extends Base {
     const bar = Math.floor(n / 16);
     const e = this.m.energy;
     const phrase = Math.floor(bar / 8) % 4;
-    const brk = phrase === 3 && e < 0.7;
+    const inBar = bar % 8;
+    // The break is short (two bars), and only when it's quiet; then a snare roll slams back in.
+    const brk = phrase === 3 && inBar < 2 && e < 0.6;
+    const roll = phrase === 3 && inBar === 3;
     if (!brk && s16 % 4 === 0) this.kick(t, 1.2);
-    if (!brk && (s16 === 4 || s16 === 12)) this.clap(t, 0.35);
-    if (brk && s16 === 0 && bar % 4 === 0) this.wash(t, bar % 8 < 4 ? 57 : 53, 4, { vol: 0.05 });
+    if (!brk && !roll && (s16 === 4 || s16 === 12)) { this.clap(t, 0.35); this.snare(t, 0.25); }
+    if (roll && s16 % (s16 >= 8 ? 1 : 2) === 0) this.snare(t, 0.12 + (s16 / 16) * 0.3);
     if (s16 % 4 === 2) this.hat(t, true, 0.12);
-    if (!brk && s16 % 4 === 2) this.note(t, 33, { wave: 'sine', d: this.beat * 0.4, vol: 0.3 }); // off-beat sub
-    // Riff on the eighths (a two-bar loop); in the break it's held long and sparse.
-    if (s16 % 2 === 0 && (phrase > 0 || e > 0.4)) {
+    else if (!brk) this.hat(t, false, s16 % 2 ? 0.04 : 0.07);
+    // Crash at the top of every phrase.
+    if (s16 === 0 && inBar === 0) this.noiseHit(t, 'highpass', 5000, 1.2, 0.12);
+    // Bass: rolling sixteenths off the kick (the 'and' and 'a' of each beat), driven, following the riff's root.
+    const root = bar % 4 === 3 ? 31 : bar % 4 === 2 ? 29 : 33;
+    if (!brk && s16 % 4 !== 0) this.note(t, root + (s16 % 4 === 3 ? 12 : 0), { wave: 'sawtooth', d: this.beat * 0.2, vol: 0.12, cutoff: 500 + e * 600 + this.m.open * 1000, fenv: 3, q: 4 });
+    if (!brk && s16 % 4 === 2) this.note(t, root, { wave: 'sine', d: this.beat * 0.4, vol: 0.3 }); // off-beat sub
+    // Riff on the eighths (a two-bar loop), from the start; in the break it's held long and sparse.
+    if (s16 % 2 === 0) {
       const i = ((bar % 2) * 8 + s16 / 2) % 16;
       const nt = this.riff[i];
-      if (nt !== null && (!brk || i % 4 === 0)) this.hoover(t, nt, brk ? this.beat * 1.5 : this.beat * 0.4, brk ? 0.05 : 0.06);
+      if (nt !== null && (!brk || i % 4 === 0)) this.hoover(t, nt, brk ? this.beat * 1.5 : this.beat * 0.4, brk ? 0.05 : 0.065);
+      // An octave up doubling it in the second half of each phrase, when it's busy.
+      if (nt !== null && !brk && inBar >= 4 && e > 0.35) this.hoover(t, nt + 12, this.beat * 0.3, 0.03);
     }
+    if (brk && s16 === 0 && bar % 2 === 0) this.wash(t, 57, 2, { vol: 0.05 });
   }
 }
 
@@ -1004,6 +1050,7 @@ class Rave extends Base {
  * classic minor progression, and a sub on the off-beats.
  */
 class Hardcore extends Base {
+  protected kit: Kit = { kick: { f0: 200, f1: 52, drop: 0.06, dec: 0.26, drive: 4, click: 0.45, clickF: 3000 }, snare: { f0: 280, f1: 200, body: 0.9, band: 3000, q: 0.8, dec: 0.2, top: 0.9 }, hat: { f: 7000, dec: 1.4 } };
   bpm = 155;
   private stabBus: GainNode;
   private prog = [[57, 60, 64, 69], [53, 57, 60, 65], [55, 59, 62, 67], [52, 55, 59, 64]];

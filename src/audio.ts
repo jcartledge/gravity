@@ -76,7 +76,17 @@ export class Audio {
     limiter.release.value = 0.2;
     this.master = ctx.createGain();
     this.master.gain.value = 0.9;
-    this.master.connect(limiter).connect(ctx.destination);
+    // Mix bus: gentle compression over everything (music and effects together), so the kick pumps the
+    // whole mix a little and it all sits as one; then the limiter catches the peaks.
+    const bus = ctx.createDynamicsCompressor();
+    bus.threshold.value = -16;
+    bus.knee.value = 8;
+    bus.ratio.value = 2.5;
+    bus.attack.value = 0.015;
+    bus.release.value = 0.3;
+    const busGain = ctx.createGain();
+    busGain.gain.value = 1.3;
+    this.master.connect(bus).connect(busGain).connect(limiter).connect(ctx.destination);
     // Master tone: take the fizz off the top so square waves and noise sit back a little.
     const air = ctx.createBiquadFilter();
     air.type = 'lowpass';
