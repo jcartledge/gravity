@@ -599,11 +599,11 @@ class Jungle extends Base {
 // ---------------------------------------------------------------- Mire: IDM
 
 /**
- * Mire (the minefield): IDM at 104. A seven-step drum loop against sixteen-step bells, so they slip past
+ * Mire (the minefield): IDM at 128. A seven-step drum loop against sixteen-step bells, so they slip past
  * each other; clicky hats, ratcheted stutters, a crushed snare, warm pads underneath.
  */
 class Glitch extends Base {
-  bpm = 104;
+  bpm = 128;
   private r = rng(Math.floor(Math.random() * 1e9));
   private drums: number[] = [];
   private bells: (number | null)[] = [];
