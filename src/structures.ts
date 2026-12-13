@@ -534,15 +534,14 @@ export class StructureSystem {
       if (s.kind === 'key' || s.kind === 'master') {
         s.head!.rotation.y = t * (s.kind === 'master' && !s.shield ? 3 : 1.2);
         if (s.shield) {
-          // Idle shimmer, plus a flare when it takes fire: whiter and brighter. The flare fades slowly, so
-          // auto-fire (a dozen hits a second) holds it at a steady glow rather than strobing it. Only a
-          // bomb (k 1) swells it.
-          const h = (s.shieldHit = Math.max(0, (s.shieldHit ?? 0) - dt * 1.4));
+          // Idle shimmer, plus a flare and swell when it takes a hit: whiter, brighter, a touch bigger.
+          const h = (s.shieldHit = Math.max(0, (s.shieldHit ?? 0) - dt * 4));
           const mat = (s.shield as THREE.Mesh).material as THREE.MeshBasicMaterial;
           s.shield.rotation.y = -t * 0.4;
-          mat.opacity = 0.25 + 0.12 * Math.sin(t * 3) + 0.45 * h;
-          mat.color.copy(s.base).lerp(WHITE, 0.6 * h);
-          s.shield.scale.setScalar(1 + 0.05 * Math.max(0, h - 0.5) * 2);
+          mat.opacity = 0.25 + 0.12 * Math.sin(t * 3);
+          mat.opacity += 0.6 * h;
+          mat.color.copy(s.base).lerp(WHITE, 0.7 * h);
+          s.shield.scale.setScalar(1 + 0.05 * h);
         }
         continue;
       }
