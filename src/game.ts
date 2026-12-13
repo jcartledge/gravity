@@ -269,6 +269,18 @@ export class Game {
       if (e.code === 'KeyS') this.debugJump(true);
       if (e.code === 'KeyD') this.diag.toggle();
     });
+    // On a phone: triple-tap the planet name (top left) for the diagnostics.
+    let taps: number[] = [];
+    addEventListener('touchstart', (e) => {
+      const t = e.changedTouches[0];
+      if (!t || t.clientX > 160 || t.clientY > 80) return;
+      const now = performance.now();
+      taps = [...taps.filter((x) => now - x < 900), now];
+      if (taps.length >= 3) {
+        taps = [];
+        this.diag.toggle();
+      }
+    }, { capture: true, passive: true });
     this.hud.message(`orbit: ${this.current.name}`);
     this.hud.ships(this.lives, CFG.ship.lives, 2.5);
   }

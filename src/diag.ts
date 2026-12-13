@@ -43,7 +43,7 @@ export class Diag {
       return;
     }
     const d = document.createElement('div');
-    d.style.cssText = 'position:fixed;left:8px;bottom:56px;z-index:50;font:12px/1.35 ui-monospace,monospace;color:#9ff;background:rgba(0,0,0,0.65);padding:6px 9px;white-space:pre;pointer-events:none';
+    d.style.cssText = 'position:fixed;left:8px;top:120px;z-index:50;font:12px/1.35 ui-monospace,monospace;color:#9ff;background:rgba(0,0,0,0.65);padding:6px 9px;white-space:pre;pointer-events:none';
     document.body.appendChild(d);
     this.el = d;
     this.frames = [];
