@@ -92,7 +92,7 @@ export const CFG = {
     transit: { back: 6.5, up: 3.5, lookAhead: 12, lookDown: 1.5 },
     // Top-down (surface only, toggled): above a point `ahead` × the planet's radius in front of the ship,
     // `up` units high, looking straight down at the planet's centre.
-    top: { ahead: 0.12, up: 30, fov: 62 },
+    top: { ahead: 0.12, up: 45, fov: 85 },
     lerp: 5,
     fov: 77,
     transitFov: 90,
