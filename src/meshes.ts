@@ -14,9 +14,34 @@ export function wire(geo: THREE.BufferGeometry, color: THREE.ColorRepresentation
       polygonOffsetUnits: 1,
     }),
   );
-  const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 1), new THREE.LineBasicMaterial({ color: c }));
+  const edges = new THREE.LineSegments(edgeCache.get(geo) ?? new THREE.EdgesGeometry(geo, 1), new THREE.LineBasicMaterial({ color: c }));
   group.add(fill, edges);
   return group;
+}
+
+const edgeCache = new WeakMap<THREE.BufferGeometry, THREE.BufferGeometry>();
+const geoCache = new Map<string, THREE.BufferGeometry>();
+
+/**
+ * A shared shape for things spawned over and over (enemies, pickups): built and edge-traced once per
+ * key, then reused, so a spawn costs no geometry work and nothing piles up on the GPU.
+ */
+export function sharedGeo(key: string, make: () => THREE.BufferGeometry) {
+  let g = geoCache.get(key);
+  if (!g) {
+    g = make();
+    edgeCache.set(g, new THREE.EdgesGeometry(g, 1));
+    geoCache.set(key, g);
+  }
+  return g;
+}
+
+/** Free a wire() group's materials (its geometry may be shared, so it's kept). */
+export function disposeWire(group: THREE.Object3D) {
+  group.traverse((o) => {
+    const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+    if (m) m.dispose();
+  });
 }
 
 export function shipMesh() {

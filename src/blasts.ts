@@ -11,7 +11,7 @@ type Kind = 'flash' | 'shell' | 'ring' | 'pillar' | 'shard';
 interface Fx {
   kind: Kind;
   obj: THREE.Object3D;
-  mat: THREE.Material & { opacity: number };
+  mat: THREE.Material & { opacity: number; color: THREE.Color };
   delay: number;
   age: number;
   dur: number;
@@ -49,7 +49,33 @@ export class Blasts {
   /** Camera position, set each frame: glows fade as the camera gets inside them so fly-throughs don't white out. */
   readonly eye = new THREE.Vector3();
 
-  constructor(private scene: THREE.Scene) {}
+  /**
+   * Finished effects wait here to be reused, by kind. Making and disposing a material per blast means
+   * that whenever the last one of a kind goes, three.js frees its shader, and the next blast stalls to
+   * recompile it: a hitch on every explosion after a quiet spell. Reuse keeps them all alive.
+   */
+  private pool = new Map<Kind, { obj: THREE.Object3D; mat: Fx['mat'] }[]>();
+
+  constructor(private scene: THREE.Scene) {
+    // One of each up front (black, so invisible), so their shaders are built while the game loads.
+    const o = new THREE.Vector3();
+    this.flash(o, 0x000000, 0.01, 0.05);
+    this.shell(o, 0x000000, 0.01, 0.05);
+    this.ring(o, Y, 0x000000, 0.01, 0.05);
+    this.pillar(o, Y, 0x000000, 0.01, 0.01, 0.05);
+    this.debris(o, Y, 0x000000, 1, 0);
+  }
+
+  /** A pooled object of `kind`, or a new one from `make`; recoloured, full opacity, transforms reset. */
+  private take<O extends THREE.Object3D, M extends Fx['mat']>(kind: Kind, color: THREE.ColorRepresentation, make: () => { obj: O; mat: M }) {
+    const got = (this.pool.get(kind)?.pop() as { obj: O; mat: M } | undefined) ?? make();
+    got.mat.color.set(color);
+    got.mat.opacity = 1;
+    got.obj.position.set(0, 0, 0);
+    got.obj.rotation.set(0, 0, 0);
+    got.obj.scale.setScalar(1);
+    return got;
+  }
 
   private nearFade(f: Fx) {
     const p = f.obj.position;
@@ -79,16 +105,20 @@ export class Blasts {
 
   /** Bright glow that pops and fades — what makes the bloom bite. */
   flash(at: THREE.Vector3, color: THREE.ColorRepresentation, size: number, dur = 0.35, delay = 0) {
-    const mat = this.additive(new THREE.SpriteMaterial({ map: this.glow, color }));
-    const s = new THREE.Sprite(mat);
+    const { obj: s, mat } = this.take('flash', color, () => {
+      const mat = this.additive(new THREE.SpriteMaterial({ map: this.glow }));
+      return { obj: new THREE.Sprite(mat), mat };
+    });
     s.position.copy(at);
     this.add('flash', s, mat, dur, size, delay);
   }
 
   /** Expanding wire sphere. */
   shell(at: THREE.Vector3, color: THREE.ColorRepresentation, radius: number, dur = 0.45, delay = 0) {
-    const mat = this.additive(new THREE.LineBasicMaterial({ color }));
-    const m = new THREE.LineSegments(this.shellGeo, mat);
+    const { obj: m, mat } = this.take('shell', color, () => {
+      const mat = this.additive(new THREE.LineBasicMaterial());
+      return { obj: new THREE.LineSegments(this.shellGeo, mat), mat };
+    });
     m.position.copy(at);
     m.rotation.set(Math.random() * 6, Math.random() * 6, 0);
     this.add('shell', m, mat, dur, radius, delay);
@@ -96,8 +126,10 @@ export class Blasts {
 
   /** Flat shockwave lying on the surface (normal = local up). */
   ring(at: THREE.Vector3, normal: THREE.Vector3, color: THREE.ColorRepresentation, radius: number, dur = 0.6, delay = 0) {
-    const mat = this.additive(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-    const m = new THREE.Mesh(this.ringGeo, mat);
+    const { obj: m, mat } = this.take('ring', color, () => {
+      const mat = this.additive(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      return { obj: new THREE.Mesh(this.ringGeo, mat), mat };
+    });
     m.position.copy(at);
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
     this.add('ring', m, mat, dur, radius, delay);
@@ -105,8 +137,10 @@ export class Blasts {
 
   /** Column of light shooting up from the ground. */
   pillar(at: THREE.Vector3, normal: THREE.Vector3, color: THREE.ColorRepresentation, height: number, width: number, dur = 1.2, delay = 0) {
-    const mat = this.additive(new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-    const m = new THREE.Mesh(this.pillarGeo, mat);
+    const { obj: m, mat } = this.take('pillar', color, () => {
+      const mat = this.additive(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
+      return { obj: new THREE.Mesh(this.pillarGeo, mat), mat };
+    });
     m.position.copy(at);
     m.quaternion.setFromUnitVectors(Y, normal);
     m.userData.height = height;
@@ -116,8 +150,10 @@ export class Blasts {
   /** Tumbling wire fragments thrown up and out, pulled back down along -normal. */
   debris(at: THREE.Vector3, normal: THREE.Vector3, color: THREE.ColorRepresentation, count: number, speed: number, size = 0.6) {
     for (let i = 0; i < count; i++) {
-      const mat = this.additive(new THREE.LineBasicMaterial({ color }));
-      const m = new THREE.LineSegments(this.shardGeo, mat);
+      const { obj: m, mat } = this.take('shard', color, () => {
+        const mat = this.additive(new THREE.LineBasicMaterial());
+        return { obj: new THREE.LineSegments(this.shardGeo, mat), mat };
+      });
       m.position.copy(at);
       const s = size * (0.5 + Math.random());
       m.scale.setScalar(s);
@@ -130,8 +166,15 @@ export class Blasts {
   }
 
   clear() {
-    for (const f of this.list) this.scene.remove(f.obj);
+    for (const f of this.list) this.retire(f);
     this.list = [];
+  }
+
+  private retire(f: Fx) {
+    this.scene.remove(f.obj);
+    let p = this.pool.get(f.kind);
+    if (!p) this.pool.set(f.kind, (p = []));
+    p.push({ obj: f.obj, mat: f.mat });
   }
 
   update(dt: number) {
@@ -176,8 +219,7 @@ export class Blasts {
           break;
       }
       if (k >= 1) {
-        this.scene.remove(f.obj);
-        f.mat.dispose();
+        this.retire(f);
         this.list.splice(i, 1);
       }
     }

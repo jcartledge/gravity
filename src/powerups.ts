@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
-import { wire } from './meshes';
+import { disposeWire, sharedGeo, wire } from './meshes';
 import { damp, moveAlong, tangentToward } from './sphere';
 
 // R-Type-ish additive powerups. Each pickup pushes one level of a mod onto a stack (capped);
@@ -82,7 +82,7 @@ export class Pickups {
     const u = tmp;
     const alt = THREE.MathUtils.clamp(body.locate(at, u), body.altMin + 0.5, body.altMax);
     const info = PICKUP_INFO[kind];
-    const mesh = wire(info.geo(), info.color, 0.2);
+    const mesh = wire(sharedGeo(`pickup:${kind}`, info.geo), info.color, 0.2);
     this.scene.add(mesh);
     this.list.push({
       kind, body, u: u.clone(), f: tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3()),
@@ -91,7 +91,10 @@ export class Pickups {
   }
 
   clear() {
-    for (const p of this.list) this.scene.remove(p.mesh);
+    for (const p of this.list) {
+      this.scene.remove(p.mesh);
+      disposeWire(p.mesh);
+    }
     this.list = [];
   }
 
@@ -132,6 +135,7 @@ export class Pickups {
 
   private remove(i: number) {
     this.scene.remove(this.list[i].mesh);
+    disposeWire(this.list[i].mesh);
     this.list.splice(i, 1);
   }
 }

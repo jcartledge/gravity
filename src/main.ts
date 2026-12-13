@@ -7,8 +7,7 @@ import { Game } from './game';
 import { starfield } from './fx';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
-// 1.5 at most: on hi-dpi screens full-resolution bloom costs far more than it shows.
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 document.body.prepend(renderer.domElement);
 

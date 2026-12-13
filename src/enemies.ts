@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
-import { wire } from './meshes';
+import { disposeWire, sharedGeo, wire } from './meshes';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
@@ -470,6 +470,7 @@ export class EnemyField {
     for (const e of this.enemies) {
       this.particles.burst(e.pos, e.base, 12, 6);
       this.scene.remove(e.mesh);
+      disposeWire(e.mesh);
     }
     this.enemies = [];
     this.bullets.clear();
@@ -666,6 +667,7 @@ export class EnemyField {
     const e = this.enemies[i];
     this.particles.burst(e.pos, e.base, 40, 14);
     this.scene.remove(e.mesh);
+    disposeWire(e.mesh);
     this.enemies.splice(i, 1);
     if (!scored) return;
     this.events.score(e.kind.score, e.pos);
@@ -723,7 +725,7 @@ export class EnemyField {
 
   private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
     const body = this.body!;
-    const mesh = wire(kind.geo(), kind.color, 0.12);
+    const mesh = wire(sharedGeo(`enemy:${kind.name}`, kind.geo), kind.color, 0.12);
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
     const e: Enemy = {
