@@ -4,18 +4,35 @@ import type { Audio } from './audio';
  * Sound button (top centre, beside fullscreen) and its panel: effects and music, each with an on/off
  * and a level. Touches here don't fly the ship (touch.ts and mouse.ts skip anything inside #snd).
  */
-export function setupSoundPanel(audio: Audio) {
+export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; toggle: () => void }) {
   const el = document.createElement('div');
   el.id = 'snd';
   el.innerHTML = `
-    <div class="btn">♪</div>
+    <div class="btn snd">♪</div>
+    <div class="btn cam" title="camera (V)"></div>
     <div class="pane">
       <div class="row" data-k="sfx"><span class="tog">FX</span><input type="range" min="0" max="1" step="0.05"></div>
       <div class="row" data-k="music"><span class="tog">MUSIC</span><input type="range" min="0" max="1" step="0.05"></div>
     </div>`;
   document.body.appendChild(el);
   const s = audio.settings;
-  const btn = el.querySelector<HTMLDivElement>('.btn')!;
+  const btn = el.querySelector<HTMLDivElement>('.btn.snd')!;
+  // Camera: follow (behind the ship) or top-down. The icon shows the one you'd switch to.
+  const cam = el.querySelector<HTMLDivElement>('.btn.cam')!;
+  const camSync = () => (cam.textContent = camera?.get() ? '◢' : '◉');
+  if (camera) {
+    // pointerup rather than click: a tap reliably gives one, whatever the touch handlers do.
+    cam.addEventListener('pointerup', () => {
+      camera.toggle();
+      camSync();
+    });
+    addEventListener('keydown', (e) => {
+      if (e.code !== 'KeyV' || e.repeat) return;
+      camera.toggle();
+      camSync();
+    });
+    camSync();
+  } else cam.remove();
   const sync = () => {
     for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
       const k = row.dataset.k as 'sfx' | 'music';

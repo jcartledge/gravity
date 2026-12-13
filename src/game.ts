@@ -165,6 +165,9 @@ export class Game {
   private camOffset = new THREE.Vector3(0, 3, 9);
   private camUp = new THREE.Vector3(0, 1, 0);
   private camBlend = 0;
+  /** Top-down camera (surface only) instead of the follow cam; `topBlend` eases between them. */
+  private topDown = (() => { try { return localStorage.getItem('gravity.cam') === 'top'; } catch { return false; } })();
+  private topBlend = 0;
   private blasts!: Blasts;
   /** Juice: camera shake amplitude, slow-motion timer, extra bloom (read by main.ts). */
   private shake = 0;
@@ -274,7 +277,13 @@ export class Game {
     });
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
     this.audio.onStart = () => { this.music = new Music(this.audio); };
-    setupSoundPanel(this.audio);
+    setupSoundPanel(this.audio, {
+      get: () => this.topDown,
+      toggle: () => {
+        this.topDown = !this.topDown;
+        try { localStorage.setItem('gravity.cam', this.topDown ? 'top' : 'follow'); } catch { /* private mode */ }
+      },
+    });
     this.field.enter(this.current, this.current.roster, this.playerView);
     this.pickups = new Pickups(this.scene, this.particles);
     this.structs = new StructureSystem(this.particles, {
@@ -2586,7 +2595,11 @@ export class Game {
     const S = C.surface, T = C.transit, w = this.camBlend;
     const back = lerp(S.back, T.back, w), up = lerp(S.up, T.up, w);
     const lookAhead = lerp(S.lookAhead, T.lookAhead, w), lookDown = lerp(S.lookDown, T.lookDown, w);
-    const desired = tmp.copy(this.fwd).multiplyScalar(-back).addScaledVector(this.up, up);
+    // Top-down: only on a surface (transits keep the chase cam), eased in and out.
+    this.topBlend += ((this.topDown && this.mode === 'surface' && this.phase !== 'flip' ? 1 : 0) - this.topBlend) * damp(3, dt);
+    const tb = THREE.MathUtils.smootherstep(this.topBlend, 0, 1);
+    const Tp = C.top;
+    const desired = tmp.copy(this.fwd).multiplyScalar(-lerp(back, Tp.back, tb)).addScaledVector(this.up, lerp(up, Tp.up, tb));
     const k = damp(this.mode === 'transit' ? C.lerp * 1.6 : C.lerp, dt);
     // Smooth the offset in a ship-relative way so speed never causes lag.
     this.camOffset.lerp(desired, k);
@@ -2614,12 +2627,14 @@ export class Game {
     } else if (!b.group.position.equals(b.center)) {
       b.group.position.copy(b.center);
     }
-    const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lookAhead).addScaledVector(this.camUp, -lookDown);
+    const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
+    // Looking down, the screen's up is the way you're heading.
+    if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
     if (this.ghost > 0) this.ghostCamera(look);
     this.camera.lookAt(look);
 
     this.fovKick *= Math.exp(-3 * dt);
-    const fov = portraitFov((this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9) + this.fovKick, this.camera.aspect);
+    const fov = portraitFov(lerp(this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9, Tp.fov, tb) + this.fovKick, this.camera.aspect);
     this.camera.fov += (fov - this.camera.fov) * damp(3, dt);
     this.camera.updateProjectionMatrix();
   }
