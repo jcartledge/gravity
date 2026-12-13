@@ -281,6 +281,54 @@ function depotMesh() {
   return wire(new THREE.SphereGeometry(1.9, 8, 3, 0, Math.PI * 2, 0, Math.PI / 2), COLORS.depot, 0.12);
 }
 
+/** Make a structure of `kind` standing at `u` on `body` (not yet listed on the body). */
+function build(body: Body, kind: StructKind, u: THREE.Vector3, f: THREE.Vector3, height = SPECS[kind].height, color?: THREE.Color, cd = 1): Structure {
+  const spec = SPECS[kind];
+  let mesh: THREE.Group;
+  let head: THREE.Object3D | undefined;
+  let base: THREE.Color;
+  if (kind === 'turret') ({ g: mesh, head } = turretMesh()), (base = new THREE.Color(COLORS.turret));
+  else if (kind === 'key') ({ g: mesh, crown: head } = keyMesh(color!)), (base = color!.clone());
+  else if (kind === 'depot') (mesh = depotMesh()), (base = new THREE.Color(COLORS.depot));
+  else if (kind === 'flak') ({ g: mesh, head } = flakMesh()), (base = new THREE.Color(COLORS.flak));
+  else if (kind === 'hatch') (mesh = hatchMesh(color!)), (base = color!.clone());
+  else if (kind === 'cache') ({ g: mesh, head } = cacheMesh(color!)), (base = color!.clone());
+  else (mesh = pylonMesh(height, color!)), (base = color!.clone());
+  mesh.position.copy(u).multiplyScalar(body.orbit(0));
+  orient(mesh, body.upAt(u, new THREE.Vector3()), f);
+  body.group.add(mesh);
+  return {
+    id: nextId++, kind, u: u.clone(), f, radius: spec.radius, height, hp: spec.hp, alive: true,
+    mesh, mats: mats(mesh), base, flash: 0, cd, burst: 0, head,
+  };
+}
+
+/**
+ * The master key's fort: a tight ring of turrets round the key, a broken palisade inside the beacon
+ * ring to weave through on the run in, and flak out past the beacons lobbing over the approach.
+ * They don't hold the dome up (the beacons do); they just make the bombing run hard.
+ */
+export function addMasterFort(body: Body, master: Structure, beaconArc: number) {
+  const axis = master.u;
+  const e1 = tangentToward(axis, new THREE.Vector3(1, 0, 0), new THREE.Vector3());
+  const at = (arc: number, angle: number) => {
+    const dir = e1.clone().applyAxisAngle(axis, angle);
+    return axis.clone().applyAxisAngle(new THREE.Vector3().crossVectors(axis, dir).normalize(), arc / body.radius);
+  };
+  const add = (kind: StructKind, u: THREE.Vector3, height?: number, color?: THREE.Color, cd = 1) =>
+    body.structures.push(build(body, kind, u, tangentToward(u, axis, new THREE.Vector3()), height, color, cd));
+  const TAU = Math.PI * 2;
+  for (let i = 0; i < 6; i++) add('turret', at(13, (i / 6) * TAU), undefined, undefined, 1 + i * 0.4);
+  const wall = body.color.clone().multiplyScalar(0.7);
+  const posts = 18;
+  for (let i = 0; i < posts; i++) {
+    if (i % 6 === 2 || i % 6 === 3) continue; // three gaps
+    add('pylon', at(21, ((i + 0.5) / posts) * TAU), body.altMax * 0.45, wall);
+  }
+  for (let i = 0; i < 5; i++) add('flak', at(beaconArc + 12, ((i + 0.5) / 5) * TAU), undefined, undefined, 2 + i * 0.6);
+  for (let i = 0; i < 5; i++) add('turret', at(beaconArc + 20, (i / 5) * TAU), undefined, undefined, 1.5 + i * 0.5);
+}
+
 // ------------------------------------------------------------------ placement
 
 /** Small seeded PRNG so each body is laid out the same way every run. */
@@ -356,25 +404,7 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
   };
 
   const make = (kind: StructKind, u: THREE.Vector3, height = SPECS[kind].height, color?: THREE.Color): Structure => {
-    const spec = SPECS[kind];
-    let mesh: THREE.Group;
-    let head: THREE.Object3D | undefined;
-    let base: THREE.Color;
-    if (kind === 'turret') ({ g: mesh, head } = turretMesh()), (base = new THREE.Color(COLORS.turret));
-    else if (kind === 'key') ({ g: mesh, crown: head } = keyMesh(color!)), (base = color!.clone());
-    else if (kind === 'depot') (mesh = depotMesh()), (base = new THREE.Color(COLORS.depot));
-    else if (kind === 'flak') ({ g: mesh, head } = flakMesh()), (base = new THREE.Color(COLORS.flak));
-    else if (kind === 'hatch') (mesh = hatchMesh(color!)), (base = color!.clone());
-    else if (kind === 'cache') ({ g: mesh, head } = cacheMesh(color!)), (base = color!.clone());
-    else (mesh = pylonMesh(height, color!)), (base = color!.clone());
-    const f = tangentToward(u, randUnit(r), new THREE.Vector3());
-    mesh.position.copy(u).multiplyScalar(body.orbit(0));
-    orient(mesh, body.upAt(u, new THREE.Vector3()), f);
-    body.group.add(mesh);
-    const s: Structure = {
-      id: nextId++, kind, u: u.clone(), f, radius: spec.radius, height, hp: spec.hp, alive: true,
-      mesh, mats: mats(mesh), base, flash: 0, cd: 1 + r() * 2, burst: 0, head,
-    };
+    const s = build(body, kind, u, tangentToward(u, randUnit(r), new THREE.Vector3()), height, color, 1 + r() * 2);
     out.push(s);
     return s;
   };

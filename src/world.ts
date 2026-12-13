@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Body } from './body';
-import { addBeacon, addMaster, populate, windowAxis } from './structures';
+import { addBeacon, addMaster, addMasterFort, populate, windowAxis } from './structures';
 import { tangentToward } from './sphere';
 
 // The v0 system: five bodies and directed routes between them. Each route has its own warp key
@@ -67,7 +67,7 @@ export function createWorld() {
   });
   const arc = (a: THREE.Vector3, b: THREE.Vector3) => a.angleTo(b) * crown.radius;
   for (const s of crown.structures) {
-    if (arc(s.u, pole) < 48) {
+    if (arc(s.u, pole) < 62) {
       s.alive = false;
       crown.group.remove(s.mesh);
     }
@@ -84,6 +84,7 @@ export function createWorld() {
     new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.25, blending: THREE.AdditiveBlending, depthWrite: false }));
   crown.group.add(line);
   const master = addMaster(crown, pole);
+  addMasterFort(crown, master, angle * crown.radius);
   crown.ring = { axis: pole, angle, beacons: links.map((l, i) => addBeacon(crown, spots[i], l, master)), master, line, armed: false, cleared: false };
 
   // Mire is hollow. A hatch on the surface (see populate) seals a hole through the shell; under
