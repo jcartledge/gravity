@@ -2603,7 +2603,11 @@ export class Game {
     const lerp = THREE.MathUtils.lerp;
     const S = C.surface, T = C.transit, w = this.camBlend;
     const back = lerp(S.back, T.back, w), up = lerp(S.up, T.up, w);
-    const lookAhead = lerp(S.lookAhead, T.lookAhead, w), lookDown = lerp(S.lookDown, T.lookDown, w);
+    // Surface aim from the actual vertical view, so landscape screens (narrower) don't push the ship off the bottom.
+    const halfV = THREE.MathUtils.degToRad(portraitFov(C.fov, this.camera.aspect)) / 2;
+    const aimDown = Math.max(0.05, Math.atan2(S.up + S.lookDown, S.back) - S.shipFrame * halfV);
+    const surfLook = (S.up + S.lookDown) / Math.tan(aimDown) - S.back;
+    const lookAhead = lerp(surfLook, T.lookAhead, w), lookDown = lerp(S.lookDown, T.lookDown, w);
     // Top-down: only on a surface (transits keep the chase cam), eased in and out.
     this.topBlend += ((this.topDown && this.mode === 'surface' && this.phase !== 'flip' ? 1 : 0) - this.topBlend) * damp(3, dt);
     const tb = THREE.MathUtils.smootherstep(this.topBlend, 0, 1);
