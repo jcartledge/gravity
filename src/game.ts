@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { Body, CoreFight, Hole, SocketRing } from './body';
 import { Strikes, type Strike } from './strikes';
+import { Audio, type Pos } from './audio';
+import { setupSoundPanel } from './soundpanel';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -110,6 +112,7 @@ const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
 const tmp3 = new THREE.Vector3();
 const tmpC = new THREE.Color();
+const tmpA = new THREE.Vector3();
 const WHITE_C = new THREE.Color(0xffffff);
 
 export class Game {
@@ -188,6 +191,11 @@ export class Game {
   private fight: CoreFight | null = null;
   private phase: 'off' | 'anchors' | 'flip' | 'core' | 'dying' = 'off';
   private strikes = new Strikes(this.scene);
+  readonly audio = new Audio();
+  /** Quick kills in a row pitch up: count, and when the last landed. */
+  private combo = 0;
+  private comboAt = 0;
+  private gateStreak = 0;
   private strikeCd = 0;
   /** The turn-over onto the core: seconds in, and the distance from the centre it started at. */
   private flipT = 0;
@@ -246,8 +254,18 @@ export class Game {
     this.field = new EnemyField(this.scene, this.particles, {
       score: (n) => { this.score += n; },
       hurt: () => this.hurt(),
-      killed: (kind, at) => this.drop(kind, at),
+      killed: (kind, at) => {
+        this.drop(kind, at);
+        const now = performance.now();
+        this.combo = now - this.comboAt < 700 ? this.combo + 1 : 0;
+        this.comboAt = now;
+        this.audio.kill(kind.startsWith('splitter') && kind !== 'splitter' ? 0.1 : kind === 'spinner' || kind === 'splitter' || kind === 'minelayer' ? 0.35 : 0.15, this.combo, this.at(at));
+      },
+      fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 0.6)),
+      struck: (at) => this.audio.tick(this.at(at)),
     });
+    this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
+    setupSoundPanel(this.audio);
     this.field.enter(this.current, this.current.roster, this.playerView);
     this.pickups = new Pickups(this.scene, this.particles);
     this.structs = new StructureSystem(this.particles, {
@@ -527,6 +545,7 @@ export class Game {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
       this.bombSys.drop(this.pos, bombVel);
+      this.audio.bombDrop();
     }
     this.bombSys.showMarker(this.bombs > 0);
     if (this.bombs > 0) this.bombSys.predict(b, this.pos, bombVel, (p) => !!this.structs.inside(b, p));
@@ -889,6 +908,7 @@ export class Game {
       this.blasts.pillar(g, up, c, 50, 1, 0.6);
       this.particles.burst(crown.worldPos(s.u, 6, new THREE.Vector3()), c, 50, 10, 0.6);
       this.addRumble(0.3);
+      this.audio.swell(220 * Math.pow(2, ring.beacons.indexOf(s) / 12));
     }
     if (ring.armed || !ring.beacons.every((x) => x.live)) return;
     ring.armed = true;
@@ -907,6 +927,8 @@ export class Game {
     this.blasts.pillar(g, up, 0xffffff, 120, 2, 1);
     this.particles.burst(crown.worldPos(m.u, 8, new THREE.Vector3()), m.base, 160, 20, 1);
     this.hud.flash('#ff4a6a', 0.25, 0.8);
+    this.audio.shatter();
+    this.audio.swell(110, 2.5);
     this.addRumble(1);
     this.addShake(0.6);
     this.bloomBoost = Math.max(this.bloomBoost, 0.5);
@@ -981,9 +1003,17 @@ export class Game {
     this.hud.flash('#ffffff', 0.7, 1.2);
     this.bloomBoost = 0.8;
     this.hud.message('STAGE CLEAR', 9);
+    this.audio.bigBoom({}, [261.6, 329.6, 392, 493.9]);
   }
 
   // ---------------------------------------------------------------- the fight inside Kettle
+
+  /** Stereo position and distance level of a world point, for a sound. `k` scales the level. */
+  private at(p: THREE.Vector3, k = 1): Pos {
+    const v = tmpA.copy(p).applyMatrix4(this.camera.matrixWorldInverse);
+    const d = v.length();
+    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.8, gain: k / (1 + Math.max(0, d - 15) / 35) };
+  }
 
   /** A face broken on the way in: a ripple across it, sparks, a kick of FOV. */
   private punch(body: Body, c: THREE.Color, big: boolean) {
@@ -998,6 +1028,7 @@ export class Game {
     this.fovKick = big ? 16 : 10;
     this.addShake(big ? 0.6 : 0.4);
     this.bloomBoost = Math.max(this.bloomBoost, big ? 0.3 : 0.2);
+    this.audio.punch(big);
   }
 
   /** Out of the slide onto the chamber wall: the anchors hold the core, the core holds the line. */
@@ -1058,6 +1089,7 @@ export class Game {
         const u = ahead(lead * k);
         this.strikes.add(b, u, src(u), T + (k - 1) * 0.4, 5.5, hot);
       }
+      this.audio.strikeCharge(T, this.at(b.worldPos(ahead(lead), 0, new THREE.Vector3())));
     }
     this.strikes.update(dt, (s) => this.strikeLands(s));
   }
@@ -1076,6 +1108,7 @@ export class Game {
     this.particles.burst(g, c, 60, 18, 0.7);
     const near = this.pos.distanceTo(g);
     this.addShake(Math.max(0, 0.6 - near / 120));
+    this.audio.strikeLand(this.at(g, 1.3));
     if (b !== this.current || this.mode !== 'surface') return;
     // A column: height doesn't save you, only getting out from under it.
     if (this.u.angleTo(s.u) * b.radius < s.r && this.invuln <= 0) this.hurt();
@@ -1132,6 +1165,7 @@ export class Game {
     this.pickups.clear();
     this.hud.pointers([]);
     this.invuln = Math.max(this.invuln, 99);
+    this.audio.riser(Game.FLIP);
   }
 
   private static readonly FLIP = 4.5;
@@ -1216,6 +1250,7 @@ export class Game {
         this.blasts.pillar(p, n, i % 3 ? c : 0xffffff, 80, 3, 1);
         this.blasts.ring(p, n, c, 16, 0.8);
         this.particles.burst(p, c, 80, 24, 1);
+        this.audio.kill(1, i, this.at(p, 1.5));
         this.addShake(0.4);
         this.addRumble(0.5);
       } });
@@ -1300,6 +1335,7 @@ export class Game {
     this.particles.burst(at, new THREE.Color(0xffffff), 40, 12, 0.4);
     this.addShake(0.45);
     this.bloomBoost = Math.max(this.bloomBoost, 0.5);
+    this.audio.bombBoom(this.at(at));
     this.structs.blast(this.current, at, R);
     this.field.blast(at, R * 1.4);
   }
@@ -1351,6 +1387,7 @@ export class Game {
   /** Shield struck: a ripple on the dome where it hit, brighter and wider for bombs. */
   private shieldRippleAt = 0;
   private onShieldHit(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number) {
+    this.audio.shield(k, this.at(at));
     const c = key.base.getHex();
     const now = performance.now();
     if (k >= 1) {
@@ -1369,6 +1406,7 @@ export class Game {
   private onShieldDown(key: Structure) {
     const b = this.current;
     const at = b.worldPos(key.u, key.height * 0.5, new THREE.Vector3());
+    this.audio.shatter(this.at(at));
     const c = key.base;
     this.blasts.shell(at, c, key.height * 1.6, 0.6);
     this.blasts.ring(b.worldPos(key.u, 0.2, new THREE.Vector3()), key.u, c, 30, 0.8);
@@ -1379,6 +1417,9 @@ export class Game {
 
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
     this.structureBlast(s, at);
+    const big = s.kind === 'key' || s.kind === 'master' || s.kind === 'anchor' || s.kind === 'vent';
+    if (big) this.audio.bigBoom(this.at(at, 1.5), s.kind === 'key' ? [220, 261.6, 329.6, 392] : [146.8, 174.6, 220, 261.6]);
+    else if (s.kind !== 'pylon') this.audio.kill(s.kind === 'flak' || s.kind === 'cache' ? 0.6 : 0.45, 0, this.at(at));
     if (s.kind === 'turret' || s.kind === 'flak') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
@@ -1496,6 +1537,7 @@ export class Game {
       this.fovKick = big ? 16 : 10;
       this.addShake(big ? 0.6 : 0.4);
       this.bloomBoost = Math.max(this.bloomBoost, big ? 0.3 : 0.2);
+      this.audio.punch(big);
     };
     if (dIn >= 0) events.push({ at: dIn, fn: punch(from, false) });
     if (dOut >= 0) events.push({ at: dOut, fn: punch(to, true) });
@@ -1635,6 +1677,8 @@ export class Game {
     const kettle = by('Kettle');
     const into = this.fight!.chamber;
     this.leaveSurface(into);
+    this.audio.launch();
+    this.gateStreak = 0;
     const c = new THREE.Color(0xffffff);
     this.blasts.flash(this.pos, 0xffffff, 24, 0.7);
     this.blasts.shell(this.pos, 0xffffff, 14, 0.7);
@@ -1725,6 +1769,8 @@ export class Game {
 
   private startTransit(target: Body) {
     const T = CFG.transfer;
+    this.audio.launch();
+    this.gateStreak = 0;
     this.leaveSurface(target);
     // Burn: a flash and shockwave left behind as the ship slingshots off.
     this.blasts.flash(this.pos, target.color, 16, 0.5);
@@ -1867,10 +1913,12 @@ export class Game {
       if (!ring.passed && tr.dist >= ring.dist) {
         ring.passed = true;
         if (this.pos.distanceTo(ring.pos) < ring.radius) {
+          this.audio.gate(this.gateStreak++);
           this.score += 250;
           this.particles.burst(ring.pos, COL.ring, 50, 10);
           this.hud.message('gate +250', 0.6);
         } else {
+          this.gateStreak = 0;
           ring.mesh.visible = false;
         }
       }
@@ -2052,9 +2100,12 @@ export class Game {
       this.hud.hit(`#${c.getHexString()}`, 0.45);
       this.addShake(0.6);
       this.hud.message(`lost ${lost}`, 0.9);
+      this.audio.hurt(false);
       return;
     }
     this.hull -= 1;
+    if (this.hull > 0) this.audio.hurt(true);
+    else this.audio.shipLost(this.lives <= 1);
     if (this.hull > 0) {
       // Hull hit: red edge flash, hit-stop, hard shake, sparks and hull shards off the ship.
       this.hud.hit('#ff2040', 0.85, true);
@@ -2229,6 +2280,7 @@ export class Game {
   }
 
   private collect(kind: PickupKind) {
+    this.audio.pickup(kind);
     if (kind === 'bomb') {
       const n = Math.max(1, this.supplyAmount);
       this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
@@ -2285,6 +2337,7 @@ export class Game {
     };
     if (this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
+      this.audio.shot(this.loadout.stack[this.loadout.stack.length - 1] ?? null);
       shot(-1, 0);
       shot(1, 0);
       for (let k = 1; k <= L.level('spread'); k++) {
@@ -2297,6 +2350,7 @@ export class Game {
       this.seekCd = P.seekInterval / seek;
       this.seekSide = -this.seekSide;
       shot(this.seekSide * 1.2, this.seekSide * -0.5, true); // missiles kick outward, then home
+      this.audio.missile({ pan: this.seekSide * 0.4 });
     }
   }
 
@@ -2313,6 +2367,7 @@ export class Game {
     };
     if (this.fireCd <= 0) {
       this.fireCd = S.fireInterval;
+      this.audio.shot(this.loadout.stack[this.loadout.stack.length - 1] ?? null);
       shot(-1, 0);
       shot(1, 0);
       for (let k = 1; k <= L.level('spread'); k++) {
@@ -2325,6 +2380,7 @@ export class Game {
       this.seekCd = P.seekInterval / seek;
       this.seekSide = -this.seekSide;
       shot(this.seekSide * 1.2, this.seekSide * -0.15, true);
+      this.audio.missile({ pan: this.seekSide * 0.4 });
     }
   }
 

@@ -23,6 +23,12 @@ export interface EnemyEvents {
   score(points: number, at: THREE.Vector3): void;
   hurt(): void;
   killed(kind: KindName, at: THREE.Vector3): void;
+  /** Something fired at you (for sound): where from, and whether it's a bursting orb. */
+  fired?(at: THREE.Vector3, orb: boolean): void;
+  /** An orb burst into its ring. */
+  burst?(at: THREE.Vector3): void;
+  /** A shot of yours landed without killing. */
+  struck?(at: THREE.Vector3): void;
 }
 
 interface Enemy {
@@ -310,6 +316,7 @@ class EnemyBullets {
   list: EBullet[] = [];
   private nextOrb = 1;
   private pending: EBullet[] = [];
+  onBurst: ((at: THREE.Vector3) => void) | null = null;
   private pool: EBullet[] = [];
   private dummy = new THREE.Object3D();
   private q = new THREE.Quaternion();
@@ -389,6 +396,7 @@ class EnemyBullets {
     }
     for (const b of pending) {
       particles.burst(b.pos, ORB_COLOR, 24, 10, 0.4);
+      this.onBurst?.(b.pos);
       const n = b.burst!.n;
       const a0 = Math.random() * TAU;
       for (let k = 0; k < n; k++) {
@@ -578,7 +586,10 @@ export class EnemyField {
     e.hp -= n;
     e.flash = 0.06;
     if (e.hp <= 0) this.kill(i, true);
-    else this.particles.burst(at, e.base, 4, 6, 0.3);
+    else {
+      this.particles.burst(at, e.base, 4, 6, 0.3);
+      this.events.struck?.(at);
+    }
   }
 
   // ---- helpers used by kinds
@@ -624,11 +635,13 @@ export class EnemyField {
 
   fire(e: Enemy, dir: THREE.Vector3, o: FireOpts) {
     this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, o);
+    this.events.fired?.(e.pos, !!o.burst);
   }
 
   /** Fire on behalf of something that isn't an enemy (ground turrets). Owner ids < 0 by convention. */
   fireFrom(owner: number, u: THREE.Vector3, dir: THREE.Vector3, alt: number, o: FireOpts) {
     this.bullets.spawn(owner, u, dir, alt, this.player.alt, o);
+    if (this.body) this.events.fired?.(this.body.worldPos(u, alt, v1), !!o.burst);
   }
 
   /** Bullet cancel: an owner's bullets in flight turn into points. */

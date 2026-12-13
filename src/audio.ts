@@ -1,0 +1,474 @@
+/**
+ * Sound: everything is synthesised live (Web Audio), nothing is loaded. Two channels, effects and music,
+ * each with its own level and on/off (kept between visits), into a shared reverb and a limiter.
+ *
+ * Effects are short, chunky shapes: square and noise, pitch drops, a bit-crusher for grit, a sub thump
+ * under anything big. Each call takes `pan` (-1..1) and `gain` (0..1, distance) from the game.
+ */
+
+export interface Pos {
+  pan?: number;
+  gain?: number;
+}
+
+type Wave = OscillatorType;
+
+const KEY = 'gravity.audio';
+
+export class Audio {
+  ctx: AudioContext | null = null;
+  private master!: GainNode;
+  sfx!: GainNode;
+  music!: GainNode;
+  /** Sends into the shared reverb and echo (music uses them too). */
+  verb!: GainNode;
+  echo!: GainNode;
+  private noiseBuf!: AudioBuffer;
+  private crushCurves = new Map<number, Float32Array<ArrayBuffer>>();
+  private voices = 0;
+  private last = new Map<string, number>();
+  /** Fires once the context is running (after the first tap). */
+  onStart: (() => void) | null = null;
+
+  settings = { sfxOn: true, musicOn: true, sfxVol: 0.8, musicVol: 0.6 };
+
+  constructor() {
+    try {
+      Object.assign(this.settings, JSON.parse(localStorage.getItem(KEY) ?? '{}'));
+    } catch { /* first visit */ }
+    // Browsers only allow sound after a gesture: start (or resume) on the first one.
+    const go = () => this.start();
+    for (const ev of ['pointerdown', 'touchend', 'keydown', 'click']) addEventListener(ev, go, { capture: true });
+    document.addEventListener('visibilitychange', () => {
+      if (!this.ctx) return;
+      if (document.hidden) void this.ctx.suspend();
+      else void this.ctx.resume();
+    });
+  }
+
+  private start() {
+    if (this.ctx) {
+      if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume();
+      return;
+    }
+    // iOS: play through the ringer switch, like a game should.
+    const nav = navigator as Navigator & { audioSession?: { type: string } };
+    if (nav.audioSession) nav.audioSession.type = 'playback';
+    const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -6;
+    limiter.knee.value = 4;
+    limiter.ratio.value = 12;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.2;
+    this.master = ctx.createGain();
+    this.master.gain.value = 0.9;
+    this.master.connect(limiter).connect(ctx.destination);
+    this.sfx = ctx.createGain();
+    this.music = ctx.createGain();
+    this.sfx.connect(this.master);
+    this.music.connect(this.master);
+
+    // Reverb: a generated tail (decaying stereo noise), darkened.
+    const verb = ctx.createConvolver();
+    const len = Math.floor(ctx.sampleRate * 2.4);
+    const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 3;
+    }
+    verb.buffer = ir;
+    const dark = ctx.createBiquadFilter();
+    dark.type = 'lowpass';
+    dark.frequency.value = 5000;
+    this.verb = ctx.createGain();
+    this.verb.connect(verb).connect(dark).connect(this.master);
+    // Echo: dotted-eighth-ish, filtered feedback.
+    const delay = ctx.createDelay(2);
+    delay.delayTime.value = 0.33;
+    const fb = ctx.createGain();
+    fb.gain.value = 0.38;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'bandpass';
+    tone.frequency.value = 1400;
+    tone.Q.value = 0.6;
+    this.echo = ctx.createGain();
+    this.echo.connect(delay).connect(tone).connect(fb).connect(delay);
+    tone.connect(this.master);
+
+    this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
+    const nd = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    this.apply();
+    this.onStart?.();
+  }
+
+  /** Push the settings to the mix, and save them. */
+  apply() {
+    localStorage.setItem(KEY, JSON.stringify(this.settings));
+    if (!this.ctx) return;
+    const s = this.settings;
+    const t = this.ctx.currentTime;
+    this.sfx.gain.setTargetAtTime(s.sfxOn ? s.sfxVol : 0, t, 0.03);
+    this.music.gain.setTargetAtTime(s.musicOn ? s.musicVol * 0.8 : 0, t, 0.08);
+  }
+
+  get running() {
+    return !!this.ctx && this.ctx.state === 'running';
+  }
+
+  // ---------------------------------------------------------------- building blocks
+
+  /**
+   * Bit-crusher curve: amplitude in `steps` levels, spaced on a square-root scale so loud hits are coarse
+   * and gritty while quiet tails still have levels to fall through (plain linear steps gate them to silence).
+   */
+  private crush(steps: number) {
+    let c = this.crushCurves.get(steps);
+    if (!c) {
+      c = new Float32Array(1024);
+      for (let i = 0; i < 1024; i++) {
+        const x = (i / 1023) * 2 - 1;
+        const q = Math.round(Math.sqrt(Math.abs(x)) * steps) / steps;
+        c[i] = Math.sign(x) * q * q;
+      }
+      this.crushCurves.set(steps, c);
+    }
+    return c;
+  }
+
+  /** Rate-limit a sound by name. */
+  private ok(name: string, gap: number, prio = 0) {
+    if (!this.running || !this.settings.sfxOn) return false;
+    // Busy: drop the small stuff first.
+    if (this.voices > 40 - prio * 12) return false;
+    const now = this.ctx!.currentTime;
+    if (now - (this.last.get(name) ?? -1) < gap) return false;
+    this.last.set(name, now);
+    return true;
+  }
+
+  /** Output chain for one voice: gain envelope → [crush] → pan → sfx (+ sends). */
+  private out(p: Pos, opts: { crush?: number; verb?: number; echo?: number } = {}) {
+    const ctx = this.ctx!;
+    const g = ctx.createGain();
+    let node: AudioNode = g;
+    if (opts.crush) {
+      const ws = ctx.createWaveShaper();
+      ws.curve = this.crush(opts.crush);
+      node = node.connect(ws);
+    }
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = Math.max(-1, Math.min(1, p.pan ?? 0));
+    node.connect(pan);
+    const lvl = ctx.createGain();
+    lvl.gain.value = p.gain ?? 1;
+    pan.connect(lvl).connect(this.sfx);
+    if (opts.verb) {
+      const s = ctx.createGain();
+      s.gain.value = opts.verb;
+      lvl.connect(s).connect(this.verb);
+    }
+    if (opts.echo) {
+      const s = ctx.createGain();
+      s.gain.value = opts.echo;
+      lvl.connect(s).connect(this.echo);
+    }
+    return g;
+  }
+
+  private track(src: AudioScheduledSourceNode, end: number) {
+    this.voices++;
+    src.onended = () => this.voices--;
+    src.stop(end);
+  }
+
+  /**
+   * Pluck: quick attack, then an exponential fall to -40 dB over `dur` (so the tail is actually heard),
+   * and a short fade to silence so it doesn't click.
+   */
+  private env(g: AudioParam, t: number, a: number, dur: number, vol: number) {
+    g.setValueAtTime(0.0001, t);
+    g.exponentialRampToValueAtTime(vol, t + a);
+    g.exponentialRampToValueAtTime(vol * 0.01, t + a + dur);
+    g.linearRampToValueAtTime(0, t + a + dur + 0.03);
+  }
+
+  /** An oscillator with a pitch sweep and a plucked (attack, exponential decay) envelope. */
+  private tone(dest: AudioNode, o: { wave: Wave; f0: number; f1?: number; t?: number; dur: number; vol: number; attack?: number; sweep?: number; detune?: number }) {
+    const ctx = this.ctx!;
+    const t = o.t ?? ctx.currentTime;
+    const osc = ctx.createOscillator();
+    osc.type = o.wave;
+    osc.frequency.setValueAtTime(o.f0, t);
+    if (o.f1) osc.frequency.exponentialRampToValueAtTime(Math.max(1, o.f1), t + (o.sweep ?? o.dur));
+    if (o.detune) osc.detune.value = o.detune;
+    const env = ctx.createGain();
+    const a = o.attack ?? 0.002;
+    this.env(env.gain, t, a, o.dur, o.vol);
+    osc.connect(env).connect(dest);
+    osc.start(t);
+    this.track(osc, t + a + o.dur + 0.06);
+    return osc;
+  }
+
+  /** Filtered noise with a cutoff sweep. */
+  private noise(dest: AudioNode, o: { type: BiquadFilterType; f0: number; f1?: number; q?: number; t?: number; dur: number; vol: number; attack?: number }) {
+    const ctx = this.ctx!;
+    const t = o.t ?? ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    const f = ctx.createBiquadFilter();
+    f.type = o.type;
+    f.frequency.setValueAtTime(o.f0, t);
+    if (o.f1) f.frequency.exponentialRampToValueAtTime(o.f1, t + o.dur);
+    f.Q.value = o.q ?? 0.8;
+    const env = ctx.createGain();
+    const a = o.attack ?? 0.002;
+    this.env(env.gain, t, a, o.dur, o.vol);
+    src.connect(f).connect(env).connect(dest);
+    src.start(t, Math.random() * 0.5);
+    this.track(src, t + a + o.dur + 0.06);
+  }
+
+  /** Two-operator FM ping: metallic, glassy. */
+  private fm(dest: AudioNode, o: { f: number; ratio: number; index: number; dur: number; vol: number; t?: number }) {
+    const ctx = this.ctx!;
+    const t = o.t ?? ctx.currentTime;
+    const car = ctx.createOscillator();
+    const mod = ctx.createOscillator();
+    const mg = ctx.createGain();
+    car.frequency.value = o.f;
+    mod.frequency.value = o.f * o.ratio;
+    mg.gain.setValueAtTime(o.f * o.index, t);
+    mg.gain.exponentialRampToValueAtTime(1, t + o.dur);
+    mod.connect(mg).connect(car.frequency);
+    const env = ctx.createGain();
+    this.env(env.gain, t, 0.002, o.dur, o.vol);
+    car.connect(env).connect(dest);
+    car.start(t);
+    mod.start(t);
+    this.track(car, t + o.dur + 0.06);
+    mod.stop(t + o.dur + 0.06);
+  }
+
+  // ---------------------------------------------------------------- effects
+
+  /** Your guns. The newest weapon type colours the sound. */
+  shot(mod: string | null, p: Pos = {}) {
+    if (!this.ok('shot', 0.07)) return;
+    const d = this.out(p);
+    if (mod === 'pierce') this.tone(d, { wave: 'sawtooth', f0: 2600, f1: 900, dur: 0.045, vol: 0.05 });
+    else if (mod === 'blast') {
+      this.tone(d, { wave: 'triangle', f0: 320, f1: 70, dur: 0.08, vol: 0.14 });
+      this.noise(d, { type: 'lowpass', f0: 1200, f1: 200, dur: 0.05, vol: 0.05 });
+    } else if (mod === 'spread') {
+      this.tone(d, { wave: 'square', f0: 1300, f1: 420, dur: 0.05, vol: 0.035, detune: -18 });
+      this.tone(d, { wave: 'square', f0: 1300, f1: 420, dur: 0.05, vol: 0.035, detune: 18 });
+    } else this.tone(d, { wave: 'square', f0: 1500, f1: 480, dur: 0.045, vol: 0.045 });
+  }
+
+  /** Homing missile away: a rising chirp. */
+  missile(p: Pos = {}) {
+    if (!this.ok('missile', 0.1)) return;
+    const d = this.out(p, { echo: 0.15 });
+    this.tone(d, { wave: 'sine', f0: 500, f1: 1900, dur: 0.12, vol: 0.08 });
+  }
+
+  /** A shot landing on something that doesn't die yet. */
+  tick(p: Pos = {}) {
+    if (!this.ok('tick', 0.05)) return;
+    const d = this.out(p, { crush: 6 });
+    this.noise(d, { type: 'highpass', f0: 3000, dur: 0.025, vol: 0.12 });
+    this.tone(d, { wave: 'square', f0: 900, f1: 600, dur: 0.02, vol: 0.04 });
+  }
+
+  /** Something blown up. `size` 0..1 (small enemy .. big structure); `combo` pitches quick chains up. */
+  kill(size: number, combo: number, p: Pos = {}) {
+    if (!this.ok('kill', 0.03, 1)) return;
+    const d = this.out(p, { crush: 8, verb: 0.12 + size * 0.2 });
+    const step = Math.pow(2, Math.min(combo, 12) / 12);
+    const dur = 0.18 + size * 0.5;
+    this.noise(d, { type: 'lowpass', f0: 5000 - size * 2500, f1: 180, dur, vol: 0.35 + size * 0.25 });
+    this.tone(d, { wave: 'square', f0: (320 - size * 180) * step, f1: 40, dur: dur * 0.8, vol: 0.12 });
+    if (size > 0.3) this.tone(d, { wave: 'sine', f0: 110, f1: 32, dur: 0.3 + size * 0.5, vol: 0.5 * size });
+  }
+
+  /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
+  bigBoom(p: Pos = {}, chord: number[] = [220, 261.6, 329.6]) {
+    if (!this.ok('bigboom', 0.2, 2)) return;
+    const d = this.out(p, { crush: 10, verb: 0.5 });
+    this.noise(d, { type: 'lowpass', f0: 3500, f1: 90, dur: 1.6, vol: 0.55 });
+    this.tone(d, { wave: 'sine', f0: 90, f1: 25, dur: 1.4, vol: 0.8 });
+    this.tone(d, { wave: 'square', f0: 180, f1: 30, dur: 0.6, vol: 0.12 });
+    const s = this.out({ pan: p.pan, gain: p.gain }, { verb: 0.7, echo: 0.3 });
+    const t = this.ctx!.currentTime + 0.12;
+    for (const f of chord) {
+      this.tone(s, { wave: 'sawtooth', f0: f, t, dur: 1.6, vol: 0.05, attack: 0.01, detune: 7 });
+      this.tone(s, { wave: 'sawtooth', f0: f, t, dur: 1.6, vol: 0.05, attack: 0.01, detune: -7 });
+    }
+  }
+
+  /** Shots off a shield: a glassy ping. `k` 1 for a bomb. */
+  shield(k: number, p: Pos = {}) {
+    if (!this.ok('shield', k >= 1 ? 0.05 : 0.09)) return;
+    const d = this.out(p, { verb: 0.25 });
+    this.fm(d, { f: 1800 + Math.random() * 300, ratio: 1.41, index: 2 + k * 3, dur: 0.12 + k * 0.4, vol: 0.06 + k * 0.12 });
+    if (k >= 1) this.tone(d, { wave: 'sine', f0: 140, f1: 50, dur: 0.3, vol: 0.4 });
+  }
+
+  /** A shield gone: falling glass. */
+  shatter(p: Pos = {}) {
+    if (!this.ok('shatter', 0.2, 1)) return;
+    const d = this.out(p, { verb: 0.5 });
+    this.noise(d, { type: 'highpass', f0: 4000, f1: 1500, dur: 0.6, vol: 0.2 });
+    const t = this.ctx!.currentTime;
+    for (let i = 0; i < 7; i++) this.fm(d, { f: 3200 - i * 330 + Math.random() * 200, ratio: 1.41, index: 1.5, dur: 0.25, vol: 0.06, t: t + i * 0.045 });
+  }
+
+  /** Enemy fire: soft falling tone (orbs warble lower). */
+  enemyShot(orb: boolean, p: Pos = {}) {
+    if (!this.ok(orb ? 'orb' : 'eshot', orb ? 0.15 : 0.07)) return;
+    const d = this.out(p);
+    if (orb) {
+      const o = this.tone(d, { wave: 'triangle', f0: 420, f1: 260, dur: 0.3, vol: 0.12 });
+      const lfo = this.ctx!.createOscillator();
+      const lg = this.ctx!.createGain();
+      lfo.frequency.value = 22;
+      lg.gain.value = 40;
+      lfo.connect(lg).connect(o.frequency);
+      lfo.start();
+      lfo.stop(this.ctx!.currentTime + 0.4);
+    } else this.tone(d, { wave: 'sine', f0: 1100, f1: 520, dur: 0.09, vol: 0.07 });
+  }
+
+  /** An orb bursting into its ring. */
+  orbBurst(p: Pos = {}) {
+    if (!this.ok('burst', 0.08)) return;
+    const d = this.out(p, { crush: 7, verb: 0.2 });
+    this.noise(d, { type: 'bandpass', f0: 2400, f1: 600, q: 3, dur: 0.18, vol: 0.25 });
+    this.fm(d, { f: 900, ratio: 2.7, index: 3, dur: 0.25, vol: 0.06 });
+  }
+
+  /** Bomb away: a falling whistle. */
+  bombDrop(p: Pos = {}) {
+    if (!this.ok('bombdrop', 0.1)) return;
+    const d = this.out(p, { echo: 0.2 });
+    this.tone(d, { wave: 'sine', f0: 1700, f1: 380, dur: 0.45, vol: 0.06, attack: 0.02 });
+  }
+
+  bombBoom(p: Pos = {}) {
+    if (!this.ok('bomb', 0.05, 1)) return;
+    const d = this.out(p, { crush: 9, verb: 0.3 });
+    this.tone(d, { wave: 'sine', f0: 95, f1: 28, dur: 0.6, vol: 0.85 });
+    this.noise(d, { type: 'lowpass', f0: 2600, f1: 120, dur: 0.5, vol: 0.45 });
+    this.tone(d, { wave: 'square', f0: 220, f1: 45, dur: 0.18, vol: 0.12 });
+  }
+
+  /** Powerup collected: a quick rising arpeggio, its shape per kind. */
+  pickup(kind: string) {
+    if (!this.ok('pickup', 0.05, 1)) return;
+    const d = this.out({}, { echo: 0.25, verb: 0.15 });
+    const shapes: Record<string, [number, number[], Wave]> = {
+      spread: [523.3, [0, 4, 7, 12], 'square'],
+      pierce: [659.3, [0, 7, 12, 19], 'sawtooth'],
+      blast: [392, [0, 3, 7, 10], 'square'],
+      seek: [587.3, [0, 5, 7, 12], 'triangle'],
+      hull: [440, [0, 7, 12, 16], 'triangle'],
+      bomb: [329.6, [0, 12, 0, 12], 'square'],
+    };
+    const [root, steps, wave] = shapes[kind] ?? [523.3, [0, 4, 7, 12], 'square'];
+    const t = this.ctx!.currentTime;
+    steps.forEach((s, i) => this.tone(d, { wave, f0: root * Math.pow(2, s / 12), t: t + i * 0.045, dur: 0.1, vol: 0.1 }));
+  }
+
+  /** Hit: a powerup level stripped (light) or hull (harsh). */
+  hurt(hull: boolean) {
+    if (!this.ok('hurt', 0.15, 2)) return;
+    const d = this.out({}, { crush: hull ? 4 : 8 });
+    if (hull) {
+      this.tone(d, { wave: 'sawtooth', f0: 160, f1: 60, dur: 0.35, vol: 0.3 });
+      this.tone(d, { wave: 'square', f0: 113, f1: 45, dur: 0.35, vol: 0.2 });
+      this.noise(d, { type: 'bandpass', f0: 900, f1: 300, q: 1.5, dur: 0.3, vol: 0.4 });
+    } else {
+      this.tone(d, { wave: 'square', f0: 700, f1: 180, dur: 0.18, vol: 0.12 });
+      this.noise(d, { type: 'highpass', f0: 2000, dur: 0.1, vol: 0.15 });
+    }
+  }
+
+  /** A ship lost (or the last one). */
+  shipLost(final: boolean) {
+    if (!this.ok('lost', 0.5, 2)) return;
+    const d = this.out({}, { crush: 5, verb: 0.5 });
+    this.noise(d, { type: 'lowpass', f0: 4000, f1: 60, dur: final ? 2.5 : 1.4, vol: 0.6 });
+    this.tone(d, { wave: 'square', f0: 440, f1: 30, dur: final ? 2.2 : 1.2, vol: 0.18, sweep: final ? 2.2 : 1.2 });
+    this.tone(d, { wave: 'sine', f0: 80, f1: 20, dur: 1.5, vol: 0.7 });
+  }
+
+  /** Ring gate passed: a chime that climbs with the streak. */
+  gate(streak: number) {
+    if (!this.ok('gate', 0.05)) return;
+    const d = this.out({}, { verb: 0.3, echo: 0.3 });
+    const f = 880 * Math.pow(2, ([0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24][Math.min(streak, 10)]) / 12);
+    this.tone(d, { wave: 'triangle', f0: f, dur: 0.25, vol: 0.1 });
+    this.tone(d, { wave: 'sine', f0: f * 2, dur: 0.15, vol: 0.04 });
+  }
+
+  /** Launch: whoosh and a sub drop. */
+  launch() {
+    if (!this.ok('launch', 0.5, 2)) return;
+    const d = this.out({}, { verb: 0.4 });
+    this.noise(d, { type: 'bandpass', f0: 300, f1: 5000, q: 1.2, dur: 0.9, vol: 0.4, attack: 0.25 });
+    this.tone(d, { wave: 'sine', f0: 120, f1: 30, dur: 1, vol: 0.7 });
+  }
+
+  /** Breaking through a shell face. */
+  punch(big: boolean) {
+    if (!this.ok('punch', 0.2, 2)) return;
+    const d = this.out({}, { crush: 9, verb: 0.5 });
+    this.noise(d, { type: 'highpass', f0: 5000, f1: 1200, dur: big ? 0.8 : 0.5, vol: 0.35 });
+    this.tone(d, { wave: 'sine', f0: 110, f1: 30, dur: 0.6, vol: big ? 0.7 : 0.4 });
+    const t = this.ctx!.currentTime;
+    for (let i = 0; i < 5; i++) this.fm(d, { f: 2600 + Math.random() * 1500, ratio: 1.41, index: 1.5, dur: 0.3, vol: 0.05, t: t + i * 0.05 });
+  }
+
+  /** A beacon lighting / something powering up: a held tone that swells. */
+  swell(f: number, dur = 1.2) {
+    if (!this.ok('swell', 0.1, 1)) return;
+    const d = this.out({}, { verb: 0.6, echo: 0.3 });
+    this.tone(d, { wave: 'sawtooth', f0: f, dur, vol: 0.05, attack: 0.3, detune: 8 });
+    this.tone(d, { wave: 'sawtooth', f0: f * 1.5, dur, vol: 0.04, attack: 0.3, detune: -8 });
+  }
+
+  /** A strike being called down: a whine that climbs over `T` seconds, then the crack. */
+  strikeCharge(T: number, p: Pos = {}) {
+    if (!this.ok('scharge', 0.3)) return;
+    const d = this.out(p, { echo: 0.15 });
+    this.tone(d, { wave: 'sawtooth', f0: 220, f1: 1760, dur: 0.3, sweep: T, vol: 0.12, attack: T });
+    this.tone(d, { wave: 'square', f0: 110, f1: 880, dur: 0.3, sweep: T, vol: 0.06, attack: T });
+  }
+
+  strikeLand(p: Pos = {}) {
+    if (!this.ok('sland', 0.06, 1)) return;
+    const d = this.out(p, { crush: 6, verb: 0.35 });
+    this.noise(d, { type: 'highpass', f0: 6000, f1: 800, dur: 0.25, vol: 0.4 });
+    this.tone(d, { wave: 'sawtooth', f0: 1400, f1: 60, dur: 0.3, vol: 0.15, sweep: 0.12 });
+    this.tone(d, { wave: 'sine', f0: 80, f1: 25, dur: 0.5, vol: 0.7 });
+  }
+
+  /** A long riser (the core swelling). */
+  riser(dur: number) {
+    if (!this.ok('riser', 1, 2)) return;
+    const d = this.out({}, { verb: 0.5 });
+    this.noise(d, { type: 'bandpass', f0: 200, f1: 6000, q: 4, dur, vol: 0.3, attack: dur * 0.9 });
+    this.tone(d, { wave: 'sawtooth', f0: 55, f1: 440, dur, sweep: dur, vol: 0.12, attack: dur * 0.9, detune: 10 });
+  }
+
+  /** HUD blip for messages. */
+  blip() {
+    if (!this.ok('blip', 0.12)) return;
+    const d = this.out({});
+    this.tone(d, { wave: 'square', f0: 1760, dur: 0.03, vol: 0.025 });
+  }
+}

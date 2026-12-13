@@ -54,7 +54,7 @@ export function setupMouse(input: Input) {
   };
 
   addEventListener('mousedown', (e) => {
-    if (e.button !== 0 || document.body.classList.contains('touch')) return;
+    if (e.button !== 0 || document.body.classList.contains('touch') || (e.target as Element).closest?.('#snd')) return;
     if (!locked()) {
       // First click only captures the pointer; it doesn't drop a bomb. Some embedded views refuse
       // pointer lock; then the trackpad stick just isn't available.

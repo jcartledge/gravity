@@ -55,6 +55,7 @@ export function setupTouch(input: Input) {
     'touchstart',
     (e) => {
       enable();
+      if ((e.target as Element).closest?.('#snd')) return; // the sound panel takes its own touches
       input.touching = true;
       for (const t of Array.from(e.changedTouches)) {
         const el = t.target as HTMLElement;
@@ -81,6 +82,7 @@ export function setupTouch(input: Input) {
   addEventListener(
     'touchmove',
     (e) => {
+      if ((e.target as Element).closest?.('#snd')) return;
       for (const t of Array.from(e.changedTouches)) {
         if (t.identifier === stickId) setStick(t.clientX - ox, t.clientY - oy);
       }
