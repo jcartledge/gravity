@@ -14,7 +14,6 @@
     /* Trackpad stick: shown while the pointer is captured. */
     #mstick { position: fixed; left: 50%; top: 74%; width: 96px; height: 96px; margin: -48px 0 0 -48px; border-radius: 50%; border: 2px solid rgba(136,255,255,0.45); background: rgba(0,20,30,0.2); pointer-events: none; display: none; }
     #mstick.on { display: block; }
-    #mstick .hint { position: absolute; top: 104px; left: 50%; transform: translateX(-50%); white-space: nowrap; font: 10px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #4aa; text-transform: uppercase; }
     #mstick .knob { position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; background: rgba(136,255,255,0.3); border: 2px solid #8ff; box-shadow: 0 0 10px #4ff; }
     /* Touch controls: hidden until the screen is touched. */
     #touch { position: fixed; inset: 0; pointer-events: none; display: none; font: 12px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #8ff; }
@@ -24,48 +23,38 @@
     #touch .knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(136,255,255,0.3); border: 2px solid #8ff; box-shadow: 0 0 10px #4ff; }
     #touch .bomb { position: absolute; right: 22px; bottom: calc(min(210px, 34vmin) + 40px); width: 78px; height: 78px; line-height: 78px; text-align: center; border-radius: 50%; border: 1.5px solid rgba(255,200,90,0.7); color: #ffc85a; background: rgba(255,200,90,0.08); box-shadow: 0 0 12px rgba(255,200,90,0.35); pointer-events: auto; }
     #touch .bomb.on { background: rgba(255,200,90,0.35); }
-    #touch .fs.none { display: none; }
-    #touch .fs { position: absolute; left: 50%; top: 10px; transform: translateX(-50%); width: 36px; height: 36px; line-height: 36px; text-align: center; font-size: 18px; border-radius: 8px; border: 1px solid rgba(136,255,255,0.3); opacity: 0.6; pointer-events: auto; }
     canvas { display: block; }
-    /* Sound: a button beside fullscreen, and a small panel under it. */
-    #snd { position: fixed; left: calc(50% - 50px); top: 10px; z-index: 5; font: 12px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #8ff; }
-    #snd .btn { width: 36px; height: 36px; line-height: 36px; text-align: center; font-size: 18px; border-radius: 8px; border: 1px solid rgba(136,255,255,0.3); opacity: 0.6; cursor: pointer; transform: translateX(-50%); }
+    /* Zones. Top strip: the button row (left), AUTO (centre), score (right). Under it, the world card (left)
+       and the ship card (right). The centre stays clear but for the banner. Bottom: controls, status, radar. */
+    #snd { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(10px, env(safe-area-inset-top)); z-index: 5; display: flex; gap: 8px; font: 12px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #8ff; }
+    #snd .btn { width: 36px; height: 36px; line-height: 36px; text-align: center; font-size: 18px; border-radius: 8px; border: 1px solid rgba(136,255,255,0.3); opacity: 0.6; cursor: pointer; }
+    #snd .btn.cam { font-size: 16px; }
     #snd .btn.off { opacity: 0.3; text-decoration: line-through; }
-    #snd .pane { display: none; position: absolute; top: 44px; left: -18px; padding: 10px 12px; border: 1px solid rgba(136,255,255,0.3); border-radius: 8px; background: rgba(0,16,22,0.85); }
+    #snd .pane { display: none; position: absolute; top: 44px; left: 0; padding: 10px 12px; border: 1px solid rgba(136,255,255,0.3); border-radius: 8px; background: rgba(0,16,22,0.85); }
     #snd.open .pane { display: block; }
     #snd .row { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
     #snd .tog { width: 52px; padding: 6px 0; text-align: center; border: 1px solid #8ff; border-radius: 6px; cursor: pointer; }
     #snd .row.off .tog { color: #456; border-color: #345; }
     #snd .row.off input { opacity: 0.35; }
     #snd input { width: 120px; accent-color: #8ff; }
-    body:not(.touch) #snd { left: auto; right: 140px; }
-    /* Camera toggle: just left of the sound button (inside #snd so its touches don't fly the ship). */
-    #snd .btn.cam { position: absolute; top: 0; left: -44px; font-size: 16px; }
     #hud { position: fixed; inset: 0; pointer-events: none; font: 12px/1.4 ui-monospace, Menlo, monospace; color: #8ff; letter-spacing: 0.08em; }
     .panel { position: absolute; padding: 14px 18px; text-transform: uppercase; }
-    #tl { top: 0; left: 0; }
+    #tl { top: 42px; left: 0; padding-left: max(18px, env(safe-area-inset-left)); }
     #tr { top: 0; right: 0; text-align: right; }
     #lives { color: #8ff; letter-spacing: 3px; margin-top: 2px; }
     #bombs { color: #ffe066; margin-top: 2px; }
     #mods { margin-top: 4px; letter-spacing: 4px; font-weight: bold; }
     #routes span { margin-right: 10px; }
-    #radar-label { position: absolute; right: 24px; bottom: calc(min(210px, 34vmin) + 4px); color: #4aa; opacity: 0.7; }
     #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
+    /* Narrow: bottom left, clear of the radar and the bomb button. */
+    @media (max-width: 800px) { #bc { left: 0; transform: none; text-align: left; bottom: 12px; width: calc(100vw - min(210px, 34vmin) - 40px); } }
     .bar { height: 4px; background: #0a2a2a; margin-top: 4px; }
     .bar > div { height: 100%; background: #8ff; width: 0; }
     #charge > div { background: #ff6; }
     #window { color: #ff6; min-height: 1.4em; }
     #msg { position: absolute; top: 30%; width: 100%; text-align: center; font-size: 22px; color: #fff; text-shadow: 0 0 12px #8ff; opacity: 0; transition: opacity 0.25s; }
-    #demo { display: none; position: absolute; top: 18px; width: 100%; text-align: center; font-size: 16px; color: #fff; letter-spacing: 0.4em; text-transform: uppercase; animation: blink 1.6s steps(2) infinite; }
-    #demo .ap { position: relative; display: inline-block; }
-    #demo .intent { position: absolute; left: 100%; bottom: 0.15em; margin-left: 6px; white-space: nowrap; text-align: left; color: #ff6; letter-spacing: 0.15em; font-size: 12px; }
-    #demo .sub { font-size: 11px; color: #4aa; letter-spacing: 0.15em; margin-top: 4px; }
-    body.touch #demo { top: 56px; } /* clear of the fullscreen button */
-    /* Narrow screens: the action gets its own centred line so it can't run off the edge. */
-    @media (max-width: 520px) {
-      #demo, body.touch #demo { top: 120px; } /* below the corner panels */
-      #demo .intent { position: static; display: block; margin: 3px 0 0; text-align: center; }
-    }
+    /* Autopilot: a tag in the top strip. Any input takes control. */
+    #demo { display: none; position: absolute; top: max(16px, calc(env(safe-area-inset-top) + 6px)); left: 50%; transform: translateX(-50%); padding: 3px 12px; border: 1px solid #ffe066; border-radius: 12px; font-size: 12px; color: #ffe066; letter-spacing: 0.25em; text-transform: uppercase; animation: blink 1.6s steps(2) infinite; }
     @keyframes blink { 50% { opacity: 0.55; } }
     #hit { position: absolute; inset: 0; opacity: 0; display: none; }
     #flash { position: absolute; inset: 0; opacity: 0; display: none; background: #ff1030; mix-blend-mode: screen; pointer-events: none; }
@@ -100,8 +89,7 @@
     <div class="panel" id="tl">
       <div class="big" id="body-name"></div>
       <div id="body-info"></div>
-      <div style="margin-top:8px">alt <span id="alt-val"></span></div>
-      <div class="bar" style="width:140px"><div id="alt-bar"></div></div>
+      <div class="bar" id="alt" style="width:140px;margin-top:8px"><div id="alt-bar"></div></div>
       <div id="routes" style="margin-top:10px"></div>
     </div>
     <div class="panel" id="tr">
@@ -115,7 +103,6 @@
       <div id="window"></div>
       <div class="bar" id="charge"><div id="charge-bar"></div></div>
     </div>
-    <div id="radar-label">RADAR</div>
     <div id="demo"></div>
     <div id="msg"></div>
   </div>

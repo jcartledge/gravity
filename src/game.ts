@@ -15,6 +15,7 @@ import { setupTouch } from './touch';
 import { setupMouse } from './mouse';
 import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
+import { toggleFullscreen } from './fullscreen';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
@@ -308,7 +309,7 @@ export class Game {
     this.input.onPad = (text) => this.hud.message(text, 2.5);
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
-      if (code === 'KeyF' || code === 'TouchFullscreen') toggleFullscreen();
+      if (code === 'KeyF') toggleFullscreen();
       if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
     };
@@ -2730,7 +2731,7 @@ export class Game {
       const atHole = hole && this.u.angleTo(hole.u) * b.radius < 25;
       this.hud.update(dt, {
         bodyName: b.name,
-        bodyInfo: `g ${b.gravity.toFixed(1)} · band ${b.altMin.toFixed(0)}–${b.altMax.toFixed(0)}`,
+        bodyInfo: '',
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: this.charge,
@@ -2745,7 +2746,7 @@ export class Game {
       const tr = this.transit!;
       this.hud.update(dt, {
         bodyName: `${tr.kind === 'hole' ? (tr.target.inverted ? '↓' : '↑') : '→'} ${tr.target.name}`,
-        bodyInfo: tr.kind === 'hole' ? '' : `transfer ${Math.round((tr.dist / tr.rail.length) * 100)}%`,
+        bodyInfo: '',
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: tr.dist / tr.rail.length,
@@ -2754,17 +2755,6 @@ export class Game {
       });
     }
   }
-}
-
-/** Fullscreen, with Safari's prefixed API (iPad). iPhone has none at all: see canFullscreen. */
-function toggleFullscreen() {
-  const d = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
-  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
-  if (document.fullscreenElement || d.webkitFullscreenElement) {
-    if (document.exitFullscreen) void document.exitFullscreen();
-    else d.webkitExitFullscreen?.();
-  } else if (el.requestFullscreen) void el.requestFullscreen().catch(() => {});
-  else el.webkitRequestFullscreen?.();
 }
 
 /**

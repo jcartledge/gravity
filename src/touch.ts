@@ -9,8 +9,8 @@ const DEAD = 0.12;
  * Touch controls, shown the first time the screen is touched:
  *  - a floating stick: put a thumb down anywhere on the left of the screen and drag (x steers; pull back
  *    to climb, push forward to dive);
- *  - a bomb button on the right (any touch on the right edge strip also bombs);
- *  - a small fullscreen button.
+ *  - a bomb button on the right (any touch on the right edge strip also bombs).
+ * (Fullscreen lives with the other buttons, in soundpanel.ts.)
  * Fire is automatic, as on the keyboard. Writes into Input, so the game reads keys and touch the same way.
  */
 export function setupTouch(input: Input) {
@@ -18,16 +18,11 @@ export function setupTouch(input: Input) {
   layer.id = 'touch';
   layer.innerHTML = `
     <div class="stick"><div class="knob"></div></div>
-    <div class="bomb">BOMB</div>
-    <div class="fs">⛶</div>`;
+    <div class="bomb">BOMB</div>`;
   document.body.appendChild(layer);
   const stick = layer.querySelector<HTMLDivElement>('.stick')!;
   const knob = layer.querySelector<HTMLDivElement>('.knob')!;
   const bomb = layer.querySelector<HTMLDivElement>('.bomb')!;
-  const fs = layer.querySelector<HTMLDivElement>('.fs')!;
-  // No fullscreen to be had (iPhone; a frame that doesn't allow it): no button, rather than a dead one.
-  const d = document as Document & { webkitFullscreenEnabled?: boolean };
-  if (!document.fullscreenEnabled && !d.webkitFullscreenEnabled) fs.classList.add('none');
 
   let stickId: number | null = null;
   let ox = 0, oy = 0;
@@ -63,9 +58,7 @@ export function setupTouch(input: Input) {
       for (const t of Array.from(e.changedTouches)) {
         const el = t.target as HTMLElement;
         input.onPress?.('Touch');
-        if (el === fs) {
-          // Fullscreen is requested on touchend: browsers only allow it from a finger-lift.
-        } else if (el === bomb || t.clientX > innerWidth * 0.82) {
+        if (el === bomb || t.clientX > innerWidth * 0.82) {
           input.pressBomb();
           bomb.classList.add('on');
         } else if (stickId === null) {
@@ -95,7 +88,6 @@ export function setupTouch(input: Input) {
   );
   const end = (e: TouchEvent) => {
     for (const t of Array.from(e.changedTouches)) {
-      if (e.type === 'touchend' && t.target === fs) input.onPress?.('TouchFullscreen');
       if (t.identifier === stickId) releaseStick();
     }
     if (e.touches.length === 0) {

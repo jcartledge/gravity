@@ -30,7 +30,7 @@ const DRAW_R = 40;
 export function setupMouse(input: Input) {
   const el = document.createElement('div');
   el.id = 'mstick';
-  el.innerHTML = '<div class="knob"></div><div class="hint">tap bomb &middot; click-hold to hold &middot; esc release</div>';
+  el.innerHTML = '<div class="knob"></div>';
   document.body.appendChild(el);
   const knob = el.querySelector<HTMLDivElement>('.knob')!;
   const canvas = () => document.querySelector('canvas');

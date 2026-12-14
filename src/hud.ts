@@ -48,7 +48,7 @@ export class Hud {
   private els = {
     name: $('body-name'),
     info: $('body-info'),
-    altVal: $('alt-val'),
+    alt: $('alt'),
     altBar: $('alt-bar'),
     score: $('score'),
     hull: $('hull'),
@@ -67,15 +67,11 @@ export class Hud {
   };
   private shipsTimer = 0;
 
-  /** null hides the autopilot banner; otherwise shows it with what the autopilot is up to. */
+  /** null hides the autopilot tag. (What it's doing will show as a bracket on its goal, not a sentence.) */
   autopilot(intent: string | null) {
     const e = this.els.demo;
     css(e, 'display', intent === null ? 'none' : 'block');
-    if (intent === null) return;
-    // "autopilot" stays centred; the action hangs off its right edge so changing it never shifts the text.
-    if (!e.firstChild) e.innerHTML = `<span class="ap">autopilot<span class="intent"></span></span><div class="sub">take control</div>`;
-    const it = e.querySelector<HTMLSpanElement>('.intent')!;
-    if (it.textContent !== intent) it.textContent = intent;
+    text(e, 'auto');
   }
 
   /** Screen-edge flash. `hull` also makes the hull readout flare. */
@@ -154,7 +150,7 @@ export class Hud {
     const e = this.els;
     text(e.name, s.bodyName);
     text(e.info, s.bodyInfo);
-    text(e.altVal, s.altMax > s.altMin + 1 ? s.alt.toFixed(1) : '—');
+    css(e.alt, 'display', s.altMax > s.altMin + 1 ? 'block' : 'none');
     const k = (s.alt - s.altMin) / Math.max(0.001, s.altMax - s.altMin);
     css(e.altBar, 'width', `${(Math.max(0, Math.min(1, k)) * 100).toFixed(1)}%`);
     text(e.score, String(s.score));

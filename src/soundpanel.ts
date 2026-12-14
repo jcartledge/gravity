@@ -1,15 +1,17 @@
 import type { Audio } from './audio';
+import { canFullscreen, toggleFullscreen } from './fullscreen';
 
 /**
- * Sound button (top centre, beside fullscreen) and its panel: effects and music, each with an on/off
- * and a level. Touches here don't fly the ship (touch.ts and mouse.ts skip anything inside #snd).
+ * The button row, top left: camera, sound (with its panel: effects and music, each with an on/off and a
+ * level) and fullscreen. Touches here don't fly the ship (touch.ts and mouse.ts skip anything inside #snd).
  */
 export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; toggle: () => void }) {
   const el = document.createElement('div');
   el.id = 'snd';
   el.innerHTML = `
-    <div class="btn snd">♪</div>
     <div class="btn cam" title="camera (V)"></div>
+    <div class="btn snd" title="sound (M)">♪</div>
+    <div class="btn fs" title="fullscreen (F)">⛶</div>
     <div class="pane">
       <div class="row" data-k="sfx"><span class="tog">FX</span><input type="range" min="0" max="1" step="0.05"></div>
       <div class="row" data-k="music"><span class="tog">MUSIC</span><input type="range" min="0" max="1" step="0.05"></div>
@@ -38,6 +40,9 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
     });
     camSync();
   } else cam.remove();
+  const fs = el.querySelector<HTMLDivElement>('.btn.fs')!;
+  if (canFullscreen()) fs.addEventListener('pointerup', () => toggleFullscreen());
+  else fs.remove();
   const sync = () => {
     for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
       const k = row.dataset.k as 'sfx' | 'music';
