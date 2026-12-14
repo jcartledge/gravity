@@ -15,6 +15,12 @@ const QUEUE = 2;
 // The carrier chord: A minor seven, open (A2 E3 G3 C4), dark enough to sit with any of the tracks.
 export const VOCODE = { mix: 0.6, chord: [110, 164.81, 196, 261.63], bands: 16 };
 
+/**
+ * Pronunciation fixes: a line's text → the SAM phonemes to say instead. Lines not listed are read
+ * from their text. Worked out in the voice lab (tools/voice).
+ */
+export const SAY: Record<string, string> = {};
+
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
   private cache = new Map<string, AudioBuffer>();
@@ -53,12 +59,25 @@ export class Radio {
   private render(text: string) {
     let buf = this.cache.get(text);
     if (buf) return buf;
-    const data = this.sam.buf32(text.toLowerCase());
+    const ph = SAY[text];
+    const made = this.synth(ph ?? text.toLowerCase(), !!ph);
+    if (made) this.cache.set(text, made);
+    return made;
+  }
+
+  private synth(input: string, phonetic: boolean) {
+    const data = this.sam.buf32(input, phonetic);
     if (!(data instanceof Float32Array) || !data.length) return null;
-    buf = this.audio.ctx!.createBuffer(1, data.length, RATE);
+    const buf = this.audio.ctx!.createBuffer(1, data.length, RATE);
     buf.getChannelData(0).set(vocode(data, VOCODE.mix));
-    this.cache.set(text, buf);
     return buf;
+  }
+
+  /** The voice lab: say some SAM phonemes (or plain text) over the radio now, uncached. */
+  preview(input: string, phonetic: boolean) {
+    const buf = this.synth(phonetic ? input : input.toLowerCase(), phonetic);
+    if (buf) this.play(buf);
+    return buf?.duration ?? 0;
   }
 
   private play(buf: AudioBuffer) {
