@@ -10,7 +10,7 @@ import type { Audio } from './audio';
 /** SAM's output rate. */
 const RATE = 22050;
 /** Most lines waiting; beyond this, new ones are dropped (the moment has passed). */
-const QUEUE = 2;
+const QUEUE = 6;
 /** How much of the line is vocoded (0 = plain SAM, 1 = all vocoder). */
 // The carrier chord: A minor seven, open (A2 E3 G3 C4), dark enough to sit with any of the tracks.
 export const VOCODE = { mix: 0.6, chord: [110, 164.81, 196, 261.63], bands: 16 };
@@ -65,7 +65,7 @@ export function phonemes(text: string): string {
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
   private cache = new Map<string, AudioBuffer>();
-  /** Waiting lines; a line with a `kind` replaces any waiting line of the same kind (the news moved on). */
+  /** Waiting lines, played in turn. (`kind` is kept for grouping; nothing replaces anything for now.) */
   private queue: { text: string; kind?: string }[] = [];
   private busyUntil = 0;
   /** Called as a line starts, with its length in seconds (to duck the music under it). */
@@ -77,7 +77,6 @@ export class Radio {
   say(text: string, kind?: string) {
     const a = this.audio;
     if (!a.running || !a.settings.sfxOn) return;
-    if (kind) this.queue = this.queue.filter((q) => q.kind !== kind);
     if (this.queue.length >= QUEUE || this.queue.some((q) => q.text === text)) return;
     this.queue.push({ text, kind });
     this.pump();
