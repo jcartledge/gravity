@@ -9,22 +9,23 @@ import { tangentToward } from './sphere';
 export function createWorld() {
   const bodies = [
     new Body({ name: 'Kettle', center: new THREE.Vector3(0, 0, 0), radius: 120, gravity: 1.0, color: 0x2affc0, detail: 18,
-      tier: 0, gift: 'spread',
+      tier: 0,
       roster: { count: 6, weights: { drone: 4, lancer: 2 } },
       features: { pylonClusters: 4, turrets: 6, depots: 6 } }),
     new Body({ name: 'Halo', center: new THREE.Vector3(511, 133, -378), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
-      tier: 1, gift: 'pierce',
-      // speed: swarms and dashers
-      roster: { count: 8, weights: { leech: 3, dasher: 3, drone: 2, lancer: 1 } },
+      tier: 1,
+      // speed: swarms and dashers (pierce turns up here), a spinner now and then
+      roster: { count: 8, weights: { leech: 3, dasher: 3, drone: 2, lancer: 1, spinner: 1 } },
       features: { pylonClusters: 3, turrets: 10, depots: 5 } }),
     new Body({ name: 'Mire', center: new THREE.Vector3(-480, -150, -450), radius: 150, gravity: 0.6, color: 0x8a7bff, detail: 14,
-      tier: 1, gift: 'blast',
+      tier: 1,
       // the minefield: mines, bursting orbs, things that split
       roster: { count: 8, weights: { minelayer: 3, splitter: 3, drone: 2, lancer: 1 } },
       features: { pylonClusters: 6, turrets: 8, depots: 7, hatch: true } }),
     new Body({ name: 'Vane', center: new THREE.Vector3(40, -80, -950), radius: 100, gravity: 1.5, color: 0x5ad0ff, detail: 10,
-      tier: 2, gift: 'seek',
-      roster: { count: 9, weights: { lancer: 3, spinner: 2, dasher: 2, minelayer: 1, leech: 1 } },
+      tier: 2,
+      // spinners (seek turns up here), with the Mire's mines and splitters carried over; no dashers yet
+      roster: { count: 9, weights: { lancer: 3, spinner: 3, minelayer: 1, splitter: 1, drone: 1, leech: 1 } },
       features: { pylonClusters: 5, turrets: 12, depots: 6 } }),
     new Body({ name: 'Crown', center: new THREE.Vector3(894, 445, -1443), radius: 240, gravity: 3.0, color: 0xff4a6a, detail: 26,
       tier: 3,

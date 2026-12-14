@@ -69,13 +69,14 @@ export const CFG = {
     magnetRadius: 14,
     magnetSpeed: 40,
     collectRadius: 2.4,
-    hullChance: 0.1, // of a drop being a hull repair, when damaged
+    // Carriers drop their weapon at these chances (see CARRIES); everything else drops nothing.
     drop: {
-      drone: 0.1, lancer: 0.3, spinner: 0.6, dasher: 0.2,
-      leech: 0.04, minelayer: 0.35, splitter: 0.2, splitter2: 0.08, splitter3: 0.03,
-      turret: 0.35, flak: 0.4, depot: 0, key: 1, anchor: 1, vent: 1,
+      drone: 0.3, minelayer: 0.4, splitter: 0.3, splitter2: 0.12, splitter3: 0.05, spinner: 0.5, dasher: 0.35,
     } as Record<string, number>,
-    tierDrop: [0.45, 0.7, 0.9, 1], // drop chances × this, by body tier
+    // Hull repairs, only while damaged: a carrier's drop comes as a repair instead this often, and
+    // turrets and flak (which carry no weapon) leave one at these chances.
+    hullChance: 0.3,
+    repair: { turret: 0.15, flak: 0.25 } as Record<string, number>,
     spreadAngle: 0.13, // rad between spread streams
     seekInterval: 0.5, // seconds between homing shots at level 1 (÷ level)
     seekSpeed: 75,

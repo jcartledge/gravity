@@ -13,6 +13,19 @@ export type PickupKind = Mod | 'hull' | 'bomb';
 
 export const MODS: Mod[] = ['spread', 'seek', 'blast', 'pierce'];
 
+/**
+ * Carriers: each weapon drops from one family of enemy (tinted toward its colour), so what you hunt is
+ * what you get. Lancers and leeches carry nothing.
+ */
+export const CARRIES: Partial<Record<string, Mod>> = {
+  drone: 'spread',
+  minelayer: 'blast', splitter: 'blast', splitter2: 'blast', splitter3: 'blast',
+  spinner: 'seek',
+  dasher: 'pierce',
+};
+/** How far a carrier's colour is pulled toward its weapon's. */
+export const CARRIER_TINT = 0.8;
+
 export const PICKUP_INFO: Record<PickupKind, { color: number; letter: string; geo: () => THREE.BufferGeometry }> = {
   spread: { color: 0x66ff88, letter: 'S', geo: () => new THREE.TetrahedronGeometry(0.9) },
   seek: { color: 0x5aa8ff, letter: 'H', geo: () => new THREE.OctahedronGeometry(0.9) },
@@ -64,19 +77,6 @@ export class Pickups {
   list: Pickup[] = [];
 
   constructor(private scene: THREE.Scene, private particles: Particles) {}
-
-  /**
-   * Roll a drop at a world point on `body`. `chance` is 0..1; `canHeal` allows hull pickups;
-   * `pool` is the weapon types that can turn up here.
-   */
-  maybeDrop(body: Body, at: THREE.Vector3, chance: number, canHeal: boolean, pool: readonly Mod[]) {
-    if (Math.random() >= chance) return;
-    const kind: PickupKind = (canHeal && Math.random() < CFG.power.hullChance) || !pool.length
-      ? 'hull'
-      : pool[Math.floor(Math.random() * pool.length)];
-    if (kind === 'hull' && !canHeal) return;
-    this.spawn(body, at, kind);
-  }
 
   spawn(body: Body, at: THREE.Vector3, kind: PickupKind, keep = false) {
     const u = tmp;

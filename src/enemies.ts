@@ -3,6 +3,7 @@ import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
+import { CARRIER_TINT, CARRIES, PICKUP_INFO } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
@@ -86,7 +87,7 @@ const v2 = new THREE.Vector3();
 
 // ------------------------------------------------------------------ kinds
 
-const KINDS: Record<KindName, Kind> = {
+export const KINDS: Record<KindName, Kind> = {
   /** Slow homer. Occasional single aimed shot. */
   drone: {
     name: 'drone', color: 0xff3cc8, hp: 1, score: 100, radius: 1.6, tumble: true,
@@ -193,7 +194,7 @@ const KINDS: Record<KindName, Kind> = {
 
   /** Swarm chaser: packs drift until you're near, then come at you in a weaving rush. Rams, never shoots. */
   leech: {
-    name: 'leech', color: 0x7dff3c, hp: 1, score: 60, radius: 1.1, cost: 0.3, pack: 6,
+    name: 'leech', color: 0xff3cc8, hp: 1, score: 60, radius: 1.1, cost: 0.3, pack: 6,
     geo: () => new THREE.TetrahedronGeometry(0.75),
     init(e) { e.phase = 'drift'; e.t = 0.6 + Math.random() * 0.8; },
     update(e, F, dt) {
@@ -738,14 +739,15 @@ export class EnemyField {
 
   private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
     const body = this.body!;
-    const mesh = wire(sharedGeo(`enemy:${kind.name}`, kind.geo), kind.color, 0.12);
+    const col = tinted(kind.name, kind.color);
+    const mesh = wire(sharedGeo(`enemy:${kind.name}`, kind.geo), col, 0.12);
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
     const e: Enemy = {
       id: this.nextId++, kind, u, f, alt, pos: body.worldPos(u, alt, new THREE.Vector3()),
       age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
-      base: new THREE.Color(kind.color),
+      base: new THREE.Color(col),
     };
     kind.init(e);
     this.enemies.push(e);
@@ -753,3 +755,15 @@ export class EnemyField {
 }
 
 const WHITE = new THREE.Color(0xffffff);
+
+/** A carrier's colour: its own, pulled toward the weapon it drops. */
+const tintCache = new Map<string, number>();
+function tinted(name: string, color: number) {
+  let c = tintCache.get(name);
+  if (c === undefined) {
+    const m = CARRIES[name];
+    c = m ? new THREE.Color(color).lerp(new THREE.Color(PICKUP_INFO[m].color), CARRIER_TINT).getHex() : color;
+    tintCache.set(name, c);
+  }
+  return c;
+}

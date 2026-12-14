@@ -20,7 +20,7 @@ import { toggleFullscreen } from './fullscreen';
 import type { Marker, StatusPart } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, sharedGeo, shipMesh, wire } from './meshes';
-import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
+import { CARRIES, Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { buildSlide, bump, pointOn, type Slide } from './slide';
@@ -289,8 +289,6 @@ export class Game {
   private bombs: number = CFG.bomb.start;
   private bombCd = 0;
   private loadout = new Loadout();
-  /** Weapon types collected at least once this game: they stay in the drop pool everywhere. */
-  private earned = new Set<Mod>();
   private pickups: Pickups;
   private seekCd = 0;
 
@@ -2483,7 +2481,6 @@ export class Game {
     this.gameOver = 0;
     this.hull = CFG.ship.hull;
     this.lives = CFG.ship.lives;
-    this.earned.clear();
     this.score = 0;
     this.bombs = CFG.bomb.start;
     this.charge = 0;
@@ -2508,32 +2505,21 @@ export class Game {
 
   // ---------------------------------------------------------------- powerups
 
-  /**
-   * Weapon types that can drop here: the ones you've found so far plus this world's own.
-   * Types are saved for later worlds, so the arsenal grows as you go deeper.
-   */
-  private dropPool(): Mod[] {
-    const g = this.current.gift;
-    return MODS.filter((m) => this.earned.has(m) || m === g);
-  }
-
+  /** A kill's drop: carriers their weapon (or a repair if you're hurt), turrets and flak sometimes a repair. */
   private drop(kind: string, at: THREE.Vector3) {
     if (this.mode !== 'surface') return;
     const b = this.current;
-    if (kind === 'cache') {
-      // Caches hold any weapon, found or not; a patch-up now and then if you're hurt.
-      const hurt = this.hull < CFG.ship.hull && Math.random() < 0.25;
-      this.pickups.spawn(b, at, hurt ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
-      return;
-    }
-    if (kind === 'key' && b.gift) {
-      // A world's keys always give up its weapon.
-      this.pickups.spawn(b, at, b.gift);
-      return;
-    }
     const P = CFG.power;
-    const chance = (P.drop[kind] ?? 0) * P.tierDrop[Math.min(b.tier, P.tierDrop.length - 1)];
-    this.pickups.maybeDrop(b, at, chance, this.hull < CFG.ship.hull, this.dropPool());
+    const hurt = this.hull < CFG.ship.hull;
+    if (kind === 'cache') {
+      // Caches hold any weapon; a patch-up now and then if you're hurt.
+      this.pickups.spawn(b, at, hurt && Math.random() < 0.25 ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
+      return;
+    }
+    const carry = CARRIES[kind];
+    if (carry) {
+      if (Math.random() < (P.drop[kind] ?? 0)) this.pickups.spawn(b, at, hurt && Math.random() < P.hullChance ? 'hull' : carry);
+    } else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
   }
 
   private collect(kind: PickupKind) {
@@ -2553,7 +2539,6 @@ export class Game {
       return;
     }
     this.loadout.add(kind);
-    this.earned.add(kind);
     this.hud.callout(String(this.loadout.level(kind)), this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
   }
 

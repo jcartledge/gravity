@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { CFG } from './config';
 import { wire } from './meshes';
 import type { Roster } from './enemies';
-import type { Mod } from './powerups';
 import { buildRings, type RingDef } from './rings';
 import type { Features, Link, Structure } from './structures';
 
@@ -17,8 +16,6 @@ export interface BodyDef {
   features: Features;
   /** How deep into the system this is (0 = start). Scales powerup drops. */
   tier: number;
-  /** Weapon type this world introduces: it joins the drop pool here, and its keys always drop it. */
-  gift?: Mod;
   rings?: RingDef;
   /**
    * The inside of another body: you fly on the inner face of its shell. "Up" points at the centre,
@@ -84,7 +81,6 @@ export class Body {
   readonly roster: Roster;
   readonly features: Features;
   readonly tier: number;
-  readonly gift?: Mod;
   readonly rings: THREE.Object3D | null = null;
   readonly inverted: boolean;
   /** An inverted body's outer world, and a world's hollow interior. */
@@ -132,7 +128,6 @@ export class Body {
     this.roster = def.roster;
     this.features = def.features;
     this.tier = def.tier;
-    this.gift = def.gift;
     this.inverted = !!def.inverted;
     this.color = new THREE.Color(def.color);
     this.group.position.copy(this.center);
