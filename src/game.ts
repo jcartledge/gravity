@@ -120,6 +120,24 @@ const tmpC = new THREE.Color();
 const tmpA = new THREE.Vector3();
 const WHITE_C = new THREE.Color(0xffffff);
 
+/**
+ * The autopilot's intent as the AUTO tag shows it: goals only (manoeuvres like evading show plain
+ * AUTO), and nothing that gives away the hatch or the hollow under it.
+ */
+function autoGoal(intent: string): string {
+  const to = intent.split('→')[1]?.trim() ?? '';
+  if (intent.startsWith('bombing key')) return `bomb key → ${to}`;
+  if (intent.startsWith('breaking shield')) return `guards → ${to}`;
+  if (intent.startsWith('route') || intent.startsWith('burn')) return `gate → ${to}`;
+  if (intent === 'attacking anchor') return 'anchors';
+  if (intent === 'attacking vent') return 'vents';
+  if (intent === 'bombing master key') return 'master key';
+  if (intent === 'final gate') return 'final gate';
+  if (intent === 'raiding depot') return 'depot';
+  if (intent === 'waiting on bombs') return 'bombs';
+  return '';
+}
+
 export class Game {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -195,6 +213,7 @@ export class Game {
   private fovKick = 0;
   /** Set-piece beats scheduled in game time. */
   private beats: { t: number; fn: () => void }[] = [];
+  private seenRepairs = new WeakSet<object>();
   /** Crown's final gate, once the ring is cleared (on the pole, floating at the top of the band). */
   private finalGate: { axis: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite } | null = null;
   /** Counts down after flying through the final gate; the game starts over when it runs out. */
@@ -361,7 +380,7 @@ export class Game {
     }, { capture: true, passive: true });
     if (location.hash === '#kettle') this.debugFight(false);
     if (location.hash === '#core') this.debugFight(true);
-    this.hud.banner(this.current.name, 2, { color: `#${this.current.color.getHexString()}` });
+    this.hud.banner(this.current.name, 2.6, { color: `#${this.current.color.getHexString()}`, sub: 'open every route' });
   }
 
   /** Live view of the ship for enemies (getters so altitude is never stale). */
@@ -450,7 +469,7 @@ export class Game {
     if (!this.demo && this.idle > CFG.autopilotIdle) this.setDemo(true);
     if (this.demo) {
       this.autopilot.update(dt, this.demoView);
-      this.hud.autopilot(this.autopilot.intent);
+      this.hud.autopilot(autoGoal(this.autopilot.intent));
     }
     this.fireCd -= dt;
     this.seekCd -= dt;
@@ -487,6 +506,11 @@ export class Game {
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
     for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k);
+    for (const p of this.pickups.list) {
+      if (p.kind !== 'hull' || this.seenRepairs.has(p)) continue;
+      this.seenRepairs.add(p);
+      if (this.hull < CFG.ship.hull) this.hud.callout('REPAIR', p.body.worldPos(p.u, p.alt, new THREE.Vector3()), { icon: 'hull', color: '#ffffff' });
+    }
     this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
     this.particles.update(dt);
     this.blasts.eye.copy(this.camera.position);
@@ -596,6 +620,8 @@ export class Game {
     if (this.bombCd <= 0 && this.bombs > 0 && inp.bomb) {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
+      // Out, with something still to crack: say so once the last one's landed (it may have done the job).
+      if (this.bombs === 0) this.beats.push({ t: 1.6, fn: () => { if (this.bombs === 0 && this.needsBombs()) this.hud.callout('NO BOMBS', this.pos, { icon: 'bomb', color: '#ffe066', follow: true }); } });
       this.bombSys.drop(this.pos, bombVel);
       // The whistle lasts the fall: thrown up at throwUp, pulled down by this world's gravity from this height.
       const g = b.gravity * CFG.bomb.gravity;
@@ -708,7 +734,8 @@ export class Game {
       for (const k of keys) marks.push({ u: k.u, icon: 'key', color: k.link!.to.color, label: `key → ${k.link!.to.name}` });
       for (const g of gates) marks.push({ u: g.u, icon: 'gate', color: g.l.to.color, label: `→ ${g.l.to.name}` });
       for (const h of b.holes) {
-        if (h.hatch?.alive) marks.push({ u: h.u, icon: 'hatch', color: h.to.color, label: `hatch ↓ ${h.to.name}` });
+        // The hatch stays a find: a small marker, and only once you're near it.
+        if (h.hatch?.alive) { if (dist(h.u) * b.radius < CFG.hatchSpot) marks.push({ u: h.u, icon: 'hatch', color: h.to.color, label: '', minor: true }); }
         else if (h.open) marks.push({ u: h.u, icon: 'down', color: h.to.color, label: `↓ ${h.to.name}` });
       }
       if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, icon: 'key', color: ring.armed ? WHITE_C : new THREE.Color(0x666666), label: 'master key' });
@@ -732,7 +759,7 @@ export class Game {
         rot: bearing,
         color: hex(m.color),
         icon: m.icon,
-        label: `${m.label} ${Math.round(dist(m.u) * b.radius)}`,
+        label: `${m.label} ${Math.round(dist(m.u) * b.radius)}`.trim(),
         near: 1 - dist(m.u) / Math.PI,
         ahead: Math.abs(bearing) < 0.12,
         minor: m.minor,
@@ -971,6 +998,7 @@ export class Game {
     if (ring.armed || !ring.beacons.every((x) => x.live)) return;
     ring.armed = true;
     crown.roster.count += 6;
+    this.hud.banner('Crown armed', 2.8, { color: `#${crown.color.getHexString()}`, sub: 'bomb the master key' });
     const m = ring.master;
     if (m.shield) {
       m.mesh.remove(m.shield);
@@ -995,6 +1023,7 @@ export class Game {
   /** The master key's gone: the ring burns out and the final gate rises on the pole. */
   private clearRing(ring: SocketRing) {
     ring.cleared = true;
+    this.hud.banner('Final gate', 2.4);
     const b = this.current;
     const g = b.worldPos(ring.axis, 0.2, new THREE.Vector3());
     const up = b.upAt(ring.axis, new THREE.Vector3());
@@ -1060,7 +1089,7 @@ export class Game {
     this.particles.burst(this.pos, new THREE.Color(0xffffff), 260, 30, 1.6);
     this.hud.flash('#ffffff', 0.7, 1.2);
     this.bloomBoost = 0.8;
-    this.hud.banner('STAGE CLEAR', 9, { big: true });
+    this.hud.banner('Stage clear', 9, { big: true, sub: String(this.score) });
     this.audio.bigBoom({}, [261.6, 329.6, 392, 493.9]);
   }
 
@@ -1147,7 +1176,7 @@ export class Game {
     this.blasts.flash(this.pos, hot, 20, 0.6);
     this.blasts.shell(this.pos, hot, 16, 0.8);
     this.addRumble(0.8);
-    this.hud.banner('CORE', 2.2, { color: `#${F.core.color.getHexString()}` });
+    this.hud.banner('Crucible', 2.6, { color: `#${F.chamber.color.getHexString()}`, sub: 'break the anchors' });
     // The core answers: a flare at the centre.
     this.blasts.shell(F.chamber.center, hot, 30, 1.4, 0.3);
     this.particles.burst(F.chamber.center, hot, 120, 30, 1.2);
@@ -1318,7 +1347,7 @@ export class Game {
     this.blasts.ring(g, this.u, core.color, 60, 1.4);
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
     this.addShake(0.5);
-    this.hud.banner('CORE', 2.2, { color: `#${F.core.color.getHexString()}` });
+    this.hud.banner('Core', 2.6, { color: `#${F.core.color.getHexString()}`, sub: 'hit the vents' });
   }
 
   private ventDown(s: Structure) {
@@ -1519,7 +1548,7 @@ export class Game {
     this.blasts.ring(b.worldPos(key.u, 0.2, new THREE.Vector3()), key.u, c, 30, 0.8);
     this.particles.burst(at, c, 120, 18, 0.9);
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
-    if (key.kind === 'key') this.hud.callout('SHIELD DOWN', at, { icon: 'shield', color: `#${c.getHexString()}` });
+    if (key.kind === 'key') this.hud.callout('SHIELD DOWN · bomb it', at, { icon: 'shield', color: `#${c.getHexString()}` });
   }
 
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
@@ -1557,7 +1586,9 @@ export class Game {
       s.link.open = true;
       this.buildBeacon();
       this.radar.setBody(this.current);
-      this.hud.banner(`${s.link.to.name} open`, 2.2, { color: `#${s.link.to.color.getHexString()}` });
+      const beacons = this.bodies.find((o) => o.ring)?.ring?.beacons ?? [];
+      const n = beacons.filter((x) => x.link?.open).length;
+      this.hud.banner(`${s.link.to.name} open`, 2.4, { color: `#${s.link.to.color.getHexString()}`, sub: beacons.length ? `${n} of ${beacons.length} routes` : undefined });
     }
   }
 
@@ -2155,9 +2186,10 @@ export class Game {
     }
     if (tr.kind === 'hole') {
       // The punch-through already made the noise; just the name.
-      this.hud.banner(b.name, 2, { color: `#${b.color.getHexString()}` });
+      this.hud.banner(b.name, 2.4, { color: `#${b.color.getHexString()}`, sub: this.worldLine(b) });
       return;
     }
+    this.hud.banner(b.name, 2.4, { color: `#${b.color.getHexString()}`, sub: this.worldLine(b) });
     // Captured: the band rings out across the surface.
     const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
     this.blasts.ring(g, this.u, b.color, 80, 1.6);
@@ -2268,6 +2300,7 @@ export class Game {
       return;
     }
     this.hull -= 1;
+    if (this.hull === 1) this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
     this.music?.duck(0.7, 1);
     if (this.hull > 0) this.audio.hurt(true);
     else this.audio.shipLost(this.lives <= 1);
@@ -2410,7 +2443,7 @@ export class Game {
     this.buildBeacon();
     this.radar.setBody(this.current);
     this.field.enter(this.current, this.current.roster, this.playerView);
-    this.hud.banner(this.current.name, 2, { color: `#${this.current.color.getHexString()}` });
+    this.hud.banner(this.current.name, 2.4, { color: `#${this.current.color.getHexString()}`, sub: this.worldLine(this.current) });
   }
 
   // ---------------------------------------------------------------- powerups
@@ -2741,6 +2774,30 @@ export class Game {
    * The status line as an icon sentence: over a hole, its world and the way; in a gate's window, the gate
    * and where it goes; at a locked one, the key and what it still needs (its guards, then a bomb).
    */
+  /** What to do here, under the world's name on arrival. Nothing in a hollow or the last fight. */
+  private worldLine(b: Body): string | undefined {
+    if (b.inverted) return undefined;
+    const ring = b.ring;
+    if (ring) {
+      if (!ring.armed) return 'open every route to light the ring';
+      if (ring.master.alive) return 'bomb the master key';
+      return undefined;
+    }
+    const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
+    if (!keys.length) return 'all routes open';
+    const k = keys.reduce((m, x) => (this.u.angleTo(x.u) < this.u.angleTo(m.u) ? x : m));
+    if (keyShielded(k)) return 'kill the guards, bomb the key';
+    return this.bombs > 0 ? 'bomb the key' : 'shoot a depot for bombs';
+  }
+
+  /** Something on this world still needs bombing. */
+  private needsBombs(): boolean {
+    const b = this.current;
+    if (b.inverted) return false;
+    if (b.ring?.armed && b.ring.master.alive) return true;
+    return b.links.some((l) => !l.open && l.key?.alive);
+  }
+
   private statusLine(hole: { to: Body } | null, ls: ReturnType<Game['launchState']>, to: string): StatusPart[] {
     if (hole) return [{ text: `${hole.to.inverted ? '↓' : '↑'} ${hole.to.name}`, color: `#${hole.to.color.getHexString()}` }];
     if (!ls.link || ls.state === 'none') return [];

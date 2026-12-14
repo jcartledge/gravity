@@ -210,11 +210,11 @@ export class Autopilot implements Controls {
       // get back down before the guards); go high only while swinging out to line up the next run.
       this.altTarget = this.extending ? Math.min(b.altMax - 0.5, b.altMax * 0.6 + 1.8) : b.altMin + 0.6;
       this.weave = !this.extending;
-      this.intent = 'breaking shield';
+      this.intent = `breaking shield → ${key.link?.to.name ?? ''}`;
     } else if (key && v.bombs > 0) {
       steer = this.bombRun(v, key);
       target = key.u;
-      this.intent = 'bombing key';
+      this.intent = `bombing key → ${key.link?.to.name ?? ''}`;
     } else if (key && v.bombs === 0 && this.nearestDepot(v)) {
       // Out of bombs with a key to crack: shoot a depot open. Fly low so auto-fire hits it.
       const d = this.nearestDepot(v)!;

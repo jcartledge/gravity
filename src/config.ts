@@ -98,4 +98,5 @@ export const CFG = {
     transitFov: 90,
   },
   autopilotIdle: 5, // seconds with no input before the autopilot takes over
+  hatchSpot: 70, // a hidden hatch gets its (small) marker within this arc distance
 };

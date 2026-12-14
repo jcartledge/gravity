@@ -54,6 +54,9 @@ export interface CalloutOpts {
   follow?: boolean;
 }
 
+/** A banner's options. `sub` is the small line under it: what to do next. */
+export interface BannerOpts { color?: string; big?: boolean; small?: boolean; sub?: string }
+
 /** A target marker on the horizon strip. */
 export interface Marker {
   /** 0..1 across the screen. */
@@ -126,11 +129,11 @@ export class Hud {
     flash: $('flash'),
   };
 
-  /** null hides the autopilot tag. (What it's doing will show as a bracket on its goal, not a sentence.) */
-  autopilot(intent: string | null) {
+  /** The autopilot tag: AUTO, and what it's after when that's a goal (`goal`, '' for none); null hides it. */
+  autopilot(goal: string | null) {
     const e = this.els.demo;
-    css(e, 'display', intent === null ? 'none' : 'block');
-    text(e, 'auto');
+    css(e, 'display', goal === null ? 'none' : 'block');
+    text(e.lastChild as HTMLElement, goal ?? '');
   }
 
   /** Screen-edge flash. `hull` also makes the hull readout flare. */
@@ -260,19 +263,25 @@ export class Hud {
    * Banner: centre screen, for the big beats only (a world on arrival, a route opening, CORE, STAGE
    * CLEAR, GAME OVER). One at a time; the next waits its turn.
    */
-  banner(text: string, duration = 1.8, opts: { color?: string; big?: boolean; small?: boolean } = {}) {
+  banner(text: string, duration = 1.8, opts: BannerOpts = {}) {
     if (this.msgTimer > 0 && this.bannerQ.length < 3) {
       this.bannerQ.push([text, duration, opts]);
       return;
     }
     const e = this.els.msg;
     e.textContent = text;
+    if (opts.sub) {
+      const d = document.createElement('div');
+      d.className = 'sub';
+      d.textContent = opts.sub;
+      e.appendChild(d);
+    }
     e.style.color = opts.color ?? '';
     e.className = opts.big ? 'big' : opts.small ? 'small' : '';
     e.style.opacity = '1';
     this.msgTimer = duration;
   }
-  private bannerQ: [string, number, { color?: string; big?: boolean; small?: boolean }][] = [];
+  private bannerQ: [string, number, BannerOpts][] = [];
 
   /** World point → screen px (set by the game, from its camera). `on` false when behind you. */
   project: (p: { x: number; y: number; z: number }) => { x: number; y: number; on: boolean } = () => ({ x: 0, y: 0, on: false });
