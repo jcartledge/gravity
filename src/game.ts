@@ -363,6 +363,12 @@ export class Game {
       if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
     };
+    // Pause: P (or the Pause key), or start on a pad. No touch control for it.
+    addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === 'KeyP' || e.code === 'Pause') this.togglePause();
+    });
+    addEventListener('gravity:pause', () => this.togglePause());
     // Test jumps: Shift+C, Crown with every route open; Shift+S, straight into the slide.
     addEventListener('keydown', (e) => {
       if (!e.shiftKey) return;
@@ -434,6 +440,22 @@ export class Game {
       },
     };
   })();
+
+  /** Paused: the main loop stops calling update (the frame holds); effects go quiet, the music muffled. */
+  paused = false;
+  private idleAtPause = 0;
+  togglePause() {
+    if (this.gameOver > 0) return;
+    this.paused = !this.paused;
+    const now = performance.now();
+    // Time spent paused doesn't count as idle, so the autopilot doesn't take over on resume.
+    if (this.paused) this.idleAtPause = now - this.lastInput;
+    else this.lastInput = now - this.idleAtPause;
+    this.audio.hold(this.paused);
+    // The music plays on, muffled; the next update puts it back how the game wants it.
+    if (this.paused) this.music?.under(true, 450);
+    document.getElementById('paused')!.classList.toggle('on', this.paused);
+  }
 
   private setDemo(on: boolean) {
     if (on === this.demo) return;

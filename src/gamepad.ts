@@ -9,6 +9,8 @@ const BOMB_BUTTONS = [0, 1, 2, 3, 6, 7];
  * pads (Switch-style and generic DirectInput layouts) put their shoulder buttons on 4 and 5 as well.
  */
 const CAMERA_BUTTONS = [4, 5];
+/** Start (+ on Switch-style pads): pause. Same index on standard and the common non-standard layouts. */
+const PAUSE_BUTTON = 9;
 /** D-pad: up, down, left, right. */
 const DPAD = [12, 13, 14, 15];
 
@@ -72,8 +74,10 @@ export function setupGamepad(input: Input) {
         const key = pad.index * 32 + i;
         const now = on(i);
         const cam = CAMERA_BUTTONS.includes(i);
-        if (now && !cam) held = true;
-        if (now && !was[key] && cam) dispatchEvent(new Event('gravity:camera'));
+        const pause = i === PAUSE_BUTTON;
+        if (now && !cam && !pause) held = true;
+        if (now && !was[key] && pause) dispatchEvent(new Event('gravity:pause'));
+        else if (now && !was[key] && cam) dispatchEvent(new Event('gravity:camera'));
         else if (now && !was[key]) {
           // Non-standard layouts: any other button bombs (we can't tell which are face buttons).
           if (!std || BOMB_BUTTONS.includes(i)) input.pressBomb();

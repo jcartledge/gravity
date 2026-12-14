@@ -32,7 +32,7 @@ addEventListener('resize', () => {
 const clock = new THREE.Clock();
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 1 / 30);
-  game.update(dt);
+  if (!game.paused) game.update(dt);
   stars.position.copy(game.camera.position); // stars at infinity
   bloom.strength = 0.85 + game.bloomBoost;
   composer.render();

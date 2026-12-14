@@ -7,8 +7,8 @@ const FLY_KEYS = ['KeyA', 'KeyD', 'KeyW', 'KeyS', 'ArrowLeft', 'ArrowRight', 'Ar
 
 /** Keys that never count as taking control. */
 const IGNORE = new Set(['MetaLeft', 'MetaRight', 'AltLeft', 'AltRight', 'ControlLeft', 'ControlRight', 'ShiftLeft', 'ShiftRight', 'Tab', 'CapsLock',
-  // View and sound toggles: switching camera or muting music isn't taking the controls.
-  'KeyV', 'KeyM']);
+  // View, sound and pause toggles: switching camera, muting music or pausing isn't taking the controls.
+  'KeyV', 'KeyM', 'KeyP', 'Pause']);
 
 const PREVENT = new Set(['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Tab']);
 

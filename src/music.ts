@@ -96,20 +96,22 @@ export class Music {
     f.setTargetAtTime(20000, t + 0.05, time / 3);
   }
 
-  /** Held underwater (out of body after a death) until released. */
-  under(on: boolean) {
-    if (on === this.isUnder) return;
-    this.isUnder = on;
+  /** The cutoff the music is muffled at (0: not muffled). */
+  private underKey = 0;
+  /** Muffle the music: underwater (out of body after a death), or with `cutoff` higher, paused. */
+  under(on: boolean, cutoff = 160) {
+    const key = on ? cutoff : 0;
+    if (key === this.underKey) return;
+    this.underKey = key;
     const t = this.ctx.currentTime;
     this.tone.frequency.cancelScheduledValues(t);
     // Deep under: only the low end gets through, with a little resonant hump on it, and a touch quieter.
-    this.tone.frequency.setTargetAtTime(on ? 160 : 20000, t, on ? 0.12 : 0.4);
+    this.tone.frequency.setTargetAtTime(on ? cutoff : 20000, t, on ? 0.12 : 0.4);
     this.tone.Q.cancelScheduledValues(t);
     this.tone.Q.setTargetAtTime(on ? 2.5 : 0.8, t, 0.15);
     this.mix.gain.cancelScheduledValues(t);
     this.mix.gain.setTargetAtTime(on ? 0.75 : 1, t, 0.3);
   }
-  private isUnder = false;
 
   private swap(t: number) {
     const name = this.pending!;
