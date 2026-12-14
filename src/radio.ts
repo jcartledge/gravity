@@ -43,6 +43,7 @@ export const SAY: Record<string, string> = {
 export const WORDS: Record<string, string> = {
   halo: '/HEY4LOW', vane: 'VEY4N', crown: 'KRAWN', crucible: 'KRUWSIHBAHL', core: 'KOH5R',
   hull: '/HAH5L', critical: 'KRIHTTIHKUL', bomb: 'BAAM', bombs: 'BAAMZ', open: 'OWPEHN',
+  lost: 'LAAST', blast: 'BLAH5ST', two: 'TUW5',
 };
 
 const convert = (SamJs as unknown as { convert: (t: string) => string | false }).convert;
