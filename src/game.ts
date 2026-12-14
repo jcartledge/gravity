@@ -2552,13 +2552,17 @@ export class Game {
       this.fireCd = S.fireInterval;
       shot(null, -1, 0, false);
       shot(null, 1, 0, false);
-      let rank = 0;
-      for (const pod of this.pods) {
-        if (pod.kind !== 'spread') continue;
-        rank++;
-        shot(pod, 0, rank * P.spreadAngle * spreadScale, false);
-        shot(pod, 0, -rank * P.spreadAngle * spreadScale, false);
-      }
+      // Each spread pod fires a pair ±h about its own heading. The headings fan out symmetrically by
+      // slot (left to right): one pod points dead ahead; two point out by h, so each inner shot runs
+      // parallel to the main gun; three fan the sides out to 2h to make room for the centre pair.
+      const spread = this.pods.filter((p) => p.kind === 'spread');
+      const h = P.spreadAngle * spreadScale;
+      spread.forEach((pod, i) => {
+        const s = i - (spread.length - 1) / 2; // slot, negative = left
+        const aim = -2 * s * h; // positive yaw turns left
+        shot(pod, 0, aim + h, false);
+        shot(pod, 0, aim - h, false);
+      });
     }
     for (const pod of this.pods) {
       if (pod.kind !== 'seek' || pod.cd > 0) continue;
