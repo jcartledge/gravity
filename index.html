@@ -61,9 +61,9 @@
     #touch .bomb .ring circle { fill: none; stroke: rgba(255,224,102,0.35); stroke-width: 1.5; }
     #touch .bomb .ring circle.on { fill: #ffe066; stroke: #ffe066; }
     /* Mods: each as its pickup's shape, with its level. The one a hit takes next is outlined. */
-    #mods { margin-top: 6px; display: flex; justify-content: flex-end; gap: 8px; font-weight: bold; font-size: 13px; }
+    #mods { margin-top: 8px; display: flex; justify-content: flex-end; gap: 10px; font-weight: bold; font-size: 16px; text-shadow: 0 0 6px currentColor; }
     #mods .mod { display: inline-flex; align-items: center; gap: 2px; }
-    #mods svg { width: 16px; height: 17px; overflow: visible; }
+    #mods svg { width: 24px; height: 26px; overflow: visible; filter: drop-shadow(0 0 4px currentColor); }
     #mods polygon { fill: currentColor; fill-opacity: 0.35; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
     #mods .next polygon { fill-opacity: 0.1; }
     #routes span { margin-right: 10px; }

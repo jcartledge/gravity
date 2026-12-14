@@ -182,7 +182,7 @@ export class Hud {
     this.els.card.innerHTML = h;
   }
 
-  /** Bombs as pips in threes: a ring round the bomb button on touch, a row in the ship card otherwise. */
+  /** Bombs held, as pips in threes: a ring round the bomb button on touch, a row in the ship card otherwise. */
   private renderBombs(s: HudState) {
     const touch = document.body.classList.contains('touch');
     const key = `${s.bombs}/${s.bombsMax}/${touch}`;
@@ -198,10 +198,10 @@ export class Hud {
       }
       if (this.bombRing) {
         let h = '';
-        for (let i = 0; i < s.bombsMax; i++) {
+        for (let i = 0; i < s.bombs; i++) {
           // Clockwise from the top, a small gap between each three.
           const a = -Math.PI / 2 + (i + Math.floor(i / 3) * 0.6) * ((Math.PI * 2) / (s.bombsMax + 1.8));
-          h += `<circle cx="${(Math.cos(a) * 46).toFixed(1)}" cy="${(Math.sin(a) * 46).toFixed(1)}" r="4" class="${i < s.bombs ? 'on' : ''}"/>`;
+          h += `<circle cx="${(Math.cos(a) * 46).toFixed(1)}" cy="${(Math.sin(a) * 46).toFixed(1)}" r="4" class="on"/>`;
         }
         this.bombRing.innerHTML = h;
       }
@@ -209,7 +209,7 @@ export class Hud {
       return;
     }
     let h = '';
-    for (let i = 0; i < s.bombsMax; i++) h += `<i class="${i < s.bombs ? 'on' : ''}${i % 3 === 2 ? ' gap' : ''}"></i>`;
+    for (let i = 0; i < s.bombs; i++) h += `<i class="on${i % 3 === 2 ? ' gap' : ''}"></i>`;
     this.els.bombs.innerHTML = h;
   }
 
