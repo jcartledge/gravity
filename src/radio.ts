@@ -12,7 +12,8 @@ const RATE = 22050;
 /** Most lines waiting; beyond this, new ones are dropped (the moment has passed). */
 const QUEUE = 2;
 /** How much of the line is vocoded (0 = plain SAM, 1 = all vocoder). */
-export const VOCODE = { mix: 0.5, pitch: 92, bands: 16 };
+// The carrier chord: A minor seven, open (A2 E3 G3 C4), dark enough to sit with any of the tracks.
+export const VOCODE = { mix: 0.35, chord: [110, 164.81, 196, 261.63], bands: 16 };
 
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
@@ -159,7 +160,7 @@ function staticBuffer(ctx: AudioContext) {
 
 /**
  * A channel vocoder, done once per line when it is rendered (then cached): the voice's level in each
- * of a set of bands shapes the same band of a buzzy carrier (a saw on one note, with a little noise for
+ * of a set of bands shapes the same band of a buzzy carrier (saws on a chord, with a little noise for
  * the hiss of consonants). Blended with the plain voice by `mix`.
  */
 function vocode(x: Float32Array, mix: number): Float32Array {
@@ -168,11 +169,16 @@ function vocode(x: Float32Array, mix: number): Float32Array {
   const y = new Float32Array(n);
   // The carrier.
   const car = new Float32Array(n);
-  const step = VOCODE.pitch / RATE;
-  let ph = 0;
+  const steps = VOCODE.chord.map((f) => f / RATE);
+  const ph = steps.map(() => Math.random());
+  const amp = 0.8 / steps.length;
   for (let i = 0; i < n; i++) {
-    ph = (ph + step) % 1;
-    car[i] = (2 * ph - 1) * 0.8 + (Math.random() * 2 - 1) * 0.2;
+    let v = 0;
+    for (let j = 0; j < steps.length; j++) {
+      ph[j] = (ph[j] + steps[j]) % 1;
+      v += 2 * ph[j] - 1;
+    }
+    car[i] = v * amp + (Math.random() * 2 - 1) * 0.2;
   }
   const lo = 180, hi = 5200, B = VOCODE.bands, q = 5;
   const env = 1 - Math.exp(-2 * Math.PI * 30 / RATE); // envelope smoothing
