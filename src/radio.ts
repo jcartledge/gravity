@@ -135,7 +135,7 @@ export class Radio {
     // The set: band-limited, a little overdriven, then out with the effects.
     // Quieter dry, with sends into the shared room and reverb so it sits back in the mix.
     const out = ctx.createGain();
-    out.gain.value = 0.17;
+    out.gain.value = 0.12;
     out.connect(a.sfx);
     const wet = ctx.createGain();
     wet.gain.value = 0.6;
