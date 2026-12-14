@@ -217,16 +217,13 @@ export class Hud {
   /** Lives as ship outlines, lost from the right; the ship you're flying has its hull as segments under it. */
   private renderCard(s: HudState) {
     const dying = this.dying > 0;
-    const key = `${s.lives}/${s.livesMax}/${s.hull}/${s.hullMax}/${dying}`;
+    const key = `${s.lives}/${dying}`;
     if (key === this.cardKey) return;
     this.cardKey = key;
     let h = '';
-    // Read left to right, lost from the left: the leftmost live ship is the one you fly.
-    const first = s.livesMax - s.lives;
-    for (let i = 0; i < s.livesMax; i++) {
-      const cls = i === first ? 'cur' : i > first ? 'alive' : dying && i === first - 1 ? 'dying' : 'dead';
-      h += `<svg viewBox="-12 -14 24 30" class="${cls}${s.hull === 1 && cls === 'cur' ? ' low' : ''}"><path d="${SHIP}"/></svg>`;
-    }
+    // Right-aligned, lost from the left: just the ships you have (the one just lost breaks up first).
+    if (dying) h += `<svg viewBox="-12 -14 24 30" class="dying"><path d="${SHIP}"/></svg>`;
+    for (let i = 0; i < s.lives; i++) h += `<svg viewBox="-12 -14 24 30"><path d="${SHIP}"/></svg>`;
     this.els.card.innerHTML = h;
   }
 

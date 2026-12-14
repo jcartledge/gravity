@@ -220,7 +220,6 @@ export class Game {
   private shipCond = 1;
   /** Chameleon: the ship takes on the colour of the world it's on, or the one it's warping to. */
   private shipHue = new THREE.Color(0x66ffff);
-  private modCol = new THREE.Color();
   /** Warp gates over open windows: world centre, the window axis, and the parts to animate. */
   private gates: { link: Link; axis: THREE.Vector3; center: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite }[] = [];
   private routeGlows: { mats: (THREE.Material & { opacity: number })[]; base: number[]; flare: THREE.Sprite }[] = [];
@@ -677,7 +676,7 @@ export class Game {
    * Horizon markers for everything worth flying to on this world, and a bracket on the one that
    * moves the stage on: the world goal (a key to crack, the bombs to crack it with, the open gate
    * once the keys are done; Crown's master key and final gate; Kettle's anchors and vents; a
-   * hollow's caches, then the way out). Hatches, depots and repairs are marked as side targets.
+   * hollow's caches, then the way out). Goal-level things only: no enemies, depots or repairs.
    */
   private updatePointers() {
     const b = this.current;
@@ -692,7 +691,6 @@ export class Game {
     const ring = b.ring;
     const sup = this.pickups.list.find((p) => p.kind === 'bomb');
     const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
-    const depots = b.structures.filter((s) => s.alive && s.kind === 'depot');
     const caches = b.structures.filter((s) => s.alive && s.kind === 'cache');
     const gates = b.links.filter((l) => l.open).map((l) => ({ l, u: windowAxis(b, l.to, new THREE.Vector3()) }));
     let goal: { u: THREE.Vector3 } | null = null;
@@ -719,20 +717,13 @@ export class Game {
       // The world goal.
       const bombsFor = (k: Structure) => this.bombs > 0 || keyShielded(k);
       if (this.finalGate) goal = { u: this.finalGate.axis };
-      else if (ring?.armed && ring.master.alive) goal = this.bombs > 0 ? ring.master : sup ?? nearest(depots) ?? ring.master;
+      else if (ring?.armed && ring.master.alive) goal = this.bombs > 0 || !sup ? ring.master : sup;
       else if (keys.length) {
         const k = nearest(keys)!;
-        goal = bombsFor(k) ? k : sup ?? nearest(depots) ?? k;
+        goal = bombsFor(k) || !sup ? k : sup;
       } else goal = nearest(gates);
     }
     if (sup) marks.push({ u: sup.u, icon: 'bomb', color: '#ffe066' });
-    // Depots only matter when you're short of bombs: the nearest two.
-    const need = Math.min(3, ...keys.map((k) => k.hp), ring?.armed && ring.master.alive ? ring.master.hp : 3);
-    if (this.bombs < need) {
-      for (const d of [...depots].sort((p, q) => dist(p.u) - dist(q.u)).slice(0, 2)) marks.push({ u: d.u, icon: 'depot', color: '#ffe066', minor: d !== goal });
-    }
-    if (this.hull < CFG.ship.hull) for (const p of this.pickups.list) if (p.kind === 'hull') marks.push({ u: p.u, icon: 'hull', color: '#ffffff', minor: true });
-
     const list: Marker[] = marks.map((m) => {
       const dir = tangentToward(this.u, m.u, tmp);
       const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
@@ -2615,6 +2606,9 @@ export class Game {
     this.shipEdge.color.copy(this.shipHue);
     this.hitTint = Math.max(0, this.hitTint - dt * 1.8);
     this.shipEdge.color.lerp(COL.hurt, this.hitTint);
+    // Last hull point: the ship itself pulses red.
+    const crit = this.hull === 1 ? 0.5 + 0.5 * Math.sin(performance.now() * 0.009) : 0;
+    this.shipEdge.color.lerp(COL.hurt, 0.7 * crit);
     // Full stealth glows: hot edges (over 1, so the bloom catches them) and a halo, both fading with damage.
     const cloak = c * c * (1 - this.hitTint);
     this.shipEdge.color.multiplyScalar(1 + 0.8 * cloak);
@@ -2628,17 +2622,6 @@ export class Game {
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
     if (Math.random() < 0.5) this.particles.emit(tmp2, this.fwd.clone().multiplyScalar(-4), this.shipHue.clone().multiplyScalar(0.25), 0.12, 1);
-    // Your build, worn: a strand in each mod's colour streams off the wings, denser with each level.
-    const kinds = [...new Set(this.loadout.stack)];
-    if (kinds.length && this.shipMesh.visible) {
-      const side = tmp3.crossVectors(this.fwd, this.up).normalize();
-      kinds.forEach((m, i) => {
-        if (Math.random() > 0.25 + 0.2 * this.loadout.level(m)) return;
-        const x = (i - (kinds.length - 1) / 2) * 0.9;
-        tmp2.copy(this.pos).addScaledVector(this.fwd, -0.8).addScaledVector(side, x);
-        this.particles.emit(tmp2, tmp.copy(this.fwd).multiplyScalar(-6), this.modCol.set(PICKUP_INFO[m].color).multiplyScalar(0.55), 0.35, 1);
-      });
-    }
   }
 
   private updateCamera(dt: number) {
