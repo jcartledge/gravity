@@ -41,10 +41,13 @@ export class Audio {
   private master!: GainNode;
   sfx!: GainNode;
   music!: GainNode;
-  /** Sends into the shared reverb and echo (music uses them too). */
+  /** Effects' sends into the shared reverb, echo and room (gated with the effects level). */
   verb!: GainNode;
   echo!: GainNode;
   room!: GainNode;
+  /** Music's sends into the same reverb and echo (gated with the music level). */
+  musicVerb!: GainNode;
+  musicEcho!: GainNode;
   private noiseBuf!: AudioBuffer;
   private crushCurves = new Map<number, Float32Array<ArrayBuffer>>();
   private voices = 0;
@@ -162,8 +165,8 @@ export class Audio {
     const dark = ctx.createBiquadFilter();
     dark.type = 'lowpass';
     dark.frequency.value = 5000;
-    this.verb = ctx.createGain();
-    this.verb.connect(verb).connect(dark).connect(this.master);
+    const verbIn = ctx.createGain();
+    verbIn.connect(verb).connect(dark).connect(this.master);
     // Room: a short, bright space every effect sits in a little, so they share one place.
     const room = ctx.createConvolver();
     const rl = Math.floor(ctx.sampleRate * 0.7);
@@ -173,9 +176,9 @@ export class Audio {
       for (let i = 0; i < rl; i++) d[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.12));
     }
     room.buffer = rir;
-    this.room = ctx.createGain();
-    this.room.gain.value = 0.5;
-    this.room.connect(room).connect(this.master);
+    const roomIn = ctx.createGain();
+    roomIn.gain.value = 0.5;
+    roomIn.connect(room).connect(this.master);
     // Echo: dotted-eighth-ish, filtered feedback.
     const delay = ctx.createDelay(2);
     delay.delayTime.value = 0.33;
@@ -185,9 +188,21 @@ export class Audio {
     tone.type = 'bandpass';
     tone.frequency.value = 1400;
     tone.Q.value = 0.6;
-    this.echo = ctx.createGain();
-    this.echo.connect(delay).connect(tone).connect(fb).connect(delay);
+    const echoIn = ctx.createGain();
+    echoIn.connect(delay).connect(tone).connect(fb).connect(delay);
     tone.connect(this.master);
+    // The sends, gated with their side's level: effects into all three, music into reverb and echo. So
+    // turning either off silences its tails too (the shared returns sit after the faders otherwise).
+    const send = (to: AudioNode) => {
+      const g = ctx.createGain();
+      g.connect(to);
+      return g;
+    };
+    this.verb = send(verbIn);
+    this.room = send(roomIn);
+    this.echo = send(echoIn);
+    this.musicVerb = send(verbIn);
+    this.musicEcho = send(echoIn);
 
     this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = this.noiseBuf.getChannelData(0);
@@ -227,8 +242,13 @@ export class Audio {
     if (!this.ctx) return;
     const s = this.settings;
     const t = this.ctx.currentTime;
-    this.sfx.gain.setTargetAtTime(s.sfxOn && !this.held ? s.sfxVol : 0, t, this.easing ? 0.15 : 0.03);
+    const fxOn = s.sfxOn && !this.held;
+    const fade = this.easing ? 0.15 : 0.03;
+    this.sfx.gain.setTargetAtTime(fxOn ? s.sfxVol : 0, t, fade);
     this.music.gain.setTargetAtTime(s.musicOn ? s.musicVol * 0.8 : 0, t, 0.08);
+    // The sends only switch on and off (the volume sliders never scaled the tails; keep that balance).
+    for (const g of [this.verb, this.room, this.echo]) g.gain.setTargetAtTime(fxOn ? 1 : 0, t, fade);
+    for (const g of [this.musicVerb, this.musicEcho]) g.gain.setTargetAtTime(s.musicOn ? 1 : 0, t, 0.08);
   }
 
   get running() {

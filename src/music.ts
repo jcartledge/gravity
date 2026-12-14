@@ -175,8 +175,8 @@ export class Music {
   }
 
   /** Sends for songs. */
-  get verb() { return this.audio.verb; }
-  get echo() { return this.audio.echo; }
+  get verb() { return this.audio.musicVerb; }
+  get echo() { return this.audio.musicEcho; }
 
   dispose() {
     clearInterval(this.timer);
