@@ -46,7 +46,36 @@ function progress(l: Link) {
   return (l.to.visited ? 0 : 10) + (l.to.tier - l.from.tier);
 }
 
-const DWELL = 22; // seconds of fighting on each planet before heading for a launch window
+/** Backstop: leave a world after this long even with work left (it may be beyond the autopilot). */
+const STALL = 120;
+/** How long it raids a hollow's caches before heading back out. */
+const HOLLOW_TIME = 45;
+
+/** Somewhere the stage still needs you: a key to crack, or Crown once its ring is armed or cleared. */
+function hasWork(o: Body) {
+  return o.links.some((l) => !l.open && !!l.key?.alive) || (!!o.ring && (o.ring.armed || o.ring.cleared));
+}
+
+/** Warps along open routes from `start` to the nearest world with work (not counting `skip`). */
+function hops(start: Body, skip: Body): number {
+  const seen = new Set<Body>([start]);
+  let frontier = [start];
+  for (let d = 0; frontier.length; d++) {
+    if (frontier.some((o) => o !== skip && hasWork(o))) return d;
+    const next: Body[] = [];
+    for (const o of frontier) for (const l of o.links) if (l.open && !seen.has(l.to)) { seen.add(l.to); next.push(l.to); }
+    frontier = next;
+  }
+  return Infinity;
+}
+
+/** The open route to take out of `b`: fewest warps to work, then new worlds and deeper ones. */
+function pickRoute(b: Body, open: Link[]): Link {
+  const cost = (l: Link) => hops(l.to, b) * 100 - progress(l);
+  const best = Math.min(...open.map(cost));
+  const top = open.filter((l) => cost(l) === best);
+  return top[Math.floor(Math.random() * top.length)];
+}
 
 const right = new THREE.Vector3();
 const want = new THREE.Vector3();
@@ -59,6 +88,10 @@ const miss = new THREE.Vector3();
 const STEER_RATE = 6;
 /** Height off a bullet's layer that it passes clear (its hit radius plus the ship). */
 const HOP_CLEAR = 1.8;
+/** Panic bomb: enemy bullets within PANIC_RANGE that count as heavy fire, and what a drop must be worth. */
+const PANIC_RANGE = 25;
+const PANIC_PRESSURE = 6;
+const PANIC_VALUE = 5;
 /** A dasher's lunge speed (see enemies.ts). */
 const DASH_SPEED = 65;
 
@@ -116,13 +149,11 @@ export class Autopilot implements Controls {
 
     const key = this.nearestKey(v);
     const open = b.links.filter((l) => l.open);
-    // Head deeper into the system: hold out for a forward route's key rather than leave by a
-    // worse route, unless it drags on (or there's no way to crack it).
-    const bestOpen = Math.max(-Infinity, ...open.map(progress));
-    const forwardKey = key !== null && this.keyScore > bestOpen;
-    const stuck = key !== null && v.bombs === 0 && !this.nearestDepot(v);
-    const patience = forwardKey && !stuck ? DWELL * 2.5 : DWELL;
-    const leaving = open.length > 0 && (this.time > patience || (!key && this.time > DWELL * 0.5) || stuck);
+    // The stage goal is every route open, so it stays while this world has a key it can crack. It
+    // leaves when there's none left, when it has no way to get bombs for the one that's left, or
+    // (a backstop) when it's been here a long time.
+    const stuck = key !== null && !keyShielded(key) && v.bombs === 0 && !this.nearestDepot(v);
+    const leaving = open.length > 0 && (key === null || stuck || this.time > STALL);
 
     let steer = 0;
     let target: V3 | null = null; // ground target being attacked (not avoided)
@@ -142,7 +173,7 @@ export class Autopilot implements Controls {
       b.locate(v.bombImpact, ground);
       this.bomb = v.bombs > 0 && ground.angleTo(fort.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = `attacking ${fort.kind}`;
-    } else if (exit && (!cache || this.time > DWELL * 2)) {
+    } else if (exit && (!cache || this.time > HOLLOW_TIME)) {
       // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
       steer = this.steerToward(v, this.dirTo(v, exit.u));
       target = exit.u;
@@ -185,12 +216,9 @@ export class Autopilot implements Controls {
       target = hollow.hatch.u;
       this.intent = 'bombing hatch';
     } else if (leaving) {
-      // Pick a route once, preferring new worlds and deeper ones, and head for its window.
-      if (!this.route || !this.route.open) {
-        const best = Math.max(...open.map(progress));
-        const top = open.filter((l) => progress(l) === best);
-        this.route = top[Math.floor(Math.random() * top.length)];
-      }
+      // Pick a route once: the one leading soonest to work (a world with a key still to crack, then
+      // Crown once it's armed), new worlds and deeper ones first among equals.
+      if (!this.route || !this.route.open) this.route = pickRoute(b, open);
       const axis = windowAxis(b, this.route.to, n);
       steer = this.steerToward(v, tangentToward(v.u, axis, want));
       const here = v.launch.link === this.route;
@@ -243,6 +271,9 @@ export class Autopilot implements Controls {
     // Bullets first, then structures: a post is a certain hit, a bullet only a likely one, so structure
     // avoidance gets the last word on steering and sets a height floor that dodging can't undercut.
     steer = this.dodge(v, steer);
+    // Bombs it needs for the key (or the master key) are spoken for; any over that can clear a hot spot.
+    const ring = b.ring?.armed && b.ring.master.alive ? b.ring.master : null;
+    this.panicBomb(v, (key ?? ring)?.hp ?? 0);
     steer = this.avoidStrikes(v, steer);
     steer = this.avoidStructures(v, steer, target);
     this.weave = false;
@@ -250,6 +281,36 @@ export class Autopilot implements Controls {
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     // Snappier while hopping off a layer: the last half-unit matters as much as the first.
     this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 ? 1.6 : 0.6), -1, 1);
+  }
+
+  private panicCd = 0;
+
+  /**
+   * Under heavy fire, a spare bomb as a panic button: it kills the turrets and flak round where it
+   * lands, low flyers, and every enemy bullet near the blast. Dropped when the fire's thick and
+   * enough of it (or the guns making it) sit where this bomb would land.
+   */
+  private panicBomb(v: DemoView, reserve: number) {
+    this.panicCd -= this.dt;
+    if (this.bomb || this.panicCd > 0 || v.bombs <= reserve) return;
+    const R = CFG.bomb.radius;
+    let pressure = 0;
+    let value = 0;
+    for (const bl of v.enemyBullets) {
+      if (bl.pos.distanceTo(v.pos) < PANIC_RANGE) pressure++;
+      if (bl.pos.distanceTo(v.bombImpact) < R) value++;
+    }
+    if (pressure < PANIC_PRESSURE) return;
+    for (const e of v.enemies) if (e.pos.distanceTo(v.bombImpact) < R * 1.4 + e.kind.radius) value += 2;
+    const b = v.body;
+    b.locate(v.bombImpact, ground);
+    for (const s of b.structures) {
+      if (!s.alive || (s.kind !== 'turret' && s.kind !== 'flak')) continue;
+      if (ground.angleTo(s.u) * b.radius < R + s.radius) value += 3;
+    }
+    if (value < PANIC_VALUE) return;
+    this.bomb = true;
+    this.panicCd = 1.5;
   }
 
   /** Line up over a structure and drop when the predicted impact is on it. */
@@ -280,9 +341,6 @@ export class Autopilot implements Controls {
     return best;
   }
 
-  /** Progress score of the best remaining key (set by nearestKey). */
-  private keyScore = -Infinity;
-
   /** The key to go for: the one opening the most forward route, nearest first among equals. */
   private nearestKey(v: DemoView) {
     let best: Structure | null = null;
@@ -295,7 +353,6 @@ export class Autopilot implements Controls {
       const d = s.u.dot(v.u);
       if (score > bestScore || (score === bestScore && d > bestD)) { bestScore = score; bestD = d; best = s; }
     }
-    this.keyScore = bestScore;
     return best;
   }
 
