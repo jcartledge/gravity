@@ -16,7 +16,7 @@ import { setupMouse } from './mouse';
 import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
-import type { StatusPart } from './hud';
+import type { Marker, StatusPart } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
@@ -673,72 +673,82 @@ export class Game {
   }
   private supplyAmount = 0;
 
+  /**
+   * Horizon markers for everything worth flying to on this world, and a bracket on the one that
+   * moves the stage on: the world goal (a key to crack, the bombs to crack it with, the open gate
+   * once the keys are done; Crown's master key and final gate; Kettle's anchors and vents; a
+   * hollow's caches, then the way out). Hatches, depots and repairs are marked as side targets.
+   */
   private updatePointers() {
     const b = this.current;
     const right = tmp3.crossVectors(this.f, this.up).normalize();
-    const list: Parameters<Hud['pointers']>[0] = [];
-    for (const l of b.links) {
-      const k = l.key;
-      if (!k || !k.alive) continue;
-      const dir = tangentToward(this.u, k.u, tmp);
-      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
-      const dist = this.u.angleTo(k.u) * b.radius;
-      const x = 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42;
-      list.push({
-        x,
-        rot: bearing,
-        color: `#${l.to.color.getHexString()}`,
-        label: `key → ${l.to.name} ${Math.round(dist)}`,
-        ahead: Math.abs(bearing) < 0.12,
-      });
-    }
-    for (const h of b.holes) {
-      if (!h.open) continue;
-      const dir = tangentToward(this.u, h.u, tmp);
-      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
-      list.push({
-        x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
-        rot: bearing,
-        color: `#${h.to.color.getHexString()}`,
-        label: `${h.to.inverted ? '↓' : '↑'} ${Math.round(this.u.angleTo(h.u) * b.radius)}`,
-        ahead: Math.abs(bearing) < 0.12,
-      });
-    }
-    // Crown: the master key (bright once bared), then the final gate.
-    const ring = b.ring;
-    const marks: { u: THREE.Vector3; color: THREE.Color }[] = [];
-    if (ring && !ring.cleared) {
-      if (ring.master.alive) marks.push({ u: ring.master.u, color: ring.armed ? WHITE_C : new THREE.Color(0x666666) });
-    }
-    if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C });
-    // Inside Kettle: the anchors, then the vents.
+    type M = { u: THREE.Vector3; icon: string; color: THREE.Color | string; minor?: boolean };
+    const marks: M[] = [];
+    const hex = (c: THREE.Color | string) => (typeof c === 'string' ? c : `#${c.getHexString()}`);
+    const dist = (u: THREE.Vector3) => this.u.angleTo(u);
+    const nearest = <T extends { u: THREE.Vector3 }>(xs: T[]) => xs.reduce<T | null>((m, x) => (!m || dist(x.u) < dist(m.u) ? x : m), null);
+
     const F = this.fight;
+    const ring = b.ring;
+    const sup = this.pickups.list.find((p) => p.kind === 'bomb');
+    const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
+    const depots = b.structures.filter((s) => s.alive && s.kind === 'depot');
+    const caches = b.structures.filter((s) => s.alive && s.kind === 'cache');
+    const gates = b.links.filter((l) => l.open).map((l) => ({ l, u: windowAxis(b, l.to, new THREE.Vector3()) }));
+    let goal: { u: THREE.Vector3 } | null = null;
+
     if (F && (b === F.chamber || b === F.core)) {
-      for (const s of b === F.chamber ? F.anchors : F.vents) if (s.alive) marks.push({ u: s.u, color: s.base });
+      const live = (b === F.chamber ? F.anchors : F.vents).filter((s) => s.alive);
+      for (const s of live) marks.push({ u: s.u, icon: 'target', color: s.base });
+      goal = nearest(live);
+    } else if (b.inverted) {
+      for (const c of caches) marks.push({ u: c.u, icon: 'depot', color: c.base });
+      const exit = b.holes.find((h) => h.open);
+      if (exit) marks.push({ u: exit.u, icon: 'up', color: exit.to.color });
+      goal = nearest(caches) ?? exit ?? null;
+    } else {
+      for (const k of keys) marks.push({ u: k.u, icon: 'key', color: k.link!.to.color });
+      for (const g of gates) marks.push({ u: g.u, icon: 'gate', color: g.l.to.color });
+      for (const h of b.holes) {
+        if (h.hatch?.alive) marks.push({ u: h.u, icon: 'hatch', color: h.to.color });
+        else if (h.open) marks.push({ u: h.u, icon: 'down', color: h.to.color });
+      }
+      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, icon: 'key', color: ring.armed ? WHITE_C : new THREE.Color(0x666666) });
+      if (this.finalGate) marks.push({ u: this.finalGate.axis, icon: 'gate', color: WHITE_C });
+
+      // The world goal.
+      const bombsFor = (k: Structure) => this.bombs > 0 || keyShielded(k);
+      if (this.finalGate) goal = { u: this.finalGate.axis };
+      else if (ring?.armed && ring.master.alive) goal = this.bombs > 0 ? ring.master : sup ?? nearest(depots) ?? ring.master;
+      else if (keys.length) {
+        const k = nearest(keys)!;
+        goal = bombsFor(k) ? k : sup ?? nearest(depots) ?? k;
+      } else goal = nearest(gates);
     }
-    for (const m of marks) {
+    if (sup) marks.push({ u: sup.u, icon: 'bomb', color: '#ffe066' });
+    // Depots only matter when you're short of bombs: the nearest two.
+    const need = Math.min(3, ...keys.map((k) => k.hp), ring?.armed && ring.master.alive ? ring.master.hp : 3);
+    if (this.bombs < need) {
+      for (const d of [...depots].sort((p, q) => dist(p.u) - dist(q.u)).slice(0, 2)) marks.push({ u: d.u, icon: 'depot', color: '#ffe066', minor: d !== goal });
+    }
+    if (this.hull < CFG.ship.hull) for (const p of this.pickups.list) if (p.kind === 'hull') marks.push({ u: p.u, icon: 'hull', color: '#ffffff', minor: true });
+
+    const list: Marker[] = marks.map((m) => {
       const dir = tangentToward(this.u, m.u, tmp);
       const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
-      list.push({
+      return {
         x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
         rot: bearing,
-        color: `#${m.color.getHexString()}`,
-        label: `${Math.round(this.u.angleTo(m.u) * b.radius)}`,
+        color: hex(m.color),
+        icon: m.icon,
+        near: 1 - dist(m.u) / Math.PI,
         ahead: Math.abs(bearing) < 0.12,
-      });
-    }
-    const sup = this.pickups.list.find((p) => p.kind === 'bomb');
-    if (sup) {
-      const dir = tangentToward(this.u, sup.u, tmp);
-      const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
-      list.push({
-        x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
-        rot: bearing,
-        color: '#ffe066',
-        label: `bombs ${Math.round(this.u.angleTo(sup.u) * b.radius)}`,
-        ahead: Math.abs(bearing) < 0.12,
-      });
-    }
+        minor: m.minor,
+        goal: goal?.u === m.u,
+      };
+    });
+    // Side targets under the rest, the goal on top.
+    list.sort((p, q) => Number(!!q.minor) - Number(!!p.minor) || Number(!!p.goal) - Number(!!q.goal));
     this.hud.pointers(list);
   }
 

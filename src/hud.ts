@@ -36,13 +36,42 @@ const ICON: Record<string, string> = {
   shield: '<polygon points="0,-8 7,-4 7,4 0,8 -7,4 -7,-4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   bomb: '<polygon points="0,-7 7,0 0,7 -7,0" fill="#ffe066"/>',
   hull: '<path d="M0 -8 L7 6 L0 3 L-7 6 Z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.6"/>',
+  hatch: '<rect x="-6" y="-6" width="12" height="12" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8"/><path d="M-6 -6 L6 6 M6 -6 L-6 6" stroke="currentColor" stroke-width="1.4"/>',
+  down: '<circle r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M0 -4 L0 3 M-3.5 0 L0 3.5 L3.5 0" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  up: '<circle r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M0 4 L0 -3 M-3.5 0 L0 -3.5 L3.5 0" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  depot: '<rect x="-6" y="-5" width="12" height="10" fill="none" stroke="currentColor" stroke-width="1.8"/><polygon points="0,-3 3,0 0,3 -3,0" fill="#ffe066"/>',
+  target: '<circle r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M0 -9 L0 -4 M0 4 L0 9 M-9 0 L-4 0 M4 0 L9 0" stroke="currentColor" stroke-width="1.6"/>',
 };
 const icon = (k: string, extra = '') => `<svg class="ic" viewBox="-9 -9 18 18">${ICON[k] ?? extra}</svg>`;
 
 /** A callout's options: colour, an icon before the text, or a mod's shape (by kind). */
 export interface CalloutOpts {
+  color?: string;
+  icon?: string;
+  mod?: string;
+  small?: boolean;
   /** Track the point as it moves (the ship) instead of pinning where it was. */
-  follow?: boolean; color?: string; icon?: string; mod?: string; small?: boolean }
+  follow?: boolean;
+}
+
+/** A target marker on the horizon strip. */
+export interface Marker {
+  /** 0..1 across the screen. */
+  x: number;
+  /** Bearing in radians, 0 straight ahead. */
+  rot: number;
+  color: string;
+  icon: string;
+  /** 0 far .. 1 on it: how far round the distance ring is drawn. */
+  near: number;
+  /** Lined up on it. */
+  ahead: boolean;
+  /** Side targets (depots, repairs) draw small and faint. */
+  minor?: boolean;
+  /** The current goal: bracketed. */
+  goal?: boolean;
+}
+const RING_C = 2 * Math.PI * 13;
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** The ship's outline: lives, everywhere they're shown. */
@@ -61,7 +90,7 @@ function text(e: HTMLElement, v: string) {
 }
 // Last value written per element and property (read-back style values come normalised, so can't be compared).
 const written = new WeakMap<HTMLElement, Record<string, string>>();
-function css(e: HTMLElement, prop: 'width' | 'opacity' | 'display' | 'background' | 'left' | 'color' | 'transform', v: string) {
+function css(e: HTMLElement, prop: 'width' | 'opacity' | 'display' | 'background' | 'left' | 'color' | 'transform' | 'top', v: string) {
   let w = written.get(e);
   if (!w) written.set(e, (w = {}));
   if (w[prop] === v) return;
@@ -122,26 +151,49 @@ export class Hud {
   }
 
   /**
-   * Target pointers along the top third. `x` is 0..1 across the screen, `rot` the arrow's
-   * rotation in radians (0 = straight ahead), `ahead` blinks it when you're lined up.
+   * Target markers along the strip a third of the way down, placed by bearing: the target's icon in
+   * its colour, a ring that closes as you near it, a chevron pointing its way, and a bracket on the
+   * current goal.
    */
-  pointers(list: { x: number; rot: number; color: string; label: string; ahead: boolean }[]) {
+  pointers(list: Marker[]) {
     while (this.ptrEls.length < list.length) {
       const d = document.createElement('div');
       d.className = 'ptr';
-      d.innerHTML = '<span class="arrow">▲</span><div class="lbl"></div>';
       this.els.pointers.appendChild(d);
       this.ptrEls.push(d);
     }
+    // Markers that would overlap stack downward instead.
+    const W = innerWidth;
+    const rows: number[] = [];
+    const placed: number[][] = [];
+    [...list.keys()].sort((a, b) => list[a].x - list[b].x).forEach((i) => {
+      const x = list[i].x * W;
+      let r = 0;
+      while ((placed[r] ?? []).some((px) => Math.abs(px - x) < 34)) r++;
+      (placed[r] ??= []).push(x);
+      rows[i] = r;
+    });
     this.ptrEls.forEach((d, i) => {
       const p = list[i];
       css(d, 'display', p ? 'block' : 'none');
       if (!p) return;
       css(d, 'left', `${(p.x * 100).toFixed(1)}%`);
+      css(d, 'top', `${rows[i] * 38}px`);
       css(d, 'color', p.color);
-      if (d.classList.contains('ahead') !== p.ahead) d.classList.toggle('ahead', p.ahead);
-      css(d.firstChild as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
-      text(d.lastChild as HTMLElement, p.label);
+      const cls = `ptr${p.minor ? ' minor' : ''}${p.goal ? ' goal' : ''}${p.ahead ? ' ahead' : ''}${Math.abs(p.rot) > Math.PI / 2 ? ' behind' : ''}`;
+      if (d.className !== cls) d.className = cls;
+      if (d.dataset.icon !== p.icon) {
+        d.dataset.icon = p.icon;
+        d.innerHTML = `<svg viewBox="-20 -20 40 40">`
+          + `<g class="chev"><path d="M-4 -16 L0 -20 L4 -16" fill="none" stroke="currentColor" stroke-width="2"/></g>`
+          + `<circle class="track" r="13"/><circle class="ring" r="13" transform="rotate(-90)"/>`
+          + `<g transform="scale(0.95)">${ICON[p.icon] ?? ''}</g>`
+          + `<path class="brk" d="M-19 -12 V-19 H-12 M12 -19 H19 V-12 M19 12 V19 H12 M-12 19 H-19 V12"/></svg>`;
+      }
+      const svg = d.firstChild as SVGElement;
+      css(svg.querySelector('.chev') as unknown as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
+      const n = Math.max(0.02, Math.min(1, p.near));
+      (svg.querySelector('.ring') as SVGElement).setAttribute('stroke-dasharray', `${(n * RING_C).toFixed(1)} ${RING_C.toFixed(1)}`);
     });
   }
 
