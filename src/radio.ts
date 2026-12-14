@@ -67,8 +67,10 @@ export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
   private cache = new Map<string, AudioBuffer>();
   /** Waiting lines, played in turn. (`kind` is kept for grouping; nothing replaces anything for now.) */
-  private queue: { text: string; kind?: string }[] = [];
+  private queue: { text: string; kind?: string; dmg: number }[] = [];
   private busyUntil = 0;
+  /** How damaged the ship is, 0 (intact) .. 1 (hull gone), taken when a line is called: the comms crush with it. */
+  damage: () => number = () => 0;
   /** Called as a line starts, with its length in seconds (to duck the music under it). */
   onLine: ((seconds: number) => void) | null = null;
 
@@ -79,7 +81,7 @@ export class Radio {
     const a = this.audio;
     if (!a.running || !a.settings.sfxOn) return;
     if (this.queue.length >= QUEUE || this.queue.some((q) => q.text === text)) return;
-    this.queue.push({ text, kind });
+    this.queue.push({ text, kind, dmg: this.damage() });
     this.pump();
   }
 
@@ -91,11 +93,11 @@ export class Radio {
       setTimeout(() => this.pump(), wait * 1000 + 20);
       return;
     }
-    const text = this.queue.shift()!.text;
+    const { text, dmg } = this.queue.shift()!;
     const buf = this.render(text);
     if (!buf) return this.pump();
     this.busyUntil = ctx.currentTime + 0.12 + buf.duration + 0.25;
-    this.play(buf);
+    this.play(buf, dmg);
     this.onLine?.(buf.duration + 0.4);
   }
 
@@ -116,15 +118,16 @@ export class Radio {
   }
 
   /** The voice lab: say some SAM phonemes (or plain text) over the radio now, uncached. */
-  preview(input: string, phonetic: boolean) {
+  preview(input: string, phonetic: boolean, dmg = 0) {
     const buf = this.synth(phonetic ? input : input.toLowerCase(), phonetic);
-    if (buf) this.play(buf);
+    if (buf) this.play(buf, dmg);
     return buf?.duration ?? 0;
   }
 
-  private play(buf: AudioBuffer) {
+  private play(clean: AudioBuffer, dmg = 0) {
     const a = this.audio;
     const ctx = a.ctx!;
+    const buf = crush(ctx, clean, dmg);
     const t = ctx.currentTime + 0.02;
     const v0 = t + 0.1;
     const v1 = v0 + buf.duration;
@@ -275,4 +278,24 @@ function bandpass(x: Float32Array, out: Float32Array, f: number, q: number) {
     x2 = x1; x1 = x[i]; y2 = y1; y1 = v;
     out[i] = v;
   }
+}
+
+/**
+ * Damaged comms: fewer bits and a lower sample rate as `k` rises (0 leaves the line clean). At half
+ * damage the voice turns grainy; at full it's a coarse, aliased crunch, still just about readable.
+ */
+function crush(ctx: BaseAudioContext, buf: AudioBuffer, k: number): AudioBuffer {
+  if (k <= 0.01) return buf;
+  const bits = 9 - 5 * k; // 9 bits (a little grain) .. 4 bits
+  const levels = Math.pow(2, bits - 1);
+  const hold = Math.max(1, Math.round(1 + 3 * k)); // keep every sample .. every 4th
+  const src = buf.getChannelData(0);
+  const out = ctx.createBuffer(1, src.length, buf.sampleRate);
+  const d = out.getChannelData(0);
+  let v = 0;
+  for (let i = 0; i < src.length; i++) {
+    if (i % hold === 0) v = Math.round(src[i] * levels) / levels;
+    d[i] = v;
+  }
+  return out;
 }

@@ -337,6 +337,8 @@ export class Game {
     };
     this.audio.onStart = () => { this.music = new Music(this.audio); };
     this.radio.onLine = (sec) => this.music?.duck(0.35, sec);
+    // Comms crush as the hull goes: clean at full, rough at critical, worst as it breaches.
+    this.radio.damage = () => 1 - this.hull / CFG.ship.hull;
     setupSoundPanel(this.audio, {
       get: () => this.topDown,
       toggle: () => {

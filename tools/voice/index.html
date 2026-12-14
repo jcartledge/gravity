@@ -21,7 +21,7 @@
   input:focus { outline: none; border-color: #2affc0; }
   .reset { background: none; border: none; color: #6a8; cursor: pointer; font: inherit; font-size: 12px; padding: 0 4px; }
   .bar { position: sticky; top: 0; background: #05070aee; padding: 10px 0; display: flex; gap: 10px; flex-wrap: wrap; z-index: 1; }
-  .bar button { background: #0b1214; border: 1px solid #2affc0; color: #2affc0; font: inherit; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
+  .bar button, .bar select { background: #0b1214; border: 1px solid #2affc0; color: #2affc0; font: inherit; padding: 6px 12px; border-radius: 4px; cursor: pointer; }
   #out { width: 100%; min-height: 120px; margin-top: 10px; background: #0b1214; color: #ffe066; border: 1px solid #234; font: 12px ui-monospace, monospace; display: none; box-sizing: border-box; padding: 8px; }
   details { margin: 6px 0 18px; color: #8aa; font-size: 13px; }
   details code { color: #e8fff8; }
@@ -49,6 +49,12 @@
   <div class="bar">
     <button id="all">▶ Play all</button>
     <button id="copy">Copy changes</button>
+    <select id="hull" title="Hull condition: the comms crush as it drops">
+      <option value="3">hull 3 (clean)</option>
+      <option value="2">hull 2</option>
+      <option value="1">hull 1 (critical)</option>
+      <option value="0">hull 0 (breach)</option>
+    </select>
   </div>
   <textarea id="out" readonly></textarea>
   <div id="rows"></div>

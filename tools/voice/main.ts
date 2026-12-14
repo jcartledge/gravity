@@ -95,7 +95,8 @@ for (const line of LINES) {
 function play(r: Row) {
   const radio = setup();
   void ctx!.resume();
-  return radio.preview(r.ph.value.trim(), true);
+  const hull = Number((document.getElementById('hull') as HTMLSelectElement).value);
+  return radio.preview(r.ph.value.trim(), true, 1 - hull / 3);
 }
 
 document.getElementById('all')!.addEventListener('click', async () => {
