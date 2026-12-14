@@ -2590,7 +2590,8 @@ export class Game {
         bu.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(bf, (side * 0.7) / b.orbit(alt)));
         orthonormalize(bu, bf);
       }
-      if (yaw) turn(bu, bf, yaw);
+      // On an inside world u points away from your up, so a turn about it goes the other way.
+      if (yaw) turn(bu, bf, b.inverted ? -yaw : yaw);
       const mods = this.mods();
       if (missile) mods.seek = P.seekTurn;
       this.addBullet({
