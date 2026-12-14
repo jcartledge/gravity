@@ -144,7 +144,7 @@ export class Radio {
     wet.connect(a.verb);
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
-    hp.frequency.value = 380;
+    hp.frequency.value = 750; // thin, so it sits above the music rather than in it
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.value = 3200;
