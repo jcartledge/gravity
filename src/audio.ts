@@ -45,6 +45,8 @@ export class Audio {
   verb!: GainNode;
   echo!: GainNode;
   room!: GainNode;
+  /** Ping-pong delay for the ring gates. */
+  private gateDelay!: GainNode;
   /** Music's sends into the same reverb and echo (gated with the music level). */
   musicVerb!: GainNode;
   musicEcho!: GainNode;
@@ -191,6 +193,29 @@ export class Audio {
     const echoIn = ctx.createGain();
     echoIn.connect(delay).connect(tone).connect(fb).connect(delay);
     tone.connect(this.master);
+    // Gate delay: a ping-pong for the warp's ring gates, dotted eighths at the warp track's 96 bpm,
+    // each repeat darker and wider than the last. Into the effects bus, so it mutes with them.
+    {
+      const step = (60 / 96) * 0.75;
+      const l = ctx.createDelay(1), r = ctx.createDelay(1);
+      l.delayTime.value = step;
+      r.delayTime.value = step;
+      const dark = ctx.createBiquadFilter();
+      dark.type = 'lowpass';
+      dark.frequency.value = 3200;
+      const fbk = ctx.createGain();
+      fbk.gain.value = 0.55;
+      const merge = ctx.createChannelMerger(2);
+      this.gateDelay = ctx.createGain();
+      this.gateDelay.connect(l);
+      l.connect(r);
+      r.connect(dark).connect(fbk).connect(l);
+      l.connect(merge, 0, 0);
+      r.connect(merge, 0, 1);
+      const wet = ctx.createGain();
+      wet.gain.value = 0.8;
+      merge.connect(wet).connect(this.sfx);
+    }
     // The sends, gated with their side's level: effects into all three, music into reverb and echo. So
     // turning either off silences its tails too (the shared returns sit after the faders otherwise).
     const send = (to: AudioNode) => {
@@ -710,11 +735,15 @@ export class Audio {
   /** Ring gate passed: a chime that climbs with the streak. */
   gate(streak: number) {
     if (!this.ok('gate', 0.05)) return;
-    const d = this.out({}, { verb: 0.3, echo: 0.3 });
+    const d = this.out({}, { verb: 0.3 });
+    // Into the ping-pong as well: the chimes trail off left and right behind you.
+    const both = this.ctx!.createGain();
+    both.connect(d);
+    both.connect(this.gateDelay);
     // A short pentatonic figure that repeats, rather than an endless climb.
     const f = 659.3 * Math.pow(2, [0, 3, 5, 7, 10][streak % 5] / 12);
-    this.tone(d, { wave: 'triangle', f0: f, dur: 0.22, vol: 0.06 });
-    this.tone(d, { wave: 'sine', f0: f * 2, dur: 0.12, vol: 0.02 });
+    this.tone(both, { wave: 'triangle', f0: f, dur: 0.22, vol: 0.06 });
+    this.tone(both, { wave: 'sine', f0: f * 2, dur: 0.12, vol: 0.02 });
   }
 
   // ---------------------------------------------------------------- warp: pull, launch, capture
