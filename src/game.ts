@@ -699,19 +699,17 @@ export class Game {
   private supplyAmount = 0;
 
   /**
-   * Horizon markers for everything worth flying to on this world, and a bracket on the one that
-   * moves the stage on: the world goal (a key to crack, the bombs to crack it with, the open gate
-   * once the keys are done; Crown's master key and final gate; Kettle's anchors and vents; a
-   * hollow's caches, then the way out). Goal-level things only: no enemies, depots or repairs.
+   * Horizon pointers to goal-level targets on this world: keys, open gates, holes, Crown's master
+   * key and final gate, Kettle's anchors and vents, a hollow's caches and the way out, a bomb supply.
+   * No enemies, depots or repairs. A hidden hatch only gets a small one once you're near it.
    */
   private updatePointers() {
     const b = this.current;
     const right = tmp3.crossVectors(this.f, this.up).normalize();
-    type M = { u: THREE.Vector3; icon: string; color: THREE.Color | string; label: string; minor?: boolean };
+    type M = { u: THREE.Vector3; color: THREE.Color | string; label: string; minor?: boolean };
     const marks: M[] = [];
     const hex = (c: THREE.Color | string) => (typeof c === 'string' ? c : `#${c.getHexString()}`);
     const dist = (u: THREE.Vector3) => this.u.angleTo(u);
-    const nearest = <T extends { u: THREE.Vector3 }>(xs: T[]) => xs.reduce<T | null>((m, x) => (!m || dist(x.u) < dist(m.u) ? x : m), null);
 
     const F = this.fight;
     const ring = b.ring;
@@ -719,38 +717,26 @@ export class Game {
     const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
     const caches = b.structures.filter((s) => s.alive && s.kind === 'cache');
     const gates = b.links.filter((l) => l.open).map((l) => ({ l, u: windowAxis(b, l.to, new THREE.Vector3()) }));
-    let goal: { u: THREE.Vector3 } | null = null;
 
     if (F && (b === F.chamber || b === F.core)) {
       const live = (b === F.chamber ? F.anchors : F.vents).filter((s) => s.alive);
-      for (const s of live) marks.push({ u: s.u, icon: 'target', color: s.base, label: s.kind });
-      goal = nearest(live);
+      for (const s of live) marks.push({ u: s.u, color: s.base, label: s.kind });
     } else if (b.inverted) {
-      for (const c of caches) marks.push({ u: c.u, icon: 'depot', color: c.base, label: 'cache' });
+      for (const c of caches) marks.push({ u: c.u, color: c.base, label: 'cache' });
       const exit = b.holes.find((h) => h.open);
-      if (exit) marks.push({ u: exit.u, icon: 'up', color: exit.to.color, label: `↑ ${exit.to.name}` });
-      goal = nearest(caches) ?? exit ?? null;
+      if (exit) marks.push({ u: exit.u, color: exit.to.color, label: `↑ ${exit.to.name}` });
     } else {
-      for (const k of keys) marks.push({ u: k.u, icon: 'key', color: k.link!.to.color, label: `key → ${k.link!.to.name}` });
-      for (const g of gates) marks.push({ u: g.u, icon: 'gate', color: g.l.to.color, label: `→ ${g.l.to.name}` });
+      for (const k of keys) marks.push({ u: k.u, color: k.link!.to.color, label: `key → ${k.link!.to.name}` });
+      for (const g of gates) marks.push({ u: g.u, color: g.l.to.color, label: `→ ${g.l.to.name}` });
       for (const h of b.holes) {
         // The hatch stays a find: a small marker, and only once you're near it.
-        if (h.hatch?.alive) { if (dist(h.u) * b.radius < CFG.hatchSpot) marks.push({ u: h.u, icon: 'hatch', color: h.to.color, label: '', minor: true }); }
-        else if (h.open) marks.push({ u: h.u, icon: 'down', color: h.to.color, label: `↓ ${h.to.name}` });
+        if (h.hatch?.alive) { if (dist(h.u) * b.radius < CFG.hatchSpot) marks.push({ u: h.u, color: h.to.color, label: '', minor: true }); }
+        else if (h.open) marks.push({ u: h.u, color: h.to.color, label: `↓ ${h.to.name}` });
       }
-      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, icon: 'key', color: ring.armed ? WHITE_C : new THREE.Color(0x666666), label: 'master key' });
-      if (this.finalGate) marks.push({ u: this.finalGate.axis, icon: 'gate', color: WHITE_C, label: 'final gate' });
-
-      // The world goal.
-      const bombsFor = (k: Structure) => this.bombs > 0 || keyShielded(k);
-      if (this.finalGate) goal = { u: this.finalGate.axis };
-      else if (ring?.armed && ring.master.alive) goal = this.bombs > 0 || !sup ? ring.master : sup;
-      else if (keys.length) {
-        const k = nearest(keys)!;
-        goal = bombsFor(k) || !sup ? k : sup;
-      } else goal = nearest(gates);
+      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, color: ring.armed ? WHITE_C : new THREE.Color(0x666666), label: 'master key' });
+      if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C, label: 'final gate' });
     }
-    if (sup) marks.push({ u: sup.u, icon: 'bomb', color: '#ffe066', label: 'bombs' });
+    if (sup) marks.push({ u: sup.u, color: '#ffe066', label: 'bombs' });
     const list: Marker[] = marks.map((m) => {
       const dir = tangentToward(this.u, m.u, tmp);
       const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
@@ -758,16 +744,13 @@ export class Game {
         x: 0.5 + THREE.MathUtils.clamp(bearing / (Math.PI / 2), -1, 1) * 0.42,
         rot: bearing,
         color: hex(m.color),
-        icon: m.icon,
         label: `${m.label} ${Math.round(dist(m.u) * b.radius)}`.trim(),
-        near: 1 - dist(m.u) / Math.PI,
         ahead: Math.abs(bearing) < 0.12,
         minor: m.minor,
-        goal: goal?.u === m.u,
       };
     });
-    // Side targets under the rest, the goal on top.
-    list.sort((p, q) => Number(!!q.minor) - Number(!!p.minor) || Number(!!p.goal) - Number(!!q.goal));
+    // Side targets under the rest.
+    list.sort((p, q) => Number(!!q.minor) - Number(!!p.minor));
     this.hud.pointers(list);
   }
 

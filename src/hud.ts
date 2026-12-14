@@ -36,11 +36,6 @@ const ICON: Record<string, string> = {
   shield: '<polygon points="0,-8 7,-4 7,4 0,8 -7,4 -7,-4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   bomb: '<polygon points="0,-7 7,0 0,7 -7,0" fill="#ffe066"/>',
   hull: '<path d="M0 -8 L7 6 L0 3 L-7 6 Z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.6"/>',
-  hatch: '<rect x="-6" y="-6" width="12" height="12" fill="currentColor" fill-opacity="0.25" stroke="currentColor" stroke-width="1.8"/><path d="M-6 -6 L6 6 M6 -6 L-6 6" stroke="currentColor" stroke-width="1.4"/>',
-  down: '<circle r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M0 -4 L0 3 M-3.5 0 L0 3.5 L3.5 0" fill="none" stroke="currentColor" stroke-width="1.8"/>',
-  up: '<circle r="7" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M0 4 L0 -3 M-3.5 0 L0 -3.5 L3.5 0" fill="none" stroke="currentColor" stroke-width="1.8"/>',
-  depot: '<rect x="-6" y="-5" width="12" height="10" fill="none" stroke="currentColor" stroke-width="1.8"/><polygon points="0,-3 3,0 0,3 -3,0" fill="#ffe066"/>',
-  target: '<circle r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M0 -9 L0 -4 M0 4 L0 9 M-9 0 L-4 0 M4 0 L9 0" stroke="currentColor" stroke-width="1.6"/>',
 };
 const icon = (k: string, extra = '') => `<svg class="ic" viewBox="-9 -9 18 18">${ICON[k] ?? extra}</svg>`;
 
@@ -64,18 +59,12 @@ export interface Marker {
   /** Bearing in radians, 0 straight ahead. */
   rot: number;
   color: string;
-  icon: string;
   label: string;
-  /** 0 far .. 1 on it: how far round the distance ring is drawn. */
-  near: number;
   /** Lined up on it. */
   ahead: boolean;
   /** Side targets (depots, repairs) draw small and faint. */
   minor?: boolean;
-  /** The current goal: bracketed. */
-  goal?: boolean;
 }
-const RING_C = 2 * Math.PI * 13;
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** The ship's outline: lives, everywhere they're shown. */
@@ -155,9 +144,8 @@ export class Hud {
   }
 
   /**
-   * Target markers along the strip a third of the way down, placed by bearing: the target's icon in
-   * its colour, a ring that closes as you near it, a chevron pointing its way, and a bracket on the
-   * current goal.
+   * Target pointers along the strip a third of the way down, placed by bearing: an arrow in the
+   * target's colour turned its way, with a label. `ahead` blinks it when you're lined up.
    */
   pointers(list: Marker[]) {
     while (this.ptrEls.length < list.length) {
@@ -172,7 +160,7 @@ export class Hud {
     const lefts: number[] = [];
     const placed: [number, number][][] = [];
     [...list.keys()].sort((a, b) => list[a].x - list[b].x).forEach((i) => {
-      const w = Math.max(40, list[i].label.length * 7) / 2 + 4;
+      const w = Math.max(24, list[i].label.length * 8) / 2 + 6;
       const x = Math.max(w, Math.min(W - w, list[i].x * W));
       let r = 0;
       while ((placed[r] ?? []).some(([px, pw]) => Math.abs(px - x) < pw + w)) r++;
@@ -185,23 +173,13 @@ export class Hud {
       css(d, 'display', p ? 'block' : 'none');
       if (!p) return;
       css(d, 'left', `${lefts[i].toFixed(0)}px`);
-      css(d, 'top', `${rows[i] * 58}px`);
+      css(d, 'top', `${rows[i] * 40}px`);
       css(d, 'color', p.color);
-      const cls = `ptr${p.minor ? ' minor' : ''}${p.goal ? ' goal' : ''}${p.ahead ? ' ahead' : ''}${Math.abs(p.rot) > Math.PI / 2 ? ' behind' : ''}`;
+      const cls = `ptr${p.minor ? ' minor' : ''}${p.ahead ? ' ahead' : ''}`;
       if (d.className !== cls) d.className = cls;
-      if (d.dataset.icon !== p.icon) {
-        d.dataset.icon = p.icon;
-        d.innerHTML = `<svg viewBox="-20 -20 40 40">`
-          + `<g class="chev"><path d="M-4 -16 L0 -20 L4 -16" fill="none" stroke="currentColor" stroke-width="2"/></g>`
-          + `<circle class="track" r="13"/><circle class="ring" r="13" transform="rotate(-90)"/>`
-          + `<g transform="scale(0.95)">${ICON[p.icon] ?? ''}</g>`
-          + `<path class="brk" d="M-19 -12 V-19 H-12 M12 -19 H19 V-12 M19 12 V19 H12 M-12 19 H-19 V12"/></svg><div class="lbl"></div>`;
-      }
+      if (!d.firstChild) d.innerHTML = '<span class="arrow">▲</span><div class="lbl"></div>';
+      css(d.firstChild as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
       text(d.lastChild as HTMLElement, p.label);
-      const svg = d.firstChild as SVGElement;
-      css(svg.querySelector('.chev') as unknown as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
-      const n = Math.max(0.02, Math.min(1, p.near));
-      (svg.querySelector('.ring') as SVGElement).setAttribute('stroke-dasharray', `${(n * RING_C).toFixed(1)} ${RING_C.toFixed(1)}`);
     });
   }
 
@@ -285,7 +263,7 @@ export class Hud {
 
   /** World point → screen px (set by the game, from its camera). `on` false when behind you. */
   project: (p: { x: number; y: number; z: number }) => { x: number; y: number; on: boolean } = () => ({ x: 0, y: 0, on: false });
-  private calls: { el: HTMLDivElement; p: { x: number; y: number; z: number }; age: number; life: number; row: number }[] = [];
+  private calls: { el: HTMLDivElement; p: { x: number; y: number; z: number }; age: number; life: number; row: number; w: number }[] = [];
   private callPool: HTMLDivElement[] = [];
 
   /** Callout: short text pinned to where something happened, drifting up as it fades (+250, SHIELD DOWN). */
@@ -301,7 +279,7 @@ export class Hud {
     // Callouts fired at the same spot together stack instead of overlapping.
     let row = 0;
     for (const c of this.calls) if (c.age < 0.4 && (c.p === at || (Math.abs(c.p.x - at.x) + Math.abs(c.p.y - at.y) + Math.abs(c.p.z - at.z)) < 3)) row = Math.max(row, c.row + 1);
-    this.calls.push({ el, p: opts.follow ? at : { x: at.x, y: at.y, z: at.z }, age: 0, life: opts.small ? 0.8 : 1.3, row });
+    this.calls.push({ el, p: opts.follow ? at : { x: at.x, y: at.y, z: at.z }, age: 0, life: opts.small ? 0.8 : 1.3, row, w: el.offsetWidth / 2 + 6 });
   }
   private retire(i: number) {
     const c = this.calls.splice(i, 1)[0];
@@ -316,7 +294,7 @@ export class Hud {
       const q = this.project(c.p);
       const k = c.age / c.life;
       css(c.el, 'opacity', q.on ? (k < 0.1 ? k / 0.1 : 1 - Math.max(0, (k - 0.6) / 0.4)).toFixed(2) : '0');
-      css(c.el, 'transform', `translate(${q.x.toFixed(0)}px, ${(q.y - 18 - 22 * c.row - 46 * (1 - (1 - k) ** 2)).toFixed(0)}px) translate(-50%, -50%)`);
+      css(c.el, 'transform', `translate(${Math.max(c.w, Math.min(innerWidth - c.w, q.x)).toFixed(0)}px, ${(q.y - 18 - 22 * c.row - 46 * (1 - (1 - k) ** 2)).toFixed(0)}px) translate(-50%, -50%)`);
     }
   }
 
