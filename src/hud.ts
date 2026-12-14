@@ -13,7 +13,6 @@ export interface HudState {
   hullMax: number;
   lives: number;
   livesMax: number;
-  charge: number;
   /** The status line: an icon sentence for the state you're in (see StatusPart). */
   status: StatusPart[];
   bombs: number;
@@ -107,7 +106,6 @@ export class Hud {
     score: $('score'),
     card: $('card'),
     window: $('window'),
-    charge: $('charge-bar'),
     msg: $('msg'),
     callouts: $('callouts'),
     bombs: $('bombs'),
@@ -342,7 +340,6 @@ export class Hud {
         .map((r) => `<span class="${r.fresh ? 'route-new' : ''}" style="color:${r.color};opacity:${r.open ? 1 : 0.45}">${r.open ? '▶' : '▷'} ${r.name}${r.fresh ? ' ✦' : ''}</span>`)
         .join('');
     }
-    css(e.charge, 'width', `${(Math.min(1, s.charge) * 100).toFixed(1)}%`);
     if (this.flashT > 0) {
       this.flashT = Math.max(0, this.flashT - (s.realDt ?? dt));
       const k = this.flashT / this.flashDur;

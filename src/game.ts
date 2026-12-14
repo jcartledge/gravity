@@ -2856,7 +2856,6 @@ export class Game {
         bodyInfo: '',
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
-        charge: this.charge,
         status: this.statusLine(atHole ? hole : null, ls, to),
         ...this.hudCommon(),
       });
@@ -2867,7 +2866,6 @@ export class Game {
         bodyInfo: '',
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
-        charge: tr.dist / tr.rail.length,
         status: [],
         ...this.hudCommon(),
       });
