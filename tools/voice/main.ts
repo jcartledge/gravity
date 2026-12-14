@@ -20,9 +20,8 @@ const LINES = [
   'Hull damage.',
   'Hull breach.',
   'Hull repaired.',
-  ...['Spread', 'Seek', 'Blast', 'Pierce'].flatMap((m) => [`${m} one.`, `${m} lost.`]),
-  'Spread two.', 'Spread three.', 'Spread four.', 'Spread five.', 'Spread six.',
-  'Plus one bomb.', 'Plus two bombs.', 'Plus three bombs.',
+  ...['Spread', 'Seek', 'Blast', 'Pierce'].flatMap((m) => [`${m} plus one.`, `${m} lost.`]),
+  'Bombs plus one.', 'Bombs plus two.', 'Bombs plus three.',
 ];
 
 const toPh = (t: string) => phonemes(t).trim();

@@ -1626,8 +1626,7 @@ export class Game {
     if (s.kind === 'depot') {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
-      if (this.bombs > before) this.hud.callout(`+${this.bombs - before}`, tmp.copy(at).addScaledVector(this.up, 2), { icon: 'bomb', color: '#ffe066' });
-      this.sayBombs(this.bombs - before);
+      this.bombsGained(this.bombs - before, tmp.copy(at).addScaledVector(this.up, 2).clone(), false);
     }
     if (s.kind === 'hatch') {
       const hole = this.current.holes.find((h) => h.hatch === s);
@@ -2360,8 +2359,7 @@ export class Game {
       this.blasts.shell(this.pos, c, 4, 0.3);
       this.hud.hit(`#${c.getHexString()}`, 0.45);
       this.addShake(0.6);
-      this.hud.callout('−', this.pos, { mod: lost, color: `#${c.getHexString()}`, follow: true });
-      this.radio.say(`${MOD_NAME[lost]} lost.`, 'mod');
+      this.announce(`${MOD_NAME[lost]} lost.`, this.pos, { mod: lost, color: `#${c.getHexString()}`, follow: true });
       this.audio.hurt(false);
       return;
     }
@@ -2547,8 +2545,7 @@ export class Game {
       const n = Math.max(1, this.supplyAmount);
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
-      this.hud.callout(`+${this.bombs - before}`, this.pos, { icon: 'bomb', color: '#ffe066', follow: true });
-      this.sayBombs(this.bombs - before);
+      this.bombsGained(this.bombs - before, this.pos, true);
       return;
     }
     if (kind === 'hull') {
@@ -2560,14 +2557,19 @@ export class Game {
       return;
     }
     this.loadout.add(kind);
-    const lvl = this.loadout.level(kind);
-    this.hud.callout(String(lvl), this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
-    this.radio.say(`${MOD_NAME[kind]} ${NUMBER[lvl] ?? lvl}.`, 'mod');
+    this.announce(`${MOD_NAME[kind]} plus one.`, this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
   }
 
-  /** "Plus two bombs." */
-  private sayBombs(n: number) {
-    if (n > 0) this.radio.say(`Plus ${NUMBER[n] ?? n} ${n === 1 ? 'bomb' : 'bombs'}.`, 'bombs');
+  /** "Bombs plus two.", on screen at `at` and over the radio. */
+  private bombsGained(n: number, at: THREE.Vector3, follow: boolean) {
+    if (n <= 0) return;
+    this.announce(`Bombs plus ${NUMBER[n] ?? n}.`, at, { icon: 'bomb', color: '#ffe066', follow });
+  }
+
+  /** One line, said and shown the same: "Spread plus one." over the radio is SPREAD PLUS ONE on screen. */
+  private announce(line: string, at: THREE.Vector3, opts: Parameters<Hud['callout']>[2]) {
+    this.hud.callout(line.replace(/\.$/, '').toUpperCase(), at, opts);
+    this.radio.say(line);
   }
 
   /** Every shot carries the build's blast and pierce, the ship's and the pods' alike. */
