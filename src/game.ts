@@ -222,7 +222,7 @@ export class Game {
   private realDt = 0;
   /** Out-of-body after losing a ship: real seconds left. Time crawls, the camera floats up, then springs back. */
   private ghost = 0;
-  private static readonly GHOST = 3.4;
+  private static readonly GHOST = 3.9;
   private static readonly GHOST_RETURN = 0.75;
   /** Game over: float away and keep rising, no return. */
   private ghostFinal = false;
