@@ -19,7 +19,22 @@ export const VOCODE = { mix: 0.6, chord: [110, 164.81, 196, 261.63], bands: 16 }
  * Pronunciation fixes: a line's text → the SAM phonemes to say instead. Lines not listed are read
  * from their text. Worked out in the voice lab (tools/voice).
  */
-export const SAY: Record<string, string> = {};
+export const SAY: Record<string, string> = {
+  'Halo': '/HEY4LOW',
+  'Vane': 'VEY4N',
+  'Crown': 'KRAWN',
+  'Crucible': 'KRUWSIHBAHL',
+  'Core': 'KOH5R',
+  'Halo open.': '/HEY4LOW OWPEHN.',
+  'Vane open.': 'VEY4N OWPEHN.',
+  'Crown open.': 'KRAWN OWPEHN.',
+  'Hull critical.': '/HAH5L KRIHTTIHKUL.',
+  'No bombs.': 'NOW BAAMZ.',
+  'Crown armed. Bomb the master key.': 'KRAWN AA5RMD. BAAM DHAX MAEAESTER KIY4.',
+  'Final gate.': 'FAYNAHL GEYT.',
+  'Crucible. Break the anchors.': 'KRUWSIHBUL. BREY4K DHIY AENKERZ.',
+  'Core. Hit the vents.': 'KOH5R. /HIHT DHAX VEHNTS.',
+};
 
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
