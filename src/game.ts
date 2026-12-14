@@ -451,7 +451,9 @@ export class Game {
   /** The frame step: game time slowed by the pause ease, and nothing at all once fully paused. */
   tick(dt: number) {
     this.pauseK = THREE.MathUtils.clamp(this.pauseK + (this.paused ? dt : -dt) / Game.PAUSE_EASE, 0, 1);
-    const scale = 1 - THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
+    const eased = THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
+    this.music?.pause(eased);
+    const scale = 1 - eased;
     if (scale > 0.001) this.update(dt * scale);
   }
   togglePause() {
@@ -462,8 +464,6 @@ export class Game {
     if (this.paused) this.idleAtPause = now - this.lastInput;
     else this.lastInput = now - this.idleAtPause;
     this.audio.hold(this.paused);
-    // The music plays on, muffled; the next update puts it back how the game wants it.
-    if (this.paused) this.music?.under(true, 450);
     document.getElementById('paused')!.classList.toggle('on', this.paused);
   }
 
@@ -1159,7 +1159,7 @@ export class Game {
     this.energy += (target - this.energy) * damp(target > this.energy ? 1.5 : 0.3, dt);
     m.energy = this.energy;
     m.open = this.charge;
-    if (!this.paused) m.under(this.ghost > 0);
+    m.under(this.ghost > 0);
   }
 
   /** Inside a fort: firing structures close by. */

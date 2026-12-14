@@ -63,7 +63,12 @@ export class Music {
     this.tone.type = 'lowpass';
     this.tone.frequency.value = 20000;
     this.tone.Q.value = 0.8;
-    this.mix.connect(this.tone).connect(audio.music);
+    // The pause filter: its own stage, driven frame by frame with the pause ease (see pause()).
+    this.hush = ctx.createBiquadFilter();
+    this.hush.type = 'lowpass';
+    this.hush.frequency.value = 20000;
+    this.hush.Q.value = 0.7;
+    this.mix.connect(this.tone).connect(this.hush).connect(audio.music);
     this.noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const d = this.noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -94,6 +99,21 @@ export class Music {
     f.cancelScheduledValues(t);
     f.setValueAtTime(Math.max(300, 20000 * (1 - depth) ** 3), t);
     f.setTargetAtTime(20000, t + 0.05, time / 3);
+  }
+
+  private hush: BiquadFilterNode;
+  /**
+   * Paused: `k` 0..1 along the pause ease (already eased). The cutoff sweeps on a log scale, so the
+   * sound closes down at the same rate the picture slows; at full pause only a dull thud of the low end.
+   */
+  private hushK = 0;
+  pause(k: number) {
+    if (k === this.hushK) return;
+    this.hushK = k;
+    const f = 20000 * Math.pow(120 / 20000, k);
+    const t = this.ctx.currentTime;
+    this.hush.frequency.setTargetAtTime(f, t, 0.012);
+    this.hush.Q.setTargetAtTime(0.7 + 1.3 * k, t, 0.012);
   }
 
   /** The cutoff the music is muffled at (0: not muffled). */
