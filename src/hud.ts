@@ -14,7 +14,8 @@ export interface HudState {
   lives: number;
   livesMax: number;
   charge: number;
-  windowText: string;
+  /** The status line: an icon sentence for the state you're in (see StatusPart). */
+  status: StatusPart[];
   bombs: number;
   bombsMax: number;
   routes: { name: string; color: string; open: boolean; fresh: boolean }[];
@@ -22,6 +23,28 @@ export interface HudState {
   mods: { kind: string; color: string }[];
   modsMax: number;
 }
+
+/** One piece of the status line: an icon, some text, or both, in a colour. */
+export interface StatusPart {
+  icon?: 'gate' | 'key' | 'shield' | 'bomb';
+  text?: string;
+  color?: string;
+}
+
+/** Small inline icons for the status line and callouts. */
+const ICON: Record<string, string> = {
+  gate: '<circle r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><circle r="2" fill="currentColor"/>',
+  key: '<polygon points="0,-8 6,0 0,8 -6,0" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.8"/><circle r="2" fill="currentColor"/>',
+  shield: '<polygon points="0,-8 7,-4 7,4 0,8 -7,4 -7,-4" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  bomb: '<polygon points="0,-7 7,0 0,7 -7,0" fill="#ffe066"/>',
+  hull: '<path d="M0 -8 L7 6 L0 3 L-7 6 Z" fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.6"/>',
+};
+const icon = (k: string, extra = '') => `<svg class="ic" viewBox="-9 -9 18 18">${ICON[k] ?? extra}</svg>`;
+
+/** A callout's options: colour, an icon before the text, or a mod's shape (by kind). */
+export interface CalloutOpts {
+  /** Track the point as it moves (the ship) instead of pinning where it was. */
+  follow?: boolean; color?: string; icon?: string; mod?: string; small?: boolean }
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** The ship's outline: lives, everywhere they're shown. */
@@ -67,6 +90,7 @@ export class Hud {
     window: $('window'),
     charge: $('charge-bar'),
     msg: $('msg'),
+    callouts: $('callouts'),
     bombs: $('bombs'),
     routes: $('routes'),
     mods: $('mods'),
@@ -74,9 +98,7 @@ export class Hud {
     hit: $('hit'),
     pointers: $('pointers'),
     flash: $('flash'),
-    ships: $('ships'),
   };
-  private shipsTimer = 0;
 
   /** null hides the autopilot tag. (What it's doing will show as a bracket on its goal, not a sentence.) */
   autopilot(intent: string | null) {
@@ -134,8 +156,9 @@ export class Hud {
   ships(_alive: number, _max: number, duration: number, lost = -1, over = false) {
     if (lost >= 0) this.dying = 1.1;
     if (over) {
-      this.els.ships.classList.add('gameover', 'on');
-      this.shipsTimer = duration;
+      this.bannerQ.length = 0;
+      this.msgTimer = 0;
+      this.banner('GAME OVER', duration, { big: true });
     }
   }
   private dying = 0;
@@ -211,11 +234,62 @@ export class Hud {
       .join('');
   }
 
-  message(text: string, duration = 1.6) {
-    this.els.msg.textContent = text;
-    this.els.msg.style.opacity = '1';
+  /**
+   * Banner: centre screen, for the big beats only (a world on arrival, a route opening, CORE, STAGE
+   * CLEAR, GAME OVER). One at a time; the next waits its turn.
+   */
+  banner(text: string, duration = 1.8, opts: { color?: string; big?: boolean; small?: boolean } = {}) {
+    if (this.msgTimer > 0 && this.bannerQ.length < 3) {
+      this.bannerQ.push([text, duration, opts]);
+      return;
+    }
+    const e = this.els.msg;
+    e.textContent = text;
+    e.style.color = opts.color ?? '';
+    e.className = opts.big ? 'big' : opts.small ? 'small' : '';
+    e.style.opacity = '1';
     this.msgTimer = duration;
   }
+  private bannerQ: [string, number, { color?: string; big?: boolean; small?: boolean }][] = [];
+
+  /** World point → screen px (set by the game, from its camera). `on` false when behind you. */
+  project: (p: { x: number; y: number; z: number }) => { x: number; y: number; on: boolean } = () => ({ x: 0, y: 0, on: false });
+  private calls: { el: HTMLDivElement; p: { x: number; y: number; z: number }; age: number; life: number; row: number }[] = [];
+  private callPool: HTMLDivElement[] = [];
+
+  /** Callout: short text pinned to where something happened, drifting up as it fades (+250, SHIELD DOWN). */
+  callout(text: string, at: { x: number; y: number; z: number }, opts: CalloutOpts = {}) {
+    if (this.calls.length >= 24) this.retire(0);
+    const el = this.callPool.pop() ?? document.createElement('div');
+    el.className = `call${opts.small ? ' small' : ''}`;
+    el.style.color = opts.color ?? '';
+    const pre = opts.mod ? `<svg class="ic" viewBox="-10 -11 20 22"><g fill="currentColor" fill-opacity="0.35" stroke="currentColor" stroke-width="1.8">${MOD_GLYPH[opts.mod] ?? ''}</g></svg>` : opts.icon ? icon(opts.icon) : '';
+    el.innerHTML = pre + (text ? `<span>${text}</span>` : '');
+    el.style.opacity = '0';
+    this.els.callouts.appendChild(el);
+    // Callouts fired at the same spot together stack instead of overlapping.
+    let row = 0;
+    for (const c of this.calls) if (c.age < 0.4 && (c.p === at || (Math.abs(c.p.x - at.x) + Math.abs(c.p.y - at.y) + Math.abs(c.p.z - at.z)) < 3)) row = Math.max(row, c.row + 1);
+    this.calls.push({ el, p: opts.follow ? at : { x: at.x, y: at.y, z: at.z }, age: 0, life: opts.small ? 0.8 : 1.3, row });
+  }
+  private retire(i: number) {
+    const c = this.calls.splice(i, 1)[0];
+    c.el.remove();
+    this.callPool.push(c.el);
+  }
+  private updateCallouts(dt: number) {
+    for (let i = this.calls.length - 1; i >= 0; i--) {
+      const c = this.calls[i];
+      c.age += dt;
+      if (c.age >= c.life) { this.retire(i); continue; }
+      const q = this.project(c.p);
+      const k = c.age / c.life;
+      css(c.el, 'opacity', q.on ? (k < 0.1 ? k / 0.1 : 1 - Math.max(0, (k - 0.6) / 0.4)).toFixed(2) : '0');
+      css(c.el, 'transform', `translate(${q.x.toFixed(0)}px, ${(q.y - 18 - 22 * c.row - 46 * (1 - (1 - k) ** 2)).toFixed(0)}px) translate(-50%, -50%)`);
+    }
+  }
+
+  private statusKey = '';
 
   update(dt: number, s: HudState) {
     const e = this.els;
@@ -244,7 +318,14 @@ export class Hud {
         e.hit.style.background = `radial-gradient(ellipse at center, transparent 35%, ${col} 140%)`;
       }
     }
-    text(e.window, s.windowText);
+    const sk = JSON.stringify(s.status);
+    if (sk !== this.statusKey) {
+      this.statusKey = sk;
+      e.window.innerHTML = s.status
+        .map((q) => `<span style="${q.color ? `color:${q.color}` : ''}">${q.icon ? icon(q.icon) : ''}${q.text ?? ''}</span>`)
+        .join('');
+    }
+    this.updateCallouts(s.realDt ?? dt);
     this.renderBombs(s);
     const rk = JSON.stringify(s.routes);
     if (rk !== this.routesKey) {
@@ -266,13 +347,13 @@ export class Hud {
       e.flash.style.opacity = String(this.flashK * k * k);
       e.flash.style.display = this.flashT > 0 ? 'block' : 'none';
     }
-    if (this.shipsTimer > 0) {
-      this.shipsTimer -= s.realDt ?? dt;
-      if (this.shipsTimer <= 0) this.els.ships.classList.remove('on', 'gameover');
-    }
     if (this.msgTimer > 0) {
-      this.msgTimer -= dt;
-      if (this.msgTimer <= 0) e.msg.style.opacity = '0';
+      this.msgTimer -= s.realDt ?? dt;
+      if (this.msgTimer <= 0) {
+        e.msg.style.opacity = '0';
+        const next = this.bannerQ.shift();
+        if (next) this.banner(...next);
+      }
     }
   }
 }

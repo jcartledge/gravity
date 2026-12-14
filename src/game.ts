@@ -16,6 +16,7 @@ import { setupMouse } from './mouse';
 import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
+import type { StatusPart } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
@@ -271,7 +272,11 @@ export class Game {
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
     this.buildBeacon();
     this.field = new EnemyField(this.scene, this.particles, {
-      score: (n) => { this.score += n; },
+      score: (n, at) => {
+        this.score += n;
+        // Every kill and hit floats its score up from where it happened. (Bullets cancelled by a blast are too small to call out.)
+        if (n >= 50) this.hud.callout(`+${n}`, at, { small: true });
+      },
       hurt: () => this.hurt(),
       killed: (kind, at) => {
         this.drop(kind, at);
@@ -285,6 +290,14 @@ export class Game {
     });
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
     this.audio.place = (src, k) => this.placeOf(src, k);
+    // Callouts are pinned in the world: project them through the camera each frame.
+    this.hud.project = (p) => {
+      this.camera.updateMatrixWorld();
+      const v = tmpA.set(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);
+      const on = v.z < -0.5;
+      v.applyMatrix4(this.camera.projectionMatrix);
+      return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight, on };
+    };
     this.audio.onStart = () => { this.music = new Music(this.audio); };
     setupSoundPanel(this.audio, {
       get: () => this.topDown,
@@ -307,7 +320,7 @@ export class Game {
     setupTouch(this.input);
     setupMouse(this.input);
     setupGamepad(this.input);
-    this.input.onPad = (text) => this.hud.message(text, 2.5);
+    this.input.onPad = (text) => this.hud.banner(text, 2.5, { small: true });
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
       if (code === 'KeyF') toggleFullscreen();
@@ -349,8 +362,7 @@ export class Game {
     }, { capture: true, passive: true });
     if (location.hash === '#kettle') this.debugFight(false);
     if (location.hash === '#core') this.debugFight(true);
-    this.hud.message(`orbit: ${this.current.name}`);
-    this.hud.ships(this.lives, CFG.ship.lives, 2.5);
+    this.hud.banner(this.current.name, 2, { color: `#${this.current.color.getHexString()}` });
   }
 
   /** Live view of the ship for enemies (getters so altitude is never stale). */
@@ -394,7 +406,6 @@ export class Game {
     if (on) this.input.resetMouse();
     this.lastInput = performance.now();
     this.hud.autopilot(on ? '' : null);
-    if (!on) this.hud.message('you have control', 1.2);
   }
 
   // ---------------------------------------------------------------- loop
@@ -658,7 +669,7 @@ export class Game {
     this.pickups.spawn(b, at, 'bomb', true);
     this.blasts.ring(b.worldPos(u, 0.2, new THREE.Vector3()), u, 0xffe066, 14, 0.8);
     this.particles.burst(at, COL.bomb, 60, 12);
-    this.hud.message('emergency bomb supply', 1.4);
+    this.hud.callout('SUPPLY', at, { icon: 'bomb', color: '#ffe066' });
   }
   private supplyAmount = 0;
 
@@ -1047,7 +1058,7 @@ export class Game {
     this.particles.burst(this.pos, new THREE.Color(0xffffff), 260, 30, 1.6);
     this.hud.flash('#ffffff', 0.7, 1.2);
     this.bloomBoost = 0.8;
-    this.hud.message('STAGE CLEAR', 9);
+    this.hud.banner('STAGE CLEAR', 9, { big: true });
     this.audio.bigBoom({}, [261.6, 329.6, 392, 493.9]);
   }
 
@@ -1134,7 +1145,7 @@ export class Game {
     this.blasts.flash(this.pos, hot, 20, 0.6);
     this.blasts.shell(this.pos, hot, 16, 0.8);
     this.addRumble(0.8);
-    this.hud.message('CORE', 2.2);
+    this.hud.banner('CORE', 2.2, { color: `#${F.core.color.getHexString()}` });
     // The core answers: a flare at the centre.
     this.blasts.shell(F.chamber.center, hot, 30, 1.4, 0.3);
     this.particles.burst(F.chamber.center, hot, 120, 30, 1.2);
@@ -1226,7 +1237,7 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     const left = F.anchors.filter((a) => a.alive).length;
     if (left > 0) {
-      this.hud.message(`anchor ${F.anchors.length - left}/${F.anchors.length}`, 1.4);
+      this.hud.callout(`${F.anchors.length - left}/${F.anchors.length}`, g, { color: `#${c.getHexString()}` });
       return;
     }
     // Last one: the shield goes, and the core starts to swell.
@@ -1305,7 +1316,7 @@ export class Game {
     this.blasts.ring(g, this.u, core.color, 60, 1.4);
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
     this.addShake(0.5);
-    this.hud.message('CORE', 2.2);
+    this.hud.banner('CORE', 2.2, { color: `#${F.core.color.getHexString()}` });
   }
 
   private ventDown(s: Structure) {
@@ -1323,7 +1334,7 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.5);
     const left = F.vents.filter((v) => v.alive).length;
     if (left > 0) {
-      this.hud.message(`vent ${F.vents.length - left}/${F.vents.length}`, 1.4);
+      this.hud.callout(`${F.vents.length - left}/${F.vents.length}`, g, { color: `#${c.getHexString()}` });
       return;
     }
     // The last vent: the core comes apart under you, then the stage is clear.
@@ -1506,7 +1517,7 @@ export class Game {
     this.blasts.ring(b.worldPos(key.u, 0.2, new THREE.Vector3()), key.u, c, 30, 0.8);
     this.particles.burst(at, c, 120, 18, 0.9);
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
-    if (key.kind === 'key') this.hud.message(`shield down → ${key.link?.to.name ?? ''} · bomb the key`, 1.8);
+    if (key.kind === 'key') this.hud.callout('SHIELD DOWN', at, { icon: 'shield', color: `#${c.getHexString()}` });
   }
 
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
@@ -1517,11 +1528,13 @@ export class Game {
     if (s.kind === 'turret' || s.kind === 'flak') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
-    this.score += { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, beacon: 0, master: 5000, anchor: 2000, vent: 2500 }[s.kind] ?? 0;
+    const pts = { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, beacon: 0, master: 5000, anchor: 2000, vent: 2500 }[s.kind] ?? 0;
+    this.score += pts;
+    if (pts) this.hud.callout(`+${pts}`, at, { small: pts < 1000 });
     if (s.kind === 'depot') {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
-      if (this.bombs > before) this.hud.message(`+${this.bombs - before} bombs`, 0.8);
+      if (this.bombs > before) this.hud.callout(`+${this.bombs - before}`, tmp.copy(at).addScaledVector(this.up, 2), { icon: 'bomb', color: '#ffe066' });
     }
     if (s.kind === 'hatch') {
       const hole = this.current.holes.find((h) => h.hatch === s);
@@ -1542,7 +1555,7 @@ export class Game {
       s.link.open = true;
       this.buildBeacon();
       this.radar.setBody(this.current);
-      this.hud.message(`route open → ${s.link.to.name}`, 2);
+      this.hud.banner(`${s.link.to.name} open`, 2.2, { color: `#${s.link.to.color.getHexString()}` });
     }
   }
 
@@ -1718,7 +1731,7 @@ export class Game {
     this.bombs = CFG.bomb.max;
     this.field.enter(b, b.roster, this.playerView);
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
-    this.hud.message(b.name.toUpperCase());
+    this.hud.banner(b.name, 2, { color: `#${b.color.getHexString()}` });
   }
 
   private debugJump(slide: boolean) {
@@ -1968,7 +1981,6 @@ export class Game {
 
     this.transit = tr;
     this.particles.burst(this.pos, COL.ring, 60, 18, 0.9);
-    this.hud.message(`burn → ${target.name}`);
   }
 
   private updateTransit(dt: number) {
@@ -2039,7 +2051,7 @@ export class Game {
           this.audio.gate(this.gateStreak++);
           this.score += 250;
           this.particles.burst(ring.pos, COL.ring, 50, 10);
-          this.hud.message('gate +250', 0.6);
+          this.hud.callout('+250', this.pos, { color: '#ffe066', follow: true });
         } else {
           this.gateStreak = 0;
           ring.mesh.visible = false;
@@ -2141,7 +2153,7 @@ export class Game {
     }
     if (tr.kind === 'hole') {
       // The punch-through already made the noise; just the name.
-      this.hud.message(b.name.toUpperCase());
+      this.hud.banner(b.name, 2, { color: `#${b.color.getHexString()}` });
       return;
     }
     // Captured: the band rings out across the surface.
@@ -2155,7 +2167,6 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     this.audio.capture();
     this.music?.duck(0.5, 1.2);
-    this.hud.message(`captured: ${b.name}`);
   }
 
   // ---------------------------------------------------------------- bullets
@@ -2201,6 +2212,7 @@ export class Game {
         for (let j = rocks.length - 1; j >= 0; j--) {
           if (b.pos.distanceTo(rocks[j].pos) < rocks[j].radius + 0.5) {
             this.score += 50;
+            this.hud.callout('+50', rocks[j].pos, { small: true });
             this.destroyRock(j);
             this.splash(null, p, b.blast);
             if (b.pierce > 0) b.pierce--; else hit = true;
@@ -2249,7 +2261,7 @@ export class Game {
       this.blasts.shell(this.pos, c, 4, 0.3);
       this.hud.hit(`#${c.getHexString()}`, 0.45);
       this.addShake(0.6);
-      this.hud.message(`lost ${lost}`, 0.9);
+      this.hud.callout('−', this.pos, { mod: lost, color: `#${c.getHexString()}`, follow: true });
       this.audio.hurt(false);
       return;
     }
@@ -2270,7 +2282,6 @@ export class Game {
       this.blasts.debris(this.pos, this.up, this.shipHue, 7, 14, 0.35);
       this.particles.burst(this.pos, COL.hurt, 70, 16, 0.7);
       this.particles.burst(this.pos, this.shipHue, 30, 10, 0.5);
-      this.hud.message(`${this.hull === 1 ? 'hull critical' : 'hull hit'} · stealth -1`, 0.9);
     }
     if (this.hull <= 0) {
       // Destroyed: the ship goes up like a structure, then resets.
@@ -2397,8 +2408,7 @@ export class Game {
     this.buildBeacon();
     this.radar.setBody(this.current);
     this.field.enter(this.current, this.current.roster, this.playerView);
-    this.hud.message(`orbit: ${this.current.name}`);
-    this.hud.ships(this.lives, CFG.ship.lives, 2.5);
+    this.hud.banner(this.current.name, 2, { color: `#${this.current.color.getHexString()}` });
   }
 
   // ---------------------------------------------------------------- powerups
@@ -2435,20 +2445,21 @@ export class Game {
     this.audio.pickup(kind);
     if (kind === 'bomb') {
       const n = Math.max(1, this.supplyAmount);
+      const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
-      this.hud.message(`bombs +${n}`, 0.9);
+      this.hud.callout(`+${this.bombs - before}`, this.pos, { icon: 'bomb', color: '#ffe066', follow: true });
       return;
     }
     if (kind === 'hull') {
       // Stealth tracks hull health: repairs restore it, up to the limit.
       const before = this.hull;
       this.hull = Math.min(CFG.ship.hull, this.hull + 1);
-      this.hud.message(this.hull > before ? 'hull +1 · stealth +1' : 'hull full', 0.9);
+      this.hud.callout(this.hull > before ? '+1' : 'full', this.pos, { icon: 'hull', color: '#ffffff', follow: true });
       return;
     }
     this.loadout.add(kind);
     this.earned.add(kind);
-    this.hud.message(`${kind} ${this.loadout.level(kind)}`, 0.9);
+    this.hud.callout(String(this.loadout.level(kind)), this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
   }
 
   private mods(): ShotMods {
@@ -2565,7 +2576,7 @@ export class Game {
     } else if (this.transit) {
       const rocks = this.transit.rocks;
       for (let j = rocks.length - 1; j >= 0; j--) {
-        if (rocks[j].pos.distanceTo(p) < r + rocks[j].radius) { this.score += 50; this.destroyRock(j); }
+        if (rocks[j].pos.distanceTo(p) < r + rocks[j].radius) { this.score += 50; this.hud.callout('+50', rocks[j].pos, { small: true }); this.destroyRock(j); }
       }
     }
   }
@@ -2734,6 +2745,23 @@ export class Game {
     };
   }
 
+  /**
+   * The status line as an icon sentence: over a hole, its world and the way; in a gate's window, the gate
+   * and where it goes; at a locked one, the key and what it still needs (its guards, then a bomb).
+   */
+  private statusLine(hole: { to: Body } | null, ls: ReturnType<Game['launchState']>, to: string): StatusPart[] {
+    if (hole) return [{ text: `${hole.to.inverted ? '↓' : '↑'} ${hole.to.name}`, color: `#${hole.to.color.getHexString()}` }];
+    if (!ls.link || ls.state === 'none') return [];
+    const c = `#${ls.link.to.color.getHexString()}`;
+    if (ls.state === 'ready') return [{ icon: 'gate', text: to, color: c }];
+    const key = ls.link.key;
+    if (key && keyShielded(key)) {
+      const guards = key.guards?.filter((g) => g.alive).length ?? 0;
+      return [{ text: to, color: c }, { icon: 'key', color: c }, { icon: 'shield', text: `×${guards}`, color: '#ff8aa0' }];
+    }
+    return [{ text: to, color: c }, { icon: 'key', color: c }, { text: '←' }, { icon: 'bomb' }];
+  }
+
   private updateHud(dt: number) {
     if (this.mode === 'surface') {
       const b = this.current;
@@ -2747,11 +2775,7 @@ export class Game {
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: this.charge,
-        windowText:
-          atHole ? `${hole.to.inverted ? '↓' : '↑'} ${hole.to.name}`
-          : ls.state === 'ready' ? `warp gate → ${to} · fly through it`
-          : ls.state === 'locked' ? (ls.link?.key && keyShielded(ls.link.key) ? `${to} locked · destroy the guards` : `${to} locked · bomb the key`)
-          : '',
+        status: this.statusLine(atHole ? hole : null, ls, to),
         ...this.hudCommon(),
       });
     } else {
@@ -2762,7 +2786,7 @@ export class Game {
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
         charge: tr.dist / tr.rail.length,
-        windowText: '',
+        status: [],
         ...this.hudCommon(),
       });
     }
