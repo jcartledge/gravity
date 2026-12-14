@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gravity sfx lab</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #05070a; color: #cfe; font: 15px/1.4 ui-monospace, Menlo, Consolas, monospace; }
+  main { max-width: 780px; margin: 0 auto; padding: 20px 14px 80px; }
+  h1 { font-size: 18px; letter-spacing: .2em; text-transform: uppercase; color: #2affc0; margin: 0 0 4px; }
+  p.lede { color: #8aa; margin: 0 0 14px; }
+  .bar { position: sticky; top: 0; background: #05070aee; padding: 10px 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center; z-index: 1; border-bottom: 1px solid #1b2a2a; }
+  .bar button, .bar select { background: #0b1214; border: 1px solid #2affc0; color: #2affc0; font: inherit; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
+  .bar .count { color: #8aa; font-size: 13px; margin-left: auto; }
+  h2 { font-size: 13px; letter-spacing: .15em; text-transform: uppercase; color: #6a8; margin: 26px 0 0; }
+  .sfx { border-top: 1px solid #1b2a2a; padding: 14px 0; }
+  .sfx.ok .name::after { content: ' ✓'; color: #2affc0; }
+  .sfx.change .name::after { content: ' ✎'; color: #ffe066; }
+  .name { font-weight: bold; font-size: 16px; }
+  .when { color: #8aa; font-size: 13px; margin: 2px 0 8px; }
+  .vars { display: flex; flex-wrap: wrap; gap: 6px; }
+  .vars button { background: none; border: 1px solid #2a5a52; color: #bfe; font: inherit; font-size: 13px; padding: 6px 10px; border-radius: 16px; cursor: pointer; }
+  .vars button:active, .vars button.on { background: #2affc033; border-color: #2affc0; }
+  .verdict { display: flex; gap: 8px; margin-top: 10px; }
+  .verdict button { background: #0b1214; border: 1px solid #345; color: #8aa; font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 4px; cursor: pointer; }
+  .sfx.ok .verdict .ok { border-color: #2affc0; color: #2affc0; background: #2affc022; }
+  .sfx.change .verdict .change { border-color: #ffe066; color: #ffe066; background: #ffe06622; }
+  textarea.note { display: none; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 54px; background: #0b1214; border: 1px solid #234; color: #e8fff8; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 4px; }
+  .sfx.change textarea.note { display: block; }
+  #out { width: 100%; min-height: 140px; margin-top: 10px; background: #0b1214; color: #ffe066; border: 1px solid #234; font: 12px ui-monospace, monospace; display: none; box-sizing: border-box; padding: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Gravity sfx lab</h1>
+  <p class="lede">Every sound the game plays, made by the game's own sound code, with its variations. Play each one, mark it <b>fine</b> or <b>change</b> (with a note), then <b>Copy review</b> and paste it into chat. Marks are kept in this browser if you come back later.</p>
+  <div class="bar">
+    <select id="bed">
+      <option value="">no music</option>
+      <option value="kettle">music: Kettle</option>
+      <option value="halo">music: Halo</option>
+      <option value="mire">music: Mire</option>
+      <option value="vane">music: Vane</option>
+      <option value="crown">music: Crown</option>
+      <option value="crucible">music: Crucible</option>
+      <option value="warp">music: warp</option>
+    </select>
+    <button id="copy">Copy review</button>
+    <span class="count" id="count"></span>
+  </div>
+  <textarea id="out" readonly></textarea>
+  <div id="list"></div>
+</main>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
