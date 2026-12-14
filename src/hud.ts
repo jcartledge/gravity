@@ -62,6 +62,7 @@ export interface Marker {
   rot: number;
   color: string;
   icon: string;
+  label: string;
   /** 0 far .. 1 on it: how far round the distance ring is drawn. */
   near: number;
   /** Lined up on it. */
@@ -165,20 +166,23 @@ export class Hud {
     // Markers that would overlap stack downward instead.
     const W = innerWidth;
     const rows: number[] = [];
-    const placed: number[][] = [];
+    const lefts: number[] = [];
+    const placed: [number, number][][] = [];
     [...list.keys()].sort((a, b) => list[a].x - list[b].x).forEach((i) => {
-      const x = list[i].x * W;
+      const w = Math.max(40, list[i].label.length * 7) / 2 + 4;
+      const x = Math.max(w, Math.min(W - w, list[i].x * W));
       let r = 0;
-      while ((placed[r] ?? []).some((px) => Math.abs(px - x) < 34)) r++;
-      (placed[r] ??= []).push(x);
+      while ((placed[r] ?? []).some(([px, pw]) => Math.abs(px - x) < pw + w)) r++;
+      (placed[r] ??= []).push([x, w]);
       rows[i] = r;
+      lefts[i] = x;
     });
     this.ptrEls.forEach((d, i) => {
       const p = list[i];
       css(d, 'display', p ? 'block' : 'none');
       if (!p) return;
-      css(d, 'left', `${(p.x * 100).toFixed(1)}%`);
-      css(d, 'top', `${rows[i] * 38}px`);
+      css(d, 'left', `${lefts[i].toFixed(0)}px`);
+      css(d, 'top', `${rows[i] * 58}px`);
       css(d, 'color', p.color);
       const cls = `ptr${p.minor ? ' minor' : ''}${p.goal ? ' goal' : ''}${p.ahead ? ' ahead' : ''}${Math.abs(p.rot) > Math.PI / 2 ? ' behind' : ''}`;
       if (d.className !== cls) d.className = cls;
@@ -188,8 +192,9 @@ export class Hud {
           + `<g class="chev"><path d="M-4 -16 L0 -20 L4 -16" fill="none" stroke="currentColor" stroke-width="2"/></g>`
           + `<circle class="track" r="13"/><circle class="ring" r="13" transform="rotate(-90)"/>`
           + `<g transform="scale(0.95)">${ICON[p.icon] ?? ''}</g>`
-          + `<path class="brk" d="M-19 -12 V-19 H-12 M12 -19 H19 V-12 M19 12 V19 H12 M-12 19 H-19 V12"/></svg>`;
+          + `<path class="brk" d="M-19 -12 V-19 H-12 M12 -19 H19 V-12 M19 12 V19 H12 M-12 19 H-19 V12"/></svg><div class="lbl"></div>`;
       }
+      text(d.lastChild as HTMLElement, p.label);
       const svg = d.firstChild as SVGElement;
       css(svg.querySelector('.chev') as unknown as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
       const n = Math.max(0.02, Math.min(1, p.near));
@@ -197,32 +202,25 @@ export class Hud {
     });
   }
 
-  /**
-   * A life lost (`lost` >= 0: that ship breaks in the corner card) or the game over. Arrival and respawn
-   * need nothing: the card is always there.
-   */
-  ships(_alive: number, _max: number, duration: number, lost = -1, over = false) {
-    if (lost >= 0) this.dying = 1.1;
+  /** The game over banner; a life lost needs nothing here (the reserve row just loses a ship). */
+  ships(_alive: number, _max: number, duration: number, _lost = -1, over = false) {
     if (over) {
       this.bannerQ.length = 0;
       this.msgTimer = 0;
       this.banner('GAME OVER', duration, { big: true });
     }
   }
-  private dying = 0;
   private cardKey = '';
   private bombKey = '';
   private bombRing: SVGSVGElement | null = null;
 
   /** Lives as ship outlines, lost from the right; the ship you're flying has its hull as segments under it. */
   private renderCard(s: HudState) {
-    const dying = this.dying > 0;
-    const key = `${s.lives}/${dying}`;
+    const key = `${s.lives}`;
     if (key === this.cardKey) return;
     this.cardKey = key;
     let h = '';
-    // Ships in reserve (not the one you're flying), right-aligned, taken from the left.
-    if (dying && s.lives > 0) h += `<svg viewBox="-12 -14 24 30" class="dying"><path d="${SHIP}"/></svg>`;
+    // Ships in reserve (not the one you're flying), right-aligned, taken from the left; one just goes when used.
     for (let i = 0; i < s.lives - 1; i++) h += `<svg viewBox="-12 -14 24 30"><path d="${SHIP}"/></svg>`;
     this.els.card.innerHTML = h;
   }
@@ -324,7 +322,6 @@ export class Hud {
     css(e.altBar, 'width', `${(Math.max(0, Math.min(1, k)) * 100).toFixed(1)}%`);
     text(e.score, String(s.score));
     this.struck = Math.max(0, this.struck - dt);
-    this.dying = Math.max(0, this.dying - (s.realDt ?? dt));
     this.renderCard(s);
     e.card.classList.toggle('struck', this.struck > 0);
 

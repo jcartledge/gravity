@@ -681,7 +681,7 @@ export class Game {
   private updatePointers() {
     const b = this.current;
     const right = tmp3.crossVectors(this.f, this.up).normalize();
-    type M = { u: THREE.Vector3; icon: string; color: THREE.Color | string; minor?: boolean };
+    type M = { u: THREE.Vector3; icon: string; color: THREE.Color | string; label: string; minor?: boolean };
     const marks: M[] = [];
     const hex = (c: THREE.Color | string) => (typeof c === 'string' ? c : `#${c.getHexString()}`);
     const dist = (u: THREE.Vector3) => this.u.angleTo(u);
@@ -697,22 +697,22 @@ export class Game {
 
     if (F && (b === F.chamber || b === F.core)) {
       const live = (b === F.chamber ? F.anchors : F.vents).filter((s) => s.alive);
-      for (const s of live) marks.push({ u: s.u, icon: 'target', color: s.base });
+      for (const s of live) marks.push({ u: s.u, icon: 'target', color: s.base, label: s.kind });
       goal = nearest(live);
     } else if (b.inverted) {
-      for (const c of caches) marks.push({ u: c.u, icon: 'depot', color: c.base });
+      for (const c of caches) marks.push({ u: c.u, icon: 'depot', color: c.base, label: 'cache' });
       const exit = b.holes.find((h) => h.open);
-      if (exit) marks.push({ u: exit.u, icon: 'up', color: exit.to.color });
+      if (exit) marks.push({ u: exit.u, icon: 'up', color: exit.to.color, label: `↑ ${exit.to.name}` });
       goal = nearest(caches) ?? exit ?? null;
     } else {
-      for (const k of keys) marks.push({ u: k.u, icon: 'key', color: k.link!.to.color });
-      for (const g of gates) marks.push({ u: g.u, icon: 'gate', color: g.l.to.color });
+      for (const k of keys) marks.push({ u: k.u, icon: 'key', color: k.link!.to.color, label: `key → ${k.link!.to.name}` });
+      for (const g of gates) marks.push({ u: g.u, icon: 'gate', color: g.l.to.color, label: `→ ${g.l.to.name}` });
       for (const h of b.holes) {
-        if (h.hatch?.alive) marks.push({ u: h.u, icon: 'hatch', color: h.to.color });
-        else if (h.open) marks.push({ u: h.u, icon: 'down', color: h.to.color });
+        if (h.hatch?.alive) marks.push({ u: h.u, icon: 'hatch', color: h.to.color, label: `hatch ↓ ${h.to.name}` });
+        else if (h.open) marks.push({ u: h.u, icon: 'down', color: h.to.color, label: `↓ ${h.to.name}` });
       }
-      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, icon: 'key', color: ring.armed ? WHITE_C : new THREE.Color(0x666666) });
-      if (this.finalGate) marks.push({ u: this.finalGate.axis, icon: 'gate', color: WHITE_C });
+      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, icon: 'key', color: ring.armed ? WHITE_C : new THREE.Color(0x666666), label: 'master key' });
+      if (this.finalGate) marks.push({ u: this.finalGate.axis, icon: 'gate', color: WHITE_C, label: 'final gate' });
 
       // The world goal.
       const bombsFor = (k: Structure) => this.bombs > 0 || keyShielded(k);
@@ -723,7 +723,7 @@ export class Game {
         goal = bombsFor(k) || !sup ? k : sup;
       } else goal = nearest(gates);
     }
-    if (sup) marks.push({ u: sup.u, icon: 'bomb', color: '#ffe066' });
+    if (sup) marks.push({ u: sup.u, icon: 'bomb', color: '#ffe066', label: 'bombs' });
     const list: Marker[] = marks.map((m) => {
       const dir = tangentToward(this.u, m.u, tmp);
       const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
@@ -732,6 +732,7 @@ export class Game {
         rot: bearing,
         color: hex(m.color),
         icon: m.icon,
+        label: `${m.label} ${Math.round(dist(m.u) * b.radius)}`,
         near: 1 - dist(m.u) / Math.PI,
         ahead: Math.abs(bearing) < 0.12,
         minor: m.minor,
