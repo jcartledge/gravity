@@ -221,9 +221,9 @@ export class Hud {
     if (key === this.cardKey) return;
     this.cardKey = key;
     let h = '';
-    // Right-aligned, lost from the left: just the ships you have (the one just lost breaks up first).
-    if (dying) h += `<svg viewBox="-12 -14 24 30" class="dying"><path d="${SHIP}"/></svg>`;
-    for (let i = 0; i < s.lives; i++) h += `<svg viewBox="-12 -14 24 30"><path d="${SHIP}"/></svg>`;
+    // Ships in reserve (not the one you're flying), right-aligned, taken from the left.
+    if (dying && s.lives > 0) h += `<svg viewBox="-12 -14 24 30" class="dying"><path d="${SHIP}"/></svg>`;
+    for (let i = 0; i < s.lives - 1; i++) h += `<svg viewBox="-12 -14 24 30"><path d="${SHIP}"/></svg>`;
     this.els.card.innerHTML = h;
   }
 
