@@ -83,9 +83,13 @@ export class Audio {
 
   /** Paused: the effects (and radio) go quiet; the music carries on (the game muffles it). */
   private held = false;
+  private easing = false;
   hold(on: boolean) {
     this.held = on;
+    // Fade with the pause ease rather than snapping.
+    this.easing = true;
     this.apply();
+    this.easing = false;
   }
 
   private start() {
@@ -223,7 +227,7 @@ export class Audio {
     if (!this.ctx) return;
     const s = this.settings;
     const t = this.ctx.currentTime;
-    this.sfx.gain.setTargetAtTime(s.sfxOn && !this.held ? s.sfxVol : 0, t, 0.03);
+    this.sfx.gain.setTargetAtTime(s.sfxOn && !this.held ? s.sfxVol : 0, t, this.easing ? 0.15 : 0.03);
     this.music.gain.setTargetAtTime(s.musicOn ? s.musicVol * 0.8 : 0, t, 0.08);
   }
 

@@ -444,6 +444,16 @@ export class Game {
   /** Paused: the main loop stops calling update (the frame holds); effects go quiet, the music muffled. */
   paused = false;
   private idleAtPause = 0;
+  /** 0 running .. 1 fully paused, eased so time slows to a stop and picks back up. */
+  private pauseK = 0;
+  private static readonly PAUSE_EASE = 0.45;
+
+  /** The frame step: game time slowed by the pause ease, and nothing at all once fully paused. */
+  tick(dt: number) {
+    this.pauseK = THREE.MathUtils.clamp(this.pauseK + (this.paused ? dt : -dt) / Game.PAUSE_EASE, 0, 1);
+    const scale = 1 - THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
+    if (scale > 0.001) this.update(dt * scale);
+  }
   togglePause() {
     if (this.gameOver > 0) return;
     this.paused = !this.paused;
@@ -1149,7 +1159,7 @@ export class Game {
     this.energy += (target - this.energy) * damp(target > this.energy ? 1.5 : 0.3, dt);
     m.energy = this.energy;
     m.open = this.charge;
-    m.under(this.ghost > 0);
+    if (!this.paused) m.under(this.ghost > 0);
   }
 
   /** Inside a fort: firing structures close by. */
