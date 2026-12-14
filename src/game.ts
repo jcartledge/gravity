@@ -19,7 +19,7 @@ import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
 import type { Marker, StatusPart } from './hud';
 import { EnemyField } from './enemies';
-import { bulletMesh, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
+import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, sharedGeo, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
@@ -139,6 +139,9 @@ function autoGoal(intent: string): string {
   return '';
 }
 
+/** The row of carried powerups ahead of the nose (ship-local units: the nose is at z -2.2). */
+const MOD_RACK = { size: 0.32, gap: 0.75, y: 0.35, z: -3.4 };
+
 export class Game {
   readonly scene = new THREE.Scene();
   readonly camera: THREE.PerspectiveCamera;
@@ -160,6 +163,9 @@ export class Game {
 
   // ship state (surface frame) + render frame
   private shipMesh = shipMesh();
+  /** The powerups you carry, as small copies of their pickups in a row ahead of the nose. */
+  private modRack = new THREE.Group();
+  private modRackKey = '';
   private u = new THREE.Vector3(0, 1, 0);
   private f = new THREE.Vector3(0, 0, -1);
   private alt: number;
@@ -290,6 +296,7 @@ export class Game {
     this.shipHalo.scale.setScalar(4);
     this.shipMesh.add(this.shipHalo);
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
+    this.shipMesh.add(this.modRack);
     this.buildBeacon();
     this.field = new EnemyField(this.scene, this.particles, {
       score: (n, at) => {
@@ -2655,9 +2662,33 @@ export class Game {
     this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.22);
     this.shipFill.opacity = 0.06 + 0.84 * solid;
 
+    this.updateModRack(dt);
+
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
     if (Math.random() < 0.5) this.particles.emit(tmp2, this.fwd.clone().multiplyScalar(-4), this.shipHue.clone().multiplyScalar(0.25), 0.12, 1);
+  }
+
+  /**
+   * The build, carried: each powerup level as a little copy of its pickup, in a row just ahead of
+   * the nose (oldest on the left; the right-hand one goes first when you're hit), turning slowly.
+   */
+  private updateModRack(dt: number) {
+    const key = this.loadout.stack.join(',');
+    if (key !== this.modRackKey) {
+      this.modRackKey = key;
+      for (const c of [...this.modRack.children]) { this.modRack.remove(c); disposeWire(c); }
+      const n = this.loadout.stack.length;
+      this.loadout.stack.forEach((m, i) => {
+        const info = PICKUP_INFO[m];
+        const mesh = wire(sharedGeo(`pickup:${m}`, info.geo), info.color, 0.25);
+        mesh.scale.setScalar(MOD_RACK.size);
+        mesh.position.set((i - (n - 1) / 2) * MOD_RACK.gap, MOD_RACK.y, MOD_RACK.z);
+        mesh.rotation.set(i, i * 2, 0);
+        this.modRack.add(mesh);
+      });
+    }
+    for (const c of this.modRack.children) { c.rotation.y += dt * 1.6; c.rotation.x += dt * 0.7; }
   }
 
   private updateCamera(dt: number) {
