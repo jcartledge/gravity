@@ -10,6 +10,7 @@ import { Blasts } from './blasts';
 import { CFG } from './config';
 import { Particles } from './fx';
 import { Hud } from './hud';
+import { Radio } from './radio';
 import { type Controls, Input } from './input';
 import { setupTouch } from './touch';
 import { setupMouse } from './mouse';
@@ -223,6 +224,7 @@ export class Game {
   private phase: 'off' | 'anchors' | 'flip' | 'core' | 'dying' = 'off';
   private strikes = new Strikes(this.scene);
   readonly audio = new Audio();
+  private radio = new Radio(this.audio);
   /** Music starts with the sound, on the first tap. */
   music: Music | null = null;
   private energy = 0;
@@ -317,6 +319,7 @@ export class Game {
       return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight, on };
     };
     this.audio.onStart = () => { this.music = new Music(this.audio); };
+    this.radio.onLine = (sec) => this.music?.duck(0.35, sec);
     setupSoundPanel(this.audio, {
       get: () => this.topDown,
       toggle: () => {
@@ -621,7 +624,7 @@ export class Game {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
       // Out, with something still to crack: say so once the last one's landed (it may have done the job).
-      if (this.bombs === 0) this.beats.push({ t: 1.6, fn: () => { if (this.bombs === 0 && this.needsBombs()) this.hud.callout('NO BOMBS', this.pos, { icon: 'bomb', color: '#ffe066', follow: true }); } });
+      if (this.bombs === 0) this.beats.push({ t: 1.6, fn: () => { if (this.bombs === 0 && this.needsBombs()) { this.hud.callout('NO BOMBS', this.pos, { icon: 'bomb', color: '#ffe066', follow: true }); this.radio.say('No bombs.'); } } });
       this.bombSys.drop(this.pos, bombVel);
       // The whistle lasts the fall: thrown up at throwUp, pulled down by this world's gravity from this height.
       const g = b.gravity * CFG.bomb.gravity;
@@ -982,6 +985,7 @@ export class Game {
     ring.armed = true;
     crown.roster.count += 6;
     this.hud.banner('Crown armed', 2.8, { color: `#${crown.color.getHexString()}`, sub: 'bomb the master key' });
+    this.radio.say('Crown armed. Bomb the master key.');
     const m = ring.master;
     if (m.shield) {
       m.mesh.remove(m.shield);
@@ -1007,6 +1011,7 @@ export class Game {
   private clearRing(ring: SocketRing) {
     ring.cleared = true;
     this.hud.banner('Final gate', 2.4);
+    this.radio.say('Final gate.');
     const b = this.current;
     const g = b.worldPos(ring.axis, 0.2, new THREE.Vector3());
     const up = b.upAt(ring.axis, new THREE.Vector3());
@@ -1073,6 +1078,7 @@ export class Game {
     this.hud.flash('#ffffff', 0.7, 1.2);
     this.bloomBoost = 0.8;
     this.hud.banner('Stage clear', 9, { big: true, sub: String(this.score) });
+    this.radio.say('Stage clear.');
     this.audio.bigBoom({}, [261.6, 329.6, 392, 493.9]);
   }
 
@@ -1160,6 +1166,7 @@ export class Game {
     this.blasts.shell(this.pos, hot, 16, 0.8);
     this.addRumble(0.8);
     this.hud.banner('Crucible', 2.6, { color: `#${F.chamber.color.getHexString()}`, sub: 'break the anchors' });
+    this.radio.say('Crucible. Break the anchors.');
     // The core answers: a flare at the centre.
     this.blasts.shell(F.chamber.center, hot, 30, 1.4, 0.3);
     this.particles.burst(F.chamber.center, hot, 120, 30, 1.2);
@@ -1331,6 +1338,7 @@ export class Game {
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
     this.addShake(0.5);
     this.hud.banner('Core', 2.6, { color: `#${F.core.color.getHexString()}`, sub: 'hit the vents' });
+    this.radio.say('Core. Hit the vents.');
   }
 
   private ventDown(s: Structure) {
@@ -1531,7 +1539,10 @@ export class Game {
     this.blasts.ring(b.worldPos(key.u, 0.2, new THREE.Vector3()), key.u, c, 30, 0.8);
     this.particles.burst(at, c, 120, 18, 0.9);
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
-    if (key.kind === 'key') this.hud.callout('SHIELD DOWN · bomb it', at, { icon: 'shield', color: `#${c.getHexString()}` });
+    if (key.kind === 'key') {
+      this.hud.callout('SHIELD DOWN · bomb it', at, { icon: 'shield', color: `#${c.getHexString()}` });
+      this.radio.say('Shield down.');
+    }
   }
 
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
@@ -1572,6 +1583,7 @@ export class Game {
       const beacons = this.bodies.find((o) => o.ring)?.ring?.beacons ?? [];
       const n = beacons.filter((x) => x.link?.open).length;
       this.hud.banner(`${s.link.to.name} open`, 2.4, { color: `#${s.link.to.color.getHexString()}`, sub: beacons.length ? `${n} of ${beacons.length} routes` : undefined });
+      this.radio.say(`${s.link.to.name} open.`);
     }
   }
 
@@ -2170,9 +2182,11 @@ export class Game {
     if (tr.kind === 'hole') {
       // The punch-through already made the noise; just the name.
       this.hud.banner(b.name, 2.4, { color: `#${b.color.getHexString()}`, sub: this.worldLine(b) });
+      this.radio.say(b.name);
       return;
     }
     this.hud.banner(b.name, 2.4, { color: `#${b.color.getHexString()}`, sub: this.worldLine(b) });
+    this.radio.say(b.name);
     // Captured: the band rings out across the surface.
     const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
     this.blasts.ring(g, this.u, b.color, 80, 1.6);
@@ -2283,7 +2297,10 @@ export class Game {
       return;
     }
     this.hull -= 1;
-    if (this.hull === 1) this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
+    if (this.hull === 1) {
+      this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
+      this.radio.say('Hull critical.');
+    }
     this.music?.duck(0.7, 1);
     if (this.hull > 0) this.audio.hurt(true);
     else this.audio.shipLost(this.lives <= 1);
@@ -2334,6 +2351,7 @@ export class Game {
         this.ghostFinal = true;
         this.slowmo = 0;
         this.hud.ships(0, CFG.ship.lives, CFG.ship.gameOverTime, 0, true);
+        this.radio.say('Game over.');
       }
     }
   }
@@ -2427,6 +2445,7 @@ export class Game {
     this.radar.setBody(this.current);
     this.field.enter(this.current, this.current.roster, this.playerView);
     this.hud.banner(this.current.name, 2.4, { color: `#${this.current.color.getHexString()}`, sub: this.worldLine(this.current) });
+    this.radio.say(this.current.name);
   }
 
   // ---------------------------------------------------------------- powerups

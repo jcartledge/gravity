@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "sam-js": "^0.3.1",
     "three": "^0.187.0"
   },
   "devDependencies": {
