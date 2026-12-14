@@ -1604,8 +1604,9 @@ export class Game {
     this.particles.burst(at, c, 120, 18, 0.9);
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
     if (key.kind === 'key') {
-      this.hud.callout('SHIELD DOWN · bomb it', at, { icon: 'shield', color: `#${c.getHexString()}` });
-      this.radio.say('Shield down.');
+      const to = key.link ? `${key.link.to.name} ` : '';
+      this.hud.callout(`${to.toUpperCase()}SHIELD DOWN · bomb it`, at, { icon: 'shield', color: `#${c.getHexString()}` });
+      this.radio.say(`${to}shield down.`);
     }
   }
 

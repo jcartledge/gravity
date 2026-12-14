@@ -8,7 +8,7 @@ const worlds = ['Kettle', 'Halo', 'Mire', 'Vane', 'Crown', 'Hollow', 'Crucible',
 const LINES = [
   ...worlds,
   ...['Kettle', 'Halo', 'Mire', 'Vane', 'Crown'].map((w) => `${w} open.`),
-  'Shield down.',
+  ...['Kettle', 'Halo', 'Mire', 'Vane', 'Crown'].map((w) => `${w} shield down.`),
   'Hull critical.',
   'No bombs.',
   'Crown armed. Bomb the master key.',
