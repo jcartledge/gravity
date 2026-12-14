@@ -53,9 +53,13 @@ export function setupMouse(input: Input) {
     apply();
   };
 
+  // The click that brings the page into focus is just that: it doesn't capture the trackpad.
+  let focusAt = -Infinity;
+  addEventListener('focus', () => (focusAt = performance.now()));
   addEventListener('mousedown', (e) => {
     if (e.button !== 0 || document.body.classList.contains('touch') || (e.target as Element).closest?.('#snd')) return;
     if (!locked()) {
+      if (!document.hasFocus() || performance.now() - focusAt < 300) return;
       // First click only captures the pointer; it doesn't drop a bomb. Some embedded views refuse
       // pointer lock; then the trackpad stick just isn't available.
       // It doesn't take control either: refocusing the window with a click shouldn't stop the autopilot.
@@ -112,6 +116,18 @@ export function setupMouse(input: Input) {
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+
+  // Esc lets go of the trackpad, and only that. In fullscreen a browser would take Esc to leave fullscreen
+  // too; where it can (Chrome, Edge), claim the key, so leaving takes a long press instead.
+  type KB = { lock?: (keys: string[]) => Promise<void>; unlock?: () => void };
+  const kb = (navigator as Navigator & { keyboard?: KB }).keyboard;
+  document.addEventListener('fullscreenchange', () => {
+    if (document.fullscreenElement) kb?.lock?.(['Escape']).catch(() => {});
+    else kb?.unlock?.();
+  });
+  addEventListener('keydown', (e) => {
+    if (e.code === 'Escape' && locked()) document.exitPointerLock();
+  });
 
   document.addEventListener('pointerlockchange', () => {
     held = false;

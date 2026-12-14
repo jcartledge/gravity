@@ -25,6 +25,9 @@ export function setupTouch(input: Input) {
   const knob = layer.querySelector<HTMLDivElement>('.knob')!;
   const bomb = layer.querySelector<HTMLDivElement>('.bomb')!;
   const fs = layer.querySelector<HTMLDivElement>('.fs')!;
+  // No fullscreen to be had (iPhone; a frame that doesn't allow it): no button, rather than a dead one.
+  const d = document as Document & { webkitFullscreenEnabled?: boolean };
+  if (!document.fullscreenEnabled && !d.webkitFullscreenEnabled) fs.classList.add('none');
 
   let stickId: number | null = null;
   let ox = 0, oy = 0;

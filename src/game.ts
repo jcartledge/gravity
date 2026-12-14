@@ -2756,9 +2756,15 @@ export class Game {
   }
 }
 
+/** Fullscreen, with Safari's prefixed API (iPad). iPhone has none at all: see canFullscreen. */
 function toggleFullscreen() {
-  if (document.fullscreenElement) void document.exitFullscreen();
-  else void document.documentElement.requestFullscreen().catch(() => {});
+  const d = document as Document & { webkitFullscreenElement?: Element; webkitExitFullscreen?: () => void };
+  const el = document.documentElement as HTMLElement & { webkitRequestFullscreen?: () => void };
+  if (document.fullscreenElement || d.webkitFullscreenElement) {
+    if (document.exitFullscreen) void document.exitFullscreen();
+    else d.webkitExitFullscreen?.();
+  } else if (el.requestFullscreen) void el.requestFullscreen().catch(() => {});
+  else el.webkitRequestFullscreen?.();
 }
 
 /**
