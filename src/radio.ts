@@ -11,6 +11,8 @@ import type { Audio } from './audio';
 const RATE = 22050;
 /** Most lines waiting; beyond this, new ones are dropped (the moment has passed). */
 const QUEUE = 2;
+/** How much of the line is vocoded (0 = plain SAM, 1 = all vocoder). */
+export const VOCODE = { mix: 0.5, pitch: 92, bands: 16 };
 
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
@@ -53,7 +55,7 @@ export class Radio {
     const data = this.sam.buf32(text.toLowerCase());
     if (!(data instanceof Float32Array) || !data.length) return null;
     buf = this.audio.ctx!.createBuffer(1, data.length, RATE);
-    buf.getChannelData(0).set(data);
+    buf.getChannelData(0).set(vocode(data, VOCODE.mix));
     this.cache.set(text, buf);
     return buf;
   }
@@ -153,4 +155,57 @@ function staticBuffer(ctx: AudioContext) {
   const d = stat.getChannelData(0);
   for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (Math.random() < 0.002 ? 3 : 0.6);
   return stat;
+}
+
+/**
+ * A channel vocoder, done once per line when it is rendered (then cached): the voice's level in each
+ * of a set of bands shapes the same band of a buzzy carrier (a saw on one note, with a little noise for
+ * the hiss of consonants). Blended with the plain voice by `mix`.
+ */
+function vocode(x: Float32Array, mix: number): Float32Array {
+  if (mix <= 0) return x;
+  const n = x.length;
+  const y = new Float32Array(n);
+  // The carrier.
+  const car = new Float32Array(n);
+  const step = VOCODE.pitch / RATE;
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    ph = (ph + step) % 1;
+    car[i] = (2 * ph - 1) * 0.8 + (Math.random() * 2 - 1) * 0.2;
+  }
+  const lo = 180, hi = 5200, B = VOCODE.bands, q = 5;
+  const env = 1 - Math.exp(-2 * Math.PI * 30 / RATE); // envelope smoothing
+  const mod = new Float32Array(n), cb = new Float32Array(n);
+  for (let b = 0; b < B; b++) {
+    const f = lo * Math.pow(hi / lo, b / (B - 1));
+    bandpass(x, mod, f, q);
+    bandpass(car, cb, f, q);
+    let e = 0;
+    for (let i = 0; i < n; i++) {
+      e += (Math.abs(mod[i]) - e) * env;
+      y[i] += cb[i] * e;
+    }
+  }
+  // Match the plain voice's loudness, then blend.
+  let px = 0, py = 0;
+  for (let i = 0; i < n; i++) { px += x[i] * x[i]; py += y[i] * y[i]; }
+  const k = py > 0 ? Math.sqrt(px / py) : 0;
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = x[i] * (1 - mix) + y[i] * k * mix;
+  return out;
+}
+
+/** Band-pass (RBJ, constant peak gain) of x into out. */
+function bandpass(x: Float32Array, out: Float32Array, f: number, q: number) {
+  const w = (2 * Math.PI * f) / RATE;
+  const al = Math.sin(w) / (2 * q);
+  const a0 = 1 + al;
+  const b0 = al / a0, b2 = -al / a0, a1 = (-2 * Math.cos(w)) / a0, a2 = (1 - al) / a0;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const v = b0 * x[i] + b2 * x2 - a1 * y1 - a2 * y2;
+    x2 = x1; x1 = x[i]; y2 = y1; y1 = v;
+    out[i] = v;
+  }
 }
