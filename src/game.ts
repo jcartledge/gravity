@@ -143,7 +143,14 @@ function autoGoal(intent: string): string {
  * Pods trail in a V: the first pair `depth` behind and `side` out, each later pair further back and
  * wider. `follow` is how fast they ease after their slots as you turn.
  */
-const POD = { size: 0.4, depth: 1.0, side: 1.6, rowDepth: 1.0, rowSide: 0.7, follow: 5 };
+// Pods sit on a ring round the ship: spread across the front half (one dead ahead, two at the
+// sides, more filling between), seek across the back (one dead astern, two at the rear quarters).
+const POD = { size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, follow: 5 };
+/** Bearings (degrees off the nose) for n pods spread evenly across ±arc, centred on `centre`. */
+function podBearings(n: number, centre: number, arc: number): number[] {
+  if (n === 1) return [centre];
+  return Array.from({ length: n }, (_, i) => centre - arc + (2 * arc * i) / (n - 1));
+}
 interface Pod { kind: Mod; mesh: THREE.Group; pos: THREE.Vector3; off: THREE.Vector3; cd: number }
 
 export class Game {
@@ -2683,8 +2690,8 @@ export class Game {
   }
 
   /**
-   * Pods: each spread or seek level flies with you as a small copy of its pickup, trailing in a V behind the
-   * ship (oldest closest in), easing after its slot so it swings a little through turns. New ones
+   * Pods: each spread or seek level flies with you as a small copy of its pickup, on a ring round the
+   * ship (spread in front, seek behind), easing after its slot so it swings a little through turns. New ones
    * fly out from the ship; one lost breaks up where it is.
    */
   private updatePods(dt: number) {
@@ -2710,12 +2717,18 @@ export class Game {
     }
     const right = tmp3.crossVectors(this.fwd, this.up).normalize();
     const k = damp(POD.follow, dt);
-    this.pods.forEach((p, i) => {
-      const row = Math.floor(i / 2);
-      const side = i % 2 ? 1 : -1;
+    const slot = (kind: Mod) => {
+      const n = this.pods.filter((q) => q.kind === kind).length;
+      return kind === 'spread' ? podBearings(n, 0, POD.frontArc) : podBearings(n, 180, POD.backArc);
+    };
+    const bearings = { spread: slot('spread'), seek: slot('seek') } as Record<Mod, number[]>;
+    const used = { spread: 0, seek: 0 } as Record<Mod, number>;
+    this.pods.forEach((p) => {
+      const a = THREE.MathUtils.degToRad(bearings[p.kind][used[p.kind]++]);
+      const r = p.kind === 'spread' ? POD.front : POD.back;
       // The slot, relative to the ship; the pod's offset eases after it (so it swings out through a
-      // turn), and rides along with the ship rather than lagging behind at speed.
-      tmp.set(0, 0, 0).addScaledVector(this.fwd, -(POD.depth + row * POD.rowDepth)).addScaledVector(right, side * (POD.side + row * POD.rowSide));
+      // turn, and slides round when the formation changes), riding along with the ship at any speed.
+      tmp.set(0, 0, 0).addScaledVector(this.fwd, Math.cos(a) * r).addScaledVector(right, Math.sin(a) * r);
       p.off.lerp(tmp, k);
       p.pos.copy(this.pos).add(p.off);
       p.mesh.position.copy(p.pos);
