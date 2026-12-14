@@ -145,6 +145,10 @@ function autoGoal(intent: string): string {
  */
 // Pods sit on a ring round the ship: spread across the front half (one dead ahead, two at the
 // sides, more filling between), seek across the back (one dead astern, two at the rear quarters).
+/** Radio words: weapon names, and numbers for levels and bomb counts. */
+const MOD_NAME: Record<Mod, string> = { spread: 'Spread', seek: 'Seek', blast: 'Blast', pierce: 'Pierce' };
+const NUMBER = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+
 const POD = { size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, follow: 5 };
 /** Bearings (degrees off the nose) for n pods spread evenly across ±arc, centred on `centre`. */
 function podBearings(n: number, centre: number, arc: number): number[] {
@@ -1620,6 +1624,7 @@ export class Game {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
       if (this.bombs > before) this.hud.callout(`+${this.bombs - before}`, tmp.copy(at).addScaledVector(this.up, 2), { icon: 'bomb', color: '#ffe066' });
+      this.sayBombs(this.bombs - before);
     }
     if (s.kind === 'hatch') {
       const hole = this.current.holes.find((h) => h.hatch === s);
@@ -2353,13 +2358,20 @@ export class Game {
       this.hud.hit(`#${c.getHexString()}`, 0.45);
       this.addShake(0.6);
       this.hud.callout('−', this.pos, { mod: lost, color: `#${c.getHexString()}`, follow: true });
+      this.radio.say(`${MOD_NAME[lost]} lost.`, 'mod');
       this.audio.hurt(false);
       return;
     }
     this.hull -= 1;
-    if (this.hull === 1) {
+    if (this.hull > 1) {
+      this.hud.callout('HULL DAMAGE', this.pos, { color: '#ff4060', follow: true });
+      this.radio.say('Hull damage.', 'hull');
+    } else if (this.hull === 1) {
       this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
-      this.radio.say('Hull critical.');
+      this.radio.say('Hull critical.', 'hull');
+    } else {
+      this.hud.callout('HULL BREACH', this.pos, { color: '#ff4060' });
+      this.radio.say('Hull breach.', 'hull');
     }
     this.music?.duck(0.7, 1);
     if (this.hull > 0) this.audio.hurt(true);
@@ -2533,17 +2545,26 @@ export class Game {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
       this.hud.callout(`+${this.bombs - before}`, this.pos, { icon: 'bomb', color: '#ffe066', follow: true });
+      this.sayBombs(this.bombs - before);
       return;
     }
     if (kind === 'hull') {
       // Stealth tracks hull health: repairs restore it, up to the limit.
       const before = this.hull;
       this.hull = Math.min(CFG.ship.hull, this.hull + 1);
-      this.hud.callout(this.hull > before ? '+1' : 'full', this.pos, { icon: 'hull', color: '#ffffff', follow: true });
+      this.hud.callout(this.hull > before ? 'HULL REPAIRED' : 'HULL FULL', this.pos, { icon: 'hull', color: '#ffffff', follow: true });
+      if (this.hull > before) this.radio.say('Hull repaired.', 'hull');
       return;
     }
     this.loadout.add(kind);
-    this.hud.callout(String(this.loadout.level(kind)), this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
+    const lvl = this.loadout.level(kind);
+    this.hud.callout(String(lvl), this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
+    this.radio.say(`${MOD_NAME[kind]} ${NUMBER[lvl] ?? lvl}.`, 'mod');
+  }
+
+  /** "Plus two bombs." */
+  private sayBombs(n: number) {
+    if (n > 0) this.radio.say(`Plus ${NUMBER[n] ?? n} ${n === 1 ? 'bomb' : 'bombs'}.`, 'bombs');
   }
 
   /** Every shot carries the build's blast and pierce, the ship's and the pods' alike. */

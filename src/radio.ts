@@ -36,22 +36,50 @@ export const SAY: Record<string, string> = {
   'Core. Hit the vents.': 'KOH5R. /HIHT DHAX VEHNTS.',
 };
 
+/**
+ * Word fixes, for lines not listed in SAY: each word is read from here if it's listed, else from its
+ * spelling. Taken from the fixed lines above, so new lines say the names (and "hull", "bombs") the same way.
+ */
+export const WORDS: Record<string, string> = {
+  halo: '/HEY4LOW', vane: 'VEY4N', crown: 'KRAWN', crucible: 'KRUWSIHBAHL', core: 'KOH5R',
+  hull: '/HAH5L', critical: 'KRIHTTIHKUL', bomb: 'BAAM', bombs: 'BAAMZ', open: 'OWPEHN',
+};
+
+const convert = (SamJs as unknown as { convert: (t: string) => string | false }).convert;
+
+/** The SAM phonemes a line is said with: its SAY entry, or word by word with the WORDS fixes. */
+export function phonemes(text: string): string {
+  if (SAY[text]) return SAY[text];
+  return text
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => {
+      const m = /^(.*?)([.,!?]*)$/.exec(w)!;
+      const word = m[1].toLowerCase();
+      const ph = WORDS[word] ?? (word ? convert(word) : '');
+      return (typeof ph === 'string' ? ph.trim() : '') + m[2];
+    })
+    .join(' ');
+}
+
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
   private cache = new Map<string, AudioBuffer>();
-  private queue: string[] = [];
+  /** Waiting lines; a line with a `kind` replaces any waiting line of the same kind (the news moved on). */
+  private queue: { text: string; kind?: string }[] = [];
   private busyUntil = 0;
   /** Called as a line starts, with its length in seconds (to duck the music under it). */
   onLine: ((seconds: number) => void) | null = null;
 
   constructor(private audio: Audio) {}
 
-  /** Announce `text` over the radio (dropped if sound is off or the queue is full). */
-  say(text: string) {
+  /** Announce `text` over the radio (dropped if sound is off, the queue is full, or it's already waiting). */
+  say(text: string, kind?: string) {
     const a = this.audio;
     if (!a.running || !a.settings.sfxOn) return;
-    if (this.queue.length >= QUEUE || this.queue.includes(text)) return;
-    this.queue.push(text);
+    if (kind) this.queue = this.queue.filter((q) => q.kind !== kind);
+    if (this.queue.length >= QUEUE || this.queue.some((q) => q.text === text)) return;
+    this.queue.push({ text, kind });
     this.pump();
   }
 
@@ -63,7 +91,7 @@ export class Radio {
       setTimeout(() => this.pump(), wait * 1000 + 20);
       return;
     }
-    const text = this.queue.shift()!;
+    const text = this.queue.shift()!.text;
     const buf = this.render(text);
     if (!buf) return this.pump();
     this.busyUntil = ctx.currentTime + 0.12 + buf.duration + 0.25;
@@ -74,8 +102,7 @@ export class Radio {
   private render(text: string) {
     let buf = this.cache.get(text);
     if (buf) return buf;
-    const ph = SAY[text];
-    const made = this.synth(ph ?? text.toLowerCase(), !!ph);
+    const made = this.synth(phonemes(text), true);
     if (made) this.cache.set(text, made);
     return made;
   }

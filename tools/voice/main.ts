@@ -1,7 +1,7 @@
 // The voice lab: every radio line, playable through the game's own voice chain, with editable
-// spelling and phonemes, for working out pronunciation fixes (which go into SAY in src/radio.ts).
-import SamJs from 'sam-js';
-import { Radio, SAY } from '../../src/radio';
+// spelling and phonemes, for working out pronunciation fixes (SAY and WORDS in src/radio.ts). Each
+// line starts from how the game says it now; changes are listed against that.
+import { Radio, phonemes } from '../../src/radio';
 import type { Audio } from '../../src/audio';
 
 const worlds = ['Kettle', 'Halo', 'Mire', 'Vane', 'Crown', 'Hollow', 'Crucible', 'Core'];
@@ -17,13 +17,15 @@ const LINES = [
   'Core. Hit the vents.',
   'Stage clear.',
   'Game over.',
+  'Hull damage.',
+  'Hull breach.',
+  'Hull repaired.',
+  ...['Spread', 'Seek', 'Blast', 'Pierce'].flatMap((m) => [`${m} one.`, `${m} lost.`]),
+  'Spread two.', 'Spread three.', 'Spread four.', 'Spread five.', 'Spread six.',
+  'Plus one bomb.', 'Plus two bombs.', 'Plus three bombs.',
 ];
 
-const convert = (SamJs as unknown as { convert: (t: string) => string | false }).convert;
-const toPh = (t: string) => {
-  const p = convert(t.toLowerCase());
-  return typeof p === 'string' ? p.trim() : '';
-};
+const toPh = (t: string) => phonemes(t).trim();
 
 let radio: Radio | null = null;
 let ctx: AudioContext | null = null;
@@ -77,7 +79,7 @@ for (const line of LINES) {
   const ph = el.querySelector<HTMLInputElement>('.ph')!;
   const base = toPh(line);
   text.value = line;
-  ph.value = SAY[line] ?? base;
+  ph.value = base;
   const row: Row = { line, text, ph, el, base };
   const mark = () => el.classList.toggle('changed', ph.value.trim() !== base);
   text.addEventListener('input', () => { ph.value = toPh(text.value); mark(); });
