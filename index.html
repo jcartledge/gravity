@@ -61,11 +61,6 @@
     #touch .bomb .ring circle { fill: none; stroke: rgba(255,224,102,0.35); stroke-width: 1.5; }
     #touch .bomb .ring circle.on { fill: #ffe066; stroke: #ffe066; }
     /* Mods: each as its pickup's shape, with its level. The one a hit takes next is outlined. */
-    #mods { margin-top: 8px; display: flex; justify-content: flex-end; gap: 10px; font-weight: bold; font-size: 16px; text-shadow: 0 0 6px currentColor; }
-    #mods .mod { display: inline-flex; align-items: center; gap: 2px; }
-    #mods svg { width: 24px; height: 26px; overflow: visible; filter: drop-shadow(0 0 4px currentColor); }
-    #mods polygon { fill: currentColor; fill-opacity: 0.35; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
-    #mods .next polygon { fill-opacity: 0.1; }
     #routes span { margin-right: 10px; }
     #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
     /* Narrow: bottom left, clear of the radar and the bomb button. */
@@ -118,7 +113,6 @@
       <div class="big" id="score">0</div>
       <div id="card"></div>
       <div id="bombs"></div>
-      <div id="mods"></div>
     </div>
     <div class="panel" id="bc">
       <div id="window"></div>

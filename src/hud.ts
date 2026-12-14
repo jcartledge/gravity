@@ -20,8 +20,6 @@ export interface HudState {
   bombsMax: number;
   routes: { name: string; color: string; open: boolean; fresh: boolean }[];
   /** The mod stack, oldest first (the last one is lost first on a hit). */
-  mods: { kind: string; color: string }[];
-  modsMax: number;
 }
 
 /** One piece of the status line: an icon, some text, or both, in a colour. */
@@ -74,7 +72,6 @@ function css(e: HTMLElement, prop: 'width' | 'opacity' | 'display' | 'background
 export class Hud {
   private msgTimer = 0;
   private routesKey = '';
-  private modsKey = '';
   private hitK = 0;
   private hitColor = '#ff2040';
   private struck = 0;
@@ -93,7 +90,6 @@ export class Hud {
     callouts: $('callouts'),
     bombs: $('bombs'),
     routes: $('routes'),
-    mods: $('mods'),
     demo: $('demo'),
     hit: $('hit'),
     pointers: $('pointers'),
@@ -213,21 +209,6 @@ export class Hud {
     this.els.bombs.innerHTML = h;
   }
 
-  /** Mods as their pickup shapes with a level; the one lost next is outlined. */
-  private renderMods(s: HudState) {
-    const order: string[] = [];
-    const n: Record<string, number> = {};
-    const col: Record<string, string> = {};
-    for (const m of s.mods) {
-      if (!(m.kind in n)) { order.push(m.kind); n[m.kind] = 0; col[m.kind] = m.color; }
-      n[m.kind]++;
-    }
-    const next = s.mods[s.mods.length - 1]?.kind;
-    this.els.mods.innerHTML = order
-      .map((k) => `<span class="mod${k === next ? ' next' : ''}" style="color:${col[k]}"><svg viewBox="-10 -11 20 22">${MOD_GLYPH[k] ?? ''}</svg>${n[k] > 1 ? n[k] : ''}</span>`)
-      .join('');
-  }
-
   /**
    * Banner: centre screen, for the big beats only (a world on arrival, a route opening, CORE, STAGE
    * CLEAR, GAME OVER). One at a time; the next waits its turn.
@@ -327,11 +308,6 @@ export class Hud {
       e.routes.innerHTML = s.routes
         .map((r) => `<span class="${r.fresh ? 'route-new' : ''}" style="color:${r.color};opacity:${r.open ? 1 : 0.45}">${r.open ? '▶' : '▷'} ${r.name}${r.fresh ? ' ✦' : ''}</span>`)
         .join('');
-    }
-    const mk = JSON.stringify(s.mods);
-    if (mk !== this.modsKey) {
-      this.modsKey = mk;
-      this.renderMods(s);
     }
     css(e.charge, 'width', `${(Math.min(1, s.charge) * 100).toFixed(1)}%`);
     if (this.flashT > 0) {

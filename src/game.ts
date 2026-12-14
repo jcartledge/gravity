@@ -2738,8 +2738,6 @@ export class Game {
       livesMax: CFG.ship.lives,
       bombs: this.bombs,
       bombsMax: CFG.bomb.max,
-      mods: this.loadout.stack.map((m) => ({ kind: m, color: `#${new THREE.Color(PICKUP_INFO[m].color).getHexString()}` })),
-      modsMax: CFG.power.cap,
       routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
         .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open, fresh: l.open && !l.to.visited })),
     };
