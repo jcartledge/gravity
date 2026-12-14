@@ -173,17 +173,11 @@ export class Hud {
     if (key === this.cardKey) return;
     this.cardKey = key;
     let h = '';
+    // Read left to right, lost from the left: the leftmost live ship is the one you fly.
+    const first = s.livesMax - s.lives;
     for (let i = 0; i < s.livesMax; i++) {
-      const alive = i < s.lives;
-      const cls = alive ? (i === s.lives - 1 ? 'cur' : 'alive') : dying && i === s.lives ? 'dying' : 'dead';
-      let segs = '';
-      if (i === s.lives - 1) {
-        for (let k = 0; k < s.hullMax; k++) {
-          const w = 20 / s.hullMax;
-          segs += `<rect x="${(-10 + k * w + 0.8).toFixed(1)}" y="13" width="${(w - 1.6).toFixed(1)}" height="5" class="${k < s.hull ? 'on' : ''}"/>`;
-        }
-      }
-      h += `<svg viewBox="-12 -14 24 32" class="${cls}${s.hull === 1 && cls === 'cur' ? ' low' : ''}"><path d="${SHIP}"/>${segs}</svg>`;
+      const cls = i === first ? 'cur' : i > first ? 'alive' : dying && i === first - 1 ? 'dying' : 'dead';
+      h += `<svg viewBox="-12 -14 24 30" class="${cls}${s.hull === 1 && cls === 'cur' ? ' low' : ''}"><path d="${SHIP}"/></svg>`;
     }
     this.els.card.innerHTML = h;
   }
