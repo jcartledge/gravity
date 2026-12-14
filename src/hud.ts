@@ -18,9 +18,21 @@ export interface HudState {
   bombs: number;
   bombsMax: number;
   routes: { name: string; color: string; open: boolean; fresh: boolean }[];
-  mods: { letter: string; color: string }[];
+  /** The mod stack, oldest first (the last one is lost first on a hit). */
+  mods: { kind: string; color: string }[];
   modsMax: number;
 }
+
+const SVG = 'http://www.w3.org/2000/svg';
+/** The ship's outline: lives, everywhere they're shown. */
+const SHIP = 'M0 -12 L10 9 L0 4 L-10 9 Z';
+/** Each mod drawn as its pickup's shape (see powerups.ts): spread tetra, seek octa, blast ico, pierce spike. */
+const MOD_GLYPH: Record<string, string> = {
+  spread: '<polygon points="0,-8 7.5,6 -7.5,6"/>',
+  seek: '<polygon points="0,-9 7,0 0,9 -7,0"/>',
+  blast: '<polygon points="0,-8 7,-4 7,4 0,8 -7,4 -7,-4"/>',
+  pierce: '<polygon points="0,-10 4,8 -4,8"/>',
+};
 
 /** DOM writes only when the value changes: an unchanged write still costs a style/layout pass. */
 function text(e: HTMLElement, v: string) {
@@ -51,8 +63,7 @@ export class Hud {
     alt: $('alt'),
     altBar: $('alt-bar'),
     score: $('score'),
-    hull: $('hull'),
-    lives: $('lives'),
+    card: $('card'),
     window: $('window'),
     charge: $('charge-bar'),
     msg: $('msg'),
@@ -117,27 +128,87 @@ export class Hud {
   }
 
   /**
-   * Centre-screen lives display: one ship per life, dead ones greyed. `lost` marks the
-   * ship that has just gone (it flashes before greying); `over` adds GAME OVER.
+   * A life lost (`lost` >= 0: that ship breaks in the corner card) or the game over. Arrival and respawn
+   * need nothing: the card is always there.
    */
-  ships(alive: number, max: number, duration: number, lost = -1, over = false) {
-    const row = this.els.ships.firstElementChild as HTMLElement;
-    row.innerHTML = '';
-    for (let i = 0; i < max; i++) {
-      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svg.setAttribute('viewBox', '-12 -14 24 26');
-      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-      path.setAttribute('d', 'M0 -12 L10 9 L0 4 L-10 9 Z');
-      svg.appendChild(path);
-      const dead = max - alive; // grey out from the left
-      if (i < dead) svg.classList.add('dead');
-      if (lost >= 0 && i === dead - 1) svg.classList.add('dying');
-      row.appendChild(svg);
+  ships(_alive: number, _max: number, duration: number, lost = -1, over = false) {
+    if (lost >= 0) this.dying = 1.1;
+    if (over) {
+      this.els.ships.classList.add('gameover', 'on');
+      this.shipsTimer = duration;
     }
-    if (lost >= 0) { this.els.msg.style.opacity = '0'; this.msgTimer = 0; } // icons replace any text
-    this.els.ships.classList.toggle('gameover', over);
-    this.els.ships.classList.add('on');
-    this.shipsTimer = duration;
+  }
+  private dying = 0;
+  private cardKey = '';
+  private bombKey = '';
+  private bombRing: SVGSVGElement | null = null;
+
+  /** Lives as ship outlines, lost from the right; the ship you're flying has its hull as segments under it. */
+  private renderCard(s: HudState) {
+    const dying = this.dying > 0;
+    const key = `${s.lives}/${s.livesMax}/${s.hull}/${s.hullMax}/${dying}`;
+    if (key === this.cardKey) return;
+    this.cardKey = key;
+    let h = '';
+    for (let i = 0; i < s.livesMax; i++) {
+      const alive = i < s.lives;
+      const cls = alive ? (i === s.lives - 1 ? 'cur' : 'alive') : dying && i === s.lives ? 'dying' : 'dead';
+      let segs = '';
+      if (i === s.lives - 1) {
+        for (let k = 0; k < s.hullMax; k++) {
+          const w = 20 / s.hullMax;
+          segs += `<rect x="${(-10 + k * w + 0.8).toFixed(1)}" y="13" width="${(w - 1.6).toFixed(1)}" height="5" class="${k < s.hull ? 'on' : ''}"/>`;
+        }
+      }
+      h += `<svg viewBox="-12 -14 24 32" class="${cls}${s.hull === 1 && cls === 'cur' ? ' low' : ''}"><path d="${SHIP}"/>${segs}</svg>`;
+    }
+    this.els.card.innerHTML = h;
+  }
+
+  /** Bombs as pips in threes: a ring round the bomb button on touch, a row in the ship card otherwise. */
+  private renderBombs(s: HudState) {
+    const touch = document.body.classList.contains('touch');
+    const key = `${s.bombs}/${s.bombsMax}/${touch}`;
+    if (key === this.bombKey) return;
+    this.bombKey = key;
+    if (touch) {
+      const btn = document.querySelector('#touch .bomb');
+      if (btn && !this.bombRing) {
+        this.bombRing = document.createElementNS(SVG, 'svg');
+        this.bombRing.setAttribute('viewBox', '-50 -50 100 100');
+        this.bombRing.classList.add('ring');
+        btn.appendChild(this.bombRing);
+      }
+      if (this.bombRing) {
+        let h = '';
+        for (let i = 0; i < s.bombsMax; i++) {
+          // Clockwise from the top, a small gap between each three.
+          const a = -Math.PI / 2 + (i + Math.floor(i / 3) * 0.6) * ((Math.PI * 2) / (s.bombsMax + 1.8));
+          h += `<circle cx="${(Math.cos(a) * 46).toFixed(1)}" cy="${(Math.sin(a) * 46).toFixed(1)}" r="4" class="${i < s.bombs ? 'on' : ''}"/>`;
+        }
+        this.bombRing.innerHTML = h;
+      }
+      this.els.bombs.innerHTML = '';
+      return;
+    }
+    let h = '';
+    for (let i = 0; i < s.bombsMax; i++) h += `<i class="${i < s.bombs ? 'on' : ''}${i % 3 === 2 ? ' gap' : ''}"></i>`;
+    this.els.bombs.innerHTML = h;
+  }
+
+  /** Mods as their pickup shapes with a level; the one lost next is outlined. */
+  private renderMods(s: HudState) {
+    const order: string[] = [];
+    const n: Record<string, number> = {};
+    const col: Record<string, string> = {};
+    for (const m of s.mods) {
+      if (!(m.kind in n)) { order.push(m.kind); n[m.kind] = 0; col[m.kind] = m.color; }
+      n[m.kind]++;
+    }
+    const next = s.mods[s.mods.length - 1]?.kind;
+    this.els.mods.innerHTML = order
+      .map((k) => `<span class="mod${k === next ? ' next' : ''}" style="color:${col[k]}"><svg viewBox="-10 -11 20 22">${MOD_GLYPH[k] ?? ''}</svg>${n[k] > 1 ? n[k] : ''}</span>`)
+      .join('');
   }
 
   message(text: string, duration = 1.6) {
@@ -154,11 +225,10 @@ export class Hud {
     const k = (s.alt - s.altMin) / Math.max(0.001, s.altMax - s.altMin);
     css(e.altBar, 'width', `${(Math.max(0, Math.min(1, k)) * 100).toFixed(1)}%`);
     text(e.score, String(s.score));
-    text(e.hull, '■'.repeat(Math.max(0, s.hull)) + '□'.repeat(Math.max(0, s.hullMax - s.hull)));
     this.struck = Math.max(0, this.struck - dt);
-    text(e.lives, '▲'.repeat(Math.max(0, s.lives)) + '△'.repeat(Math.max(0, s.livesMax - s.lives)));
-    e.hull.classList.toggle('struck', this.struck > 0);
-    e.hull.classList.toggle('low', this.struck <= 0 && s.hull === 1);
+    this.dying = Math.max(0, this.dying - (s.realDt ?? dt));
+    this.renderCard(s);
+    e.card.classList.toggle('struck', this.struck > 0);
 
     // Edge vignette: hit flashes decay; on the last hull point a faint pulse lingers.
     this.hitK *= Math.exp(-3.5 * dt);
@@ -175,7 +245,7 @@ export class Hud {
       }
     }
     text(e.window, s.windowText);
-    text(e.bombs, '◆'.repeat(s.bombs) + '◇'.repeat(Math.max(0, s.bombsMax - s.bombs)));
+    this.renderBombs(s);
     const rk = JSON.stringify(s.routes);
     if (rk !== this.routesKey) {
       this.routesKey = rk;
@@ -186,10 +256,7 @@ export class Hud {
     const mk = JSON.stringify(s.mods);
     if (mk !== this.modsKey) {
       this.modsKey = mk;
-      // Most recent level (lost first on a hit) is underlined.
-      e.mods.innerHTML = s.mods
-        .map((m, i) => `<span style="color:${m.color}${i === s.mods.length - 1 ? ';text-decoration:underline' : ''}">${m.letter}</span>`)
-        .join('') + '<span style="opacity:0.3">' + '·'.repeat(Math.max(0, s.modsMax - s.mods.length)) + '</span>';
+      this.renderMods(s);
     }
     css(e.charge, 'width', `${(Math.min(1, s.charge) * 100).toFixed(1)}%`);
     if (this.flashT > 0) {
@@ -201,7 +268,7 @@ export class Hud {
     }
     if (this.shipsTimer > 0) {
       this.shipsTimer -= s.realDt ?? dt;
-      if (this.shipsTimer <= 0) this.els.ships.classList.remove('on');
+      if (this.shipsTimer <= 0) this.els.ships.classList.remove('on', 'gameover');
     }
     if (this.msgTimer > 0) {
       this.msgTimer -= dt;

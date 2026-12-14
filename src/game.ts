@@ -219,6 +219,7 @@ export class Game {
   private shipCond = 1;
   /** Chameleon: the ship takes on the colour of the world it's on, or the one it's warping to. */
   private shipHue = new THREE.Color(0x66ffff);
+  private modCol = new THREE.Color();
   /** Warp gates over open windows: world centre, the window axis, and the parts to animate. */
   private gates: { link: Link; axis: THREE.Vector3; center: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite }[] = [];
   private routeGlows: { mats: (THREE.Material & { opacity: number })[]; base: number[]; flare: THREE.Sprite }[] = [];
@@ -2606,6 +2607,17 @@ export class Game {
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
     if (Math.random() < 0.5) this.particles.emit(tmp2, this.fwd.clone().multiplyScalar(-4), this.shipHue.clone().multiplyScalar(0.25), 0.12, 1);
+    // Your build, worn: a strand in each mod's colour streams off the wings, denser with each level.
+    const kinds = [...new Set(this.loadout.stack)];
+    if (kinds.length && this.shipMesh.visible) {
+      const side = tmp3.crossVectors(this.fwd, this.up).normalize();
+      kinds.forEach((m, i) => {
+        if (Math.random() > 0.25 + 0.2 * this.loadout.level(m)) return;
+        const x = (i - (kinds.length - 1) / 2) * 0.9;
+        tmp2.copy(this.pos).addScaledVector(this.fwd, -0.8).addScaledVector(side, x);
+        this.particles.emit(tmp2, tmp.copy(this.fwd).multiplyScalar(-6), this.modCol.set(PICKUP_INFO[m].color).multiplyScalar(0.55), 0.35, 1);
+      });
+    }
   }
 
   private updateCamera(dt: number) {
@@ -2715,7 +2727,7 @@ export class Game {
       livesMax: CFG.ship.lives,
       bombs: this.bombs,
       bombsMax: CFG.bomb.max,
-      mods: this.loadout.stack.map((m) => ({ letter: PICKUP_INFO[m].letter, color: `#${new THREE.Color(PICKUP_INFO[m].color).getHexString()}` })),
+      mods: this.loadout.stack.map((m) => ({ kind: m, color: `#${new THREE.Color(PICKUP_INFO[m].color).getHexString()}` })),
       modsMax: CFG.power.cap,
       routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
         .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open, fresh: l.open && !l.to.visited })),

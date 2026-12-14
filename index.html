@@ -41,9 +41,32 @@
     .panel { position: absolute; padding: 14px 18px; text-transform: uppercase; }
     #tl { top: 42px; left: 0; padding-left: max(18px, env(safe-area-inset-left)); }
     #tr { top: 0; right: 0; text-align: right; }
-    #lives { color: #8ff; letter-spacing: 3px; margin-top: 2px; }
-    #bombs { color: #ffe066; margin-top: 2px; }
-    #mods { margin-top: 4px; letter-spacing: 4px; font-weight: bold; }
+    /* Ship card: lives as ship outlines, hull as segments under the one you're flying. */
+    #card { margin-top: 6px; display: flex; justify-content: flex-end; gap: 4px; }
+    #card svg { width: 26px; height: 35px; overflow: visible; }
+    #card path { fill: rgba(80,255,255,0.14); stroke: #8ff; stroke-width: 1.8; stroke-linejoin: round; }
+    #card .cur path { fill: rgba(80,255,255,0.3); filter: drop-shadow(0 0 4px #4ff); }
+    #card .dead path { fill: none; stroke: #345; }
+    #card .dying path { animation: dying 1.1s ease-out forwards; transform-origin: 50% 50%; }
+    #card rect { fill: #234; }
+    #card rect.on { fill: #8ff; }
+    #card .low rect.on { fill: #ff4060; animation: blink 0.5s steps(2) infinite; }
+    #card.struck path { stroke: #fff; filter: drop-shadow(0 0 6px #ff4060); }
+    /* Bombs: pips in threes. */
+    #bombs { margin-top: 6px; display: flex; justify-content: flex-end; gap: 4px; }
+    #bombs i { width: 9px; height: 9px; transform: rotate(45deg); border: 1.5px solid rgba(255,224,102,0.35); box-sizing: border-box; }
+    #bombs i.on { background: #ffe066; border-color: #ffe066; box-shadow: 0 0 6px rgba(255,224,102,0.6); }
+    #bombs i.gap { margin-right: 6px; }
+    #bombs i.gap:last-child { margin-right: 0; }
+    #touch .bomb .ring { position: absolute; inset: -12px; width: calc(100% + 24px); height: calc(100% + 24px); overflow: visible; pointer-events: none; }
+    #touch .bomb .ring circle { fill: none; stroke: rgba(255,224,102,0.35); stroke-width: 1.5; }
+    #touch .bomb .ring circle.on { fill: #ffe066; stroke: #ffe066; }
+    /* Mods: each as its pickup's shape, with its level. The one a hit takes next is outlined. */
+    #mods { margin-top: 6px; display: flex; justify-content: flex-end; gap: 8px; font-weight: bold; font-size: 13px; }
+    #mods .mod { display: inline-flex; align-items: center; gap: 2px; }
+    #mods svg { width: 16px; height: 17px; overflow: visible; }
+    #mods polygon { fill: currentColor; fill-opacity: 0.35; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+    #mods .next polygon { fill-opacity: 0.1; }
     #routes span { margin-right: 10px; }
     #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
     /* Narrow: bottom left, clear of the radar and the bomb button. */
@@ -60,15 +83,9 @@
     #flash { position: absolute; inset: 0; opacity: 0; display: none; background: #ff1030; mix-blend-mode: screen; pointer-events: none; }
     #ships { position: absolute; top: 38%; width: 100%; text-align: center; opacity: 0; transition: opacity 0.35s; }
     #ships.on { opacity: 1; }
-    #ships svg { width: 46px; height: 46px; margin: 0 12px; overflow: visible; }
-    #ships svg path { fill: rgba(80,255,255,0.12); stroke: #8ff; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 0 6px #4ff); transition: stroke 0.9s, fill 0.9s, filter 0.9s, transform 0.9s; transform-origin: 50% 50%; }
-    #ships svg.dead path { fill: rgba(120,120,140,0.08); stroke: #556; filter: none; }
-    #ships svg.dying path { animation: dying 1s ease-out; }
-    @keyframes dying { 0% { stroke: #fff; fill: rgba(255,60,80,0.6); filter: drop-shadow(0 0 16px #f34); transform: scale(1.35); } 40% { stroke: #ff3050; transform: scale(1.1); } }
+    @keyframes dying { 0% { stroke: #fff; fill: rgba(255,60,80,0.7); filter: drop-shadow(0 0 12px #f34); transform: scale(1.6); } 40% { stroke: #ff3050; transform: scale(1.2); } 100% { stroke: #345; fill: none; filter: none; transform: scale(1); } }
     #ships .over { font-size: 40px; color: #fff; letter-spacing: 0.35em; text-shadow: 0 0 16px #f34, 0 0 4px #fff; margin-top: 22px; display: none; }
     #ships.gameover .over { display: block; }
-    #hull.low { color: #ff4060; animation: blink 0.5s steps(2) infinite; }
-    #hull.struck { color: #fff; text-shadow: 0 0 10px #ff4060, 0 0 20px #ff4060; }
     @keyframes blink { 50% { opacity: 0.35; } }
     /* Just above the horizon, clear of the corner chrome on small screens. */
     #pointers { position: absolute; left: 0; right: 0; top: 38%; height: 0; }
@@ -84,7 +101,7 @@
   <div id="hud">
     <div id="hit"></div>
     <div id="flash"></div>
-    <div id="ships"><div class="row"></div><div class="over">GAME OVER</div></div>
+    <div id="ships"><div class="over">GAME OVER</div></div>
     <div id="pointers"></div>
     <div class="panel" id="tl">
       <div class="big" id="body-name"></div>
@@ -94,8 +111,7 @@
     </div>
     <div class="panel" id="tr">
       <div class="big" id="score">0</div>
-      <div id="hull"></div>
-      <div id="lives"></div>
+      <div id="card"></div>
       <div id="bombs"></div>
       <div id="mods"></div>
     </div>
