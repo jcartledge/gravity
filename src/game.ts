@@ -369,6 +369,12 @@ export class Game {
       if (e.code === 'KeyP' || e.code === 'Pause') this.togglePause();
     });
     addEventListener('gravity:pause', () => this.togglePause());
+    // Autopilot: O, or select on a pad. Flying takes control back, as ever.
+    addEventListener('keydown', (e) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      if (e.code === 'KeyO') this.toggleAutopilot();
+    });
+    addEventListener('gravity:autopilot', () => this.toggleAutopilot());
     // Test jumps: Shift+C, Crown with every route open; Shift+S, straight into the slide.
     addEventListener('keydown', (e) => {
       if (!e.shiftKey) return;
@@ -465,6 +471,11 @@ export class Game {
     else this.lastInput = now - this.idleAtPause;
     this.audio.hold(this.paused);
     document.getElementById('paused')!.classList.toggle('on', this.paused);
+  }
+
+  private toggleAutopilot() {
+    if (this.paused || this.gameOver > 0) return;
+    this.setDemo(!this.demo);
   }
 
   private setDemo(on: boolean) {

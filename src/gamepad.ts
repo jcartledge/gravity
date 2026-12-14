@@ -11,6 +11,8 @@ const BOMB_BUTTONS = [0, 1, 2, 3, 6, 7];
 const CAMERA_BUTTONS = [4, 5];
 /** Start (+ on Switch-style pads): pause. Same index on standard and the common non-standard layouts. */
 const PAUSE_BUTTON = 9;
+/** Select (− on Switch-style pads): autopilot on or off. */
+const AUTO_BUTTON = 8;
 /** D-pad: up, down, left, right. */
 const DPAD = [12, 13, 14, 15];
 
@@ -75,8 +77,10 @@ export function setupGamepad(input: Input) {
         const now = on(i);
         const cam = CAMERA_BUTTONS.includes(i);
         const pause = i === PAUSE_BUTTON;
-        if (now && !cam && !pause) held = true;
+        const auto = i === AUTO_BUTTON;
+        if (now && !cam && !pause && !auto) held = true;
         if (now && !was[key] && pause) dispatchEvent(new Event('gravity:pause'));
+        else if (now && !was[key] && auto) dispatchEvent(new Event('gravity:autopilot'));
         else if (now && !was[key] && cam) dispatchEvent(new Event('gravity:camera'));
         else if (now && !was[key]) {
           // Non-standard layouts: any other button bombs (we can't tell which are face buttons).
