@@ -13,7 +13,7 @@ const RATE = 22050;
 const QUEUE = 2;
 /** How much of the line is vocoded (0 = plain SAM, 1 = all vocoder). */
 // The carrier chord: A minor seven, open (A2 E3 G3 C4), dark enough to sit with any of the tracks.
-export const VOCODE = { mix: 0.35, chord: [110, 164.81, 196, 261.63], bands: 16 };
+export const VOCODE = { mix: 0.6, chord: [110, 164.81, 196, 261.63], bands: 16 };
 
 export class Radio {
   private sam = new SamJs({ speed: 76, pitch: 60, throat: 128, mouth: 128 });
