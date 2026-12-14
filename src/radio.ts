@@ -66,9 +66,15 @@ export class Radio {
     const v1 = v0 + buf.duration;
 
     // The set: band-limited, a little overdriven, then out with the effects.
+    // Quieter dry, with sends into the shared room and reverb so it sits back in the mix.
     const out = ctx.createGain();
-    out.gain.value = 0.25;
+    out.gain.value = 0.17;
     out.connect(a.sfx);
+    const wet = ctx.createGain();
+    wet.gain.value = 0.6;
+    out.connect(wet);
+    wet.connect(a.room);
+    wet.connect(a.verb);
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';
     hp.frequency.value = 380;
@@ -122,7 +128,7 @@ export class Radio {
       o.start(at);
       o.stop(at + 0.04);
     }
-    noise.onended = () => out.disconnect();
+    noise.onended = () => { out.disconnect(); setTimeout(() => wet.disconnect(), 4000); };
   }
 }
 
