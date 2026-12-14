@@ -98,6 +98,11 @@ export function missileMesh() {
   return new THREE.Mesh(missileGeo, missileMat);
 }
 
-export function bulletMesh() {
-  return new THREE.Mesh(bulletGeo, bulletMat);
+const bulletMats = new Map<number, THREE.MeshBasicMaterial>();
+/** A shot; `color` tints it (blast and pierce shots), sharing one material per colour. */
+export function bulletMesh(color?: number) {
+  if (color === undefined) return new THREE.Mesh(bulletGeo, bulletMat);
+  let m = bulletMats.get(color);
+  if (!m) bulletMats.set(color, (m = new THREE.MeshBasicMaterial({ color })));
+  return new THREE.Mesh(bulletGeo, m);
 }

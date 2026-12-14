@@ -67,7 +67,7 @@ export class Radio {
 
     // The set: band-limited, a little overdriven, then out with the effects.
     const out = ctx.createGain();
-    out.gain.value = 0.4;
+    out.gain.value = 0.25;
     out.connect(a.sfx);
     const hp = ctx.createBiquadFilter();
     hp.type = 'highpass';

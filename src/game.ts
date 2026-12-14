@@ -139,8 +139,12 @@ function autoGoal(intent: string): string {
   return '';
 }
 
-/** The row of carried powerups ahead of the nose (ship-local units: the nose is at z -2.2). */
-const MOD_RACK = { size: 0.32, gap: 0.75, y: 0.35, z: -3.4 };
+/**
+ * Pods trail in a V: the first pair `depth` behind and `side` out, each later pair further back and
+ * wider. `follow` is how fast they ease after their slots as you turn.
+ */
+const POD = { size: 0.4, depth: 1.0, side: 1.6, rowDepth: 1.0, rowSide: 0.7, follow: 5 };
+interface Pod { kind: Mod; mesh: THREE.Group; pos: THREE.Vector3; off: THREE.Vector3; cd: number }
 
 export class Game {
   readonly scene = new THREE.Scene();
@@ -163,9 +167,8 @@ export class Game {
 
   // ship state (surface frame) + render frame
   private shipMesh = shipMesh();
-  /** The powerups you carry, as small copies of their pickups in a row ahead of the nose. */
-  private modRack = new THREE.Group();
-  private modRackKey = '';
+  /** The powerups you carry, flying with you as pods (each fires its own weapon). */
+  private pods: Pod[] = [];
   private u = new THREE.Vector3(0, 1, 0);
   private f = new THREE.Vector3(0, 0, -1);
   private alt: number;
@@ -283,7 +286,6 @@ export class Game {
   private earned = new Set<Mod>();
   private pickups: Pickups;
   private seekCd = 0;
-  private seekSide = 1;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
@@ -296,7 +298,6 @@ export class Game {
     this.shipHalo.scale.setScalar(4);
     this.shipMesh.add(this.shipHalo);
     this.scene.add(this.shipMesh, this.particles.points, this.beacon);
-    this.shipMesh.add(this.modRack);
     this.buildBeacon();
     this.field = new EnemyField(this.scene, this.particles, {
       score: (n, at) => {
@@ -2506,6 +2507,7 @@ export class Game {
     this.hud.callout(String(this.loadout.level(kind)), this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
   }
 
+  /** Every shot carries the build's blast and pierce, the ship's and the pods' alike. */
   private mods(): ShotMods {
     const L = this.loadout;
     const blast = L.level('blast');
@@ -2517,76 +2519,87 @@ export class Game {
     };
   }
 
+  /**
+   * A shot, showing what it carries: blast makes it fatter and orange, pierce longer and hotter yellow
+   * (both: longer, fatter, amber), each more so with level.
+   */
   private shotMesh(missile: boolean) {
-    const m = missile ? missileMesh() : bulletMesh();
-    m.scale.setScalar(1 + 0.22 * this.loadout.level('blast'));
+    const L = this.loadout;
+    const blast = L.level('blast'), pierce = L.level('pierce');
+    const color = blast && pierce ? 0xffc040 : blast ? 0xffa030 : pierce ? 0xffff40 : undefined;
+    const m = missile ? missileMesh() : bulletMesh(color);
+    const w = 1 + 0.35 * blast;
+    m.scale.set(w, w, (1 + 0.45 * pierce) * (1 + 0.1 * blast));
     return m;
+  }
+
+  /**
+   * One volley's worth of fire: the ship's own twin shot, then each pod's weapon from where the pod
+   * is (spread: an angled pair, wider for each spread pod; seek: missiles), all along the way you're
+   * facing. `shot(from, side, yaw, missile)`: `from` null is the ship.
+   */
+  private volley(shot: (from: Pod | null, side: number, yaw: number, missile: boolean) => void, spreadScale: number) {
+    const S = CFG.ship;
+    const P = CFG.power;
+    if (this.fireCd <= 0) {
+      this.fireCd = S.fireInterval;
+      shot(null, -1, 0, false);
+      shot(null, 1, 0, false);
+      let rank = 0;
+      for (const pod of this.pods) {
+        if (pod.kind !== 'spread') continue;
+        rank++;
+        shot(pod, 0, rank * P.spreadAngle * spreadScale, false);
+        shot(pod, 0, -rank * P.spreadAngle * spreadScale, false);
+      }
+    }
+    for (const pod of this.pods) {
+      if (pod.kind !== 'seek' || pod.cd > 0) continue;
+      pod.cd = P.seekInterval;
+      shot(pod, 0, 0, true);
+      this.audio.missile({ pan: THREE.MathUtils.clamp(tmp.copy(pod.pos).sub(this.pos).dot(tmp2.crossVectors(this.fwd, this.up).normalize()) * 0.2, -0.6, 0.6) });
+    }
   }
 
   private fireSurface(b: Body) {
     const S = CFG.ship;
     const P = CFG.power;
-    const L = this.loadout;
-    const shot = (side: number, yaw: number, missile = false) => {
-      const bu = this.u.clone();
-      const bf = this.f.clone();
-      // sidestep the muzzle by rotating around f (positive side = right)
-      bu.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(bf, (side * 0.7) / b.orbit(this.alt)));
-      orthonormalize(bu, bf);
+    this.volley((pod, side, yaw, missile) => {
+      const bu = new THREE.Vector3();
+      const bf = new THREE.Vector3();
+      let alt = this.alt;
+      if (pod) {
+        // From the pod, heading the way the ship faces (carried over to where the pod is).
+        alt = THREE.MathUtils.clamp(b.locate(pod.pos, bu), b.altMin, b.altMax);
+        bf.copy(this.f).addScaledVector(bu, -this.f.dot(bu)).normalize();
+      } else {
+        bu.copy(this.u);
+        bf.copy(this.f);
+        // sidestep the muzzle by rotating around f (positive side = right)
+        bu.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(bf, (side * 0.7) / b.orbit(alt)));
+        orthonormalize(bu, bf);
+      }
       if (yaw) turn(bu, bf, yaw);
       const mods = this.mods();
       if (missile) mods.seek = P.seekTurn;
       this.addBullet({
-        kind: 'surface', body: b, u: bu, f: bf, alt: this.alt,
+        kind: 'surface', body: b, u: bu, f: bf, alt,
         speed: (missile ? P.seekSpeed : S.bulletSpeed) + this.speed,
         life: missile ? P.seekLife : S.bulletLife, mesh: this.shotMesh(missile), ...mods,
       });
-    };
-    if (this.fireCd <= 0) {
-      this.fireCd = S.fireInterval;
-      shot(-1, 0);
-      shot(1, 0);
-      for (let k = 1; k <= L.level('spread'); k++) {
-        shot(-1, k * P.spreadAngle);
-        shot(1, -k * P.spreadAngle);
-      }
-    }
-    const seek = L.level('seek');
-    if (seek && this.seekCd <= 0) {
-      this.seekCd = P.seekInterval / seek;
-      this.seekSide = -this.seekSide;
-      shot(this.seekSide * 1.2, this.seekSide * -0.5, true); // missiles kick outward, then home
-      this.audio.missile({ pan: this.seekSide * 0.4 });
-    }
+    }, 1);
   }
 
   private fireTransit(tan: THREE.Vector3, up: THREE.Vector3, right: THREE.Vector3, railSpeed: number) {
     const S = CFG.ship;
     const P = CFG.power;
-    const L = this.loadout;
-    const shot = (side: number, yaw: number, missile = false) => {
-      const p = this.pos.clone().addScaledVector(right, side * 0.7);
+    this.volley((pod, side, yaw, missile) => {
+      const p = pod ? pod.pos.clone() : this.pos.clone().addScaledVector(right, side * 0.7);
       const v = tan.clone().applyAxisAngle(up, yaw).multiplyScalar(railSpeed + (missile ? P.seekSpeed : S.bulletSpeed));
       const mods = this.mods();
       if (missile) mods.seek = P.seekTurn;
       this.addBullet({ kind: 'free', pos: p, vel: v, life: (missile ? P.seekLife : S.bulletLife) * 1.5, mesh: this.shotMesh(missile), ...mods });
-    };
-    if (this.fireCd <= 0) {
-      this.fireCd = S.fireInterval;
-      shot(-1, 0);
-      shot(1, 0);
-      for (let k = 1; k <= L.level('spread'); k++) {
-        shot(-1, k * P.spreadAngle * 0.5);
-        shot(1, -k * P.spreadAngle * 0.5);
-      }
-    }
-    const seek = L.level('seek');
-    if (seek && this.seekCd <= 0) {
-      this.seekCd = P.seekInterval / seek;
-      this.seekSide = -this.seekSide;
-      shot(this.seekSide * 1.2, this.seekSide * -0.15, true);
-      this.audio.missile({ pan: this.seekSide * 0.4 });
-    }
+    }, 0.5);
   }
 
   /** Nearest thing worth homing on from p, roughly ahead of dir. Written into `out`. */
@@ -2662,7 +2675,7 @@ export class Game {
     this.shipFill.color.copy(this.shipEdge.color).multiplyScalar(0.22);
     this.shipFill.opacity = 0.06 + 0.84 * solid;
 
-    this.updateModRack(dt);
+    this.updatePods(dt);
 
     // engine trail
     tmp2.copy(this.fwd).multiplyScalar(-1.2).add(this.pos);
@@ -2670,25 +2683,47 @@ export class Game {
   }
 
   /**
-   * The build, carried: each powerup level as a little copy of its pickup, in a row just ahead of
-   * the nose (oldest on the left; the right-hand one goes first when you're hit), turning slowly.
+   * Pods: each spread or seek level flies with you as a small copy of its pickup, trailing in a V behind the
+   * ship (oldest closest in), easing after its slot so it swings a little through turns. New ones
+   * fly out from the ship; one lost breaks up where it is.
    */
-  private updateModRack(dt: number) {
-    const key = this.loadout.stack.join(',');
-    if (key !== this.modRackKey) {
-      this.modRackKey = key;
-      for (const c of [...this.modRack.children]) { this.modRack.remove(c); disposeWire(c); }
-      const n = this.loadout.stack.length;
-      this.loadout.stack.forEach((m, i) => {
+  private updatePods(dt: number) {
+    // Spread and seek are guns, so they fly as pods; blast and pierce change every shot instead.
+    const stack = this.loadout.stack.filter((m) => m === 'spread' || m === 'seek');
+    if (stack.length !== this.pods.length || stack.some((m, i) => this.pods[i].kind !== m)) {
+      // Keep the pods that are still carried (in order), make new ones, break the rest.
+      const old = [...this.pods];
+      this.pods = stack.map((m) => {
+        const i = old.findIndex((p) => p.kind === m);
+        if (i >= 0) return old.splice(i, 1)[0];
         const info = PICKUP_INFO[m];
         const mesh = wire(sharedGeo(`pickup:${m}`, info.geo), info.color, 0.25);
-        mesh.scale.setScalar(MOD_RACK.size);
-        mesh.position.set((i - (n - 1) / 2) * MOD_RACK.gap, MOD_RACK.y, MOD_RACK.z);
-        mesh.rotation.set(i, i * 2, 0);
-        this.modRack.add(mesh);
+        mesh.scale.setScalar(POD.size);
+        this.scene.add(mesh);
+        return { kind: m, mesh, pos: this.pos.clone(), off: new THREE.Vector3(), cd: Math.random() * CFG.power.seekInterval };
       });
+      for (const p of old) {
+        this.particles.burst(p.pos, new THREE.Color(PICKUP_INFO[p.kind].color), 30, 8, 0.5);
+        this.scene.remove(p.mesh);
+        disposeWire(p.mesh);
+      }
     }
-    for (const c of this.modRack.children) { c.rotation.y += dt * 1.6; c.rotation.x += dt * 0.7; }
+    const right = tmp3.crossVectors(this.fwd, this.up).normalize();
+    const k = damp(POD.follow, dt);
+    this.pods.forEach((p, i) => {
+      const row = Math.floor(i / 2);
+      const side = i % 2 ? 1 : -1;
+      // The slot, relative to the ship; the pod's offset eases after it (so it swings out through a
+      // turn), and rides along with the ship rather than lagging behind at speed.
+      tmp.set(0, 0, 0).addScaledVector(this.fwd, -(POD.depth + row * POD.rowDepth)).addScaledVector(right, side * (POD.side + row * POD.rowSide));
+      p.off.lerp(tmp, k);
+      p.pos.copy(this.pos).add(p.off);
+      p.mesh.position.copy(p.pos);
+      p.mesh.visible = this.shipMesh.visible;
+      p.mesh.rotation.y += dt * 1.6;
+      p.mesh.rotation.x += dt * 0.7;
+      p.cd -= dt;
+    });
   }
 
   private updateCamera(dt: number) {
