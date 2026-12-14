@@ -63,7 +63,7 @@ export class Music {
     this.tone.type = 'lowpass';
     this.tone.frequency.value = 20000;
     this.tone.Q.value = 0.8;
-    // The pause filter: its own stage, driven frame by frame with the pause ease (see pause()).
+    // The out-of-body filter: its own stage, driven frame by frame with the camera (see muffle()).
     this.hush = ctx.createBiquadFilter();
     this.hush.type = 'lowpass';
     this.hush.frequency.value = 20000;
@@ -102,35 +102,20 @@ export class Music {
   }
 
   private hush: BiquadFilterNode;
-  /**
-   * Paused: `k` 0..1 along the pause ease (already eased). The cutoff sweeps on a log scale, so the
-   * sound closes down at the same rate the picture slows; at full pause only a dull thud of the low end.
-   */
   private hushK = 0;
-  pause(k: number) {
+  /**
+   * Out of body (paused, or a ship lost): `k` 0..1, already eased, the same value that moves the camera.
+   * The cutoff sweeps on a log scale so the sound closes as the picture pulls away; at 1 only a dull thud
+   * of the low end, a touch quieter.
+   */
+  muffle(k: number) {
+    k = Math.min(1, Math.max(0, k));
     if (k === this.hushK) return;
     this.hushK = k;
-    const f = 20000 * Math.pow(120 / 20000, k);
     const t = this.ctx.currentTime;
-    this.hush.frequency.setTargetAtTime(f, t, 0.012);
+    this.hush.frequency.setTargetAtTime(20000 * Math.pow(120 / 20000, k), t, 0.012);
     this.hush.Q.setTargetAtTime(0.7 + 1.3 * k, t, 0.012);
-  }
-
-  /** The cutoff the music is muffled at (0: not muffled). */
-  private underKey = 0;
-  /** Muffle the music: underwater (out of body after a death), or with `cutoff` higher, paused. */
-  under(on: boolean, cutoff = 160) {
-    const key = on ? cutoff : 0;
-    if (key === this.underKey) return;
-    this.underKey = key;
-    const t = this.ctx.currentTime;
-    this.tone.frequency.cancelScheduledValues(t);
-    // Deep under: only the low end gets through, with a little resonant hump on it, and a touch quieter.
-    this.tone.frequency.setTargetAtTime(on ? cutoff : 20000, t, on ? 0.12 : 0.4);
-    this.tone.Q.cancelScheduledValues(t);
-    this.tone.Q.setTargetAtTime(on ? 2.5 : 0.8, t, 0.15);
-    this.mix.gain.cancelScheduledValues(t);
-    this.mix.gain.setTargetAtTime(on ? 0.75 : 1, t, 0.3);
+    this.mix.gain.setTargetAtTime(1 - 0.25 * k, t, 0.012);
   }
 
   private swap(t: number) {

@@ -450,16 +450,20 @@ export class Game {
   private idleAtPause = 0;
   /** 0 running .. 1 fully paused, eased so time slows to a stop and picks back up. */
   private pauseK = 0;
-  private static readonly PAUSE_EASE = 0.45;
+  private static readonly PAUSE_EASE = 0.9;
 
   /** The frame step: game time slowed by the pause ease, and nothing at all once fully paused. */
   tick(dt: number) {
     this.pauseK = THREE.MathUtils.clamp(this.pauseK + (this.paused ? dt : -dt) / Game.PAUSE_EASE, 0, 1);
+    this.pauseT = this.pauseK > 0 ? this.pauseT + dt : 0;
     const eased = THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
-    this.music?.pause(eased);
     const scale = 1 - eased;
     if (scale > 0.001) this.update(dt * scale);
+    // Fully paused: the world holds, but the camera still drifts out of body.
+    else this.updateCamera(0);
   }
+  /** Real seconds since the pause began (for the camera's drift). */
+  private pauseT = 0;
   togglePause() {
     if (this.gameOver > 0) return;
     this.paused = !this.paused;
@@ -469,6 +473,7 @@ export class Game {
     else this.lastInput = now - this.idleAtPause;
     this.audio.hold(this.paused);
     document.getElementById('paused')!.classList.toggle('on', this.paused);
+    document.getElementById('hud')!.classList.toggle('paused', this.paused);
   }
 
   private toggleAutopilot() {
@@ -1168,7 +1173,6 @@ export class Game {
     this.energy += (target - this.energy) * damp(target > this.energy ? 1.5 : 0.3, dt);
     m.energy = this.energy;
     m.open = this.charge;
-    m.under(this.ghost > 0);
   }
 
   /** Inside a fort: firing structures close by. */
@@ -2819,7 +2823,7 @@ export class Game {
     const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
     // Looking down, the screen's up is the way you're heading.
     if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
-    if (this.ghost > 0) this.ghostCamera(look);
+    this.outOfBody(look);
     this.camera.lookAt(look);
 
     this.fovKick *= Math.exp(-3 * dt);
@@ -2829,26 +2833,38 @@ export class Game {
   }
 
   /**
-   * Out of body: float up and back above the wreck, looking straight down at it, then spring back into the
-   * chase seat with a little overshoot. Blends the normal camera pose (already set) toward the ghost pose.
+   * Out of body, after losing a ship or while paused: float up and back above the ship, looking straight
+   * down at it, then (from a death) spring back into the chase seat with a little overshoot. Blends the
+   * normal camera pose (already set) toward the floating one. The same eased weight muffles the music.
    */
-  private ghostCamera(look: THREE.Vector3) {
-    const final = this.ghostFinal;
-    const G = this.ghostLen, R = Game.GHOST_RETURN;
-    const t = G - this.ghost; // real seconds since death
-    const out = final ? G : G - R;
-    let w: number;
-    if (t < out) {
-      const k = Math.min(1, t / 0.9);
-      w = 1 - (1 - k) ** 3; // ease out of the body
-    } else {
-      // easeOutBack: overshoots past the chase seat, then settles.
-      const p = (t - out) / R, c = 1.9;
-      w = 1 - (1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2);
+  private outOfBody(look: THREE.Vector3) {
+    let w = 0, t = 0, h = 10;
+    if (this.ghost > 0) {
+      const final = this.ghostFinal;
+      const G = this.ghostLen, R = Game.GHOST_RETURN;
+      t = G - this.ghost; // real seconds since death
+      const out = final ? G : G - R;
+      if (t < out) {
+        const k = Math.min(1, t / 0.9);
+        w = 1 - (1 - k) ** 3; // ease out of the body
+      } else {
+        // easeOutBack: overshoots past the chase seat, then settles.
+        const p = (t - out) / R, c = 1.9;
+        w = 1 - (1 + (c + 1) * (p - 1) ** 3 + c * (p - 1) ** 2);
+      }
+      const rise = Math.min(1, t / out);
+      // Keeps drifting upward while you hang there; on the final death it carries on, pulling right away.
+      h = 10 + (final ? 45 : 20) * (1 - (1 - rise) ** 2);
     }
-    const rise = Math.min(1, t / out);
-    // Keeps drifting upward while you hang there; on the final death it carries on, pulling right away.
-    const h = 10 + (final ? 45 : 20) * (1 - (1 - rise) ** 2);
+    // Paused: the same float, on the pause ease, drifting up over a few seconds.
+    const pw = THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
+    if (pw > w) {
+      w = pw;
+      t = this.pauseT;
+      h = 10 + 20 * (1 - (1 - Math.min(1, t / 4)) ** 2);
+    }
+    this.music?.muffle(w);
+    if (w === 0) return;
     const ghostPos = tmp3.copy(this.pos).addScaledVector(this.up, h).addScaledVector(this.fwd, -h * 0.25);
     this.camera.position.lerp(ghostPos, w);
     look.lerp(this.pos, Math.min(1, Math.max(0, w)));
