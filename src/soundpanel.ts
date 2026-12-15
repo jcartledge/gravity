@@ -49,7 +49,7 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
       row.classList.toggle('off', !s[`${k}On`]);
       row.querySelector('input')!.value = String(s[`${k}Vol`]);
     }
-    btn.classList.toggle('off', !s.sfxOn && !s.musicOn);
+    btn.classList.toggle('off', s.muted || (!s.sfxOn && !s.musicOn));
   };
   btn.addEventListener('click', () => el.classList.toggle('open'));
   for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
@@ -71,9 +71,8 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
     if (!(e.target as Element).closest?.('#snd')) el.classList.remove('open');
   }, { capture: true });
   addEventListener('keydown', (e) => {
-    if (e.code !== 'KeyM') return;
-    s.musicOn = !s.musicOn;
-    audio.apply();
+    if (e.code !== 'KeyM' || e.repeat) return;
+    audio.toggleMute();
     sync();
   });
   sync();

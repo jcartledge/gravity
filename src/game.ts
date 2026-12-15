@@ -324,7 +324,7 @@ export class Game {
       },
       fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 1)),
       struck: (at) => this.audio.tick(this.at(at)),
-    });
+    }, this.camera);
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
     this.audio.place = (src, k) => this.placeOf(src, k);
     // Callouts are pinned in the world: project them through the camera each frame.

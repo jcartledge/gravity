@@ -36,9 +36,17 @@ type Wave = OscillatorType;
 
 const KEY = 'gravity.audio';
 
+/** The mute sweep: the high-pass travels between these (Hz) over this long (s). */
+const MUTE_BOTTOM = 20;
+const MUTE_TOP = 9000;
+const MUTE_SWEEP = 0.7;
+
 export class Audio {
   ctx: AudioContext | null = null;
   private master!: GainNode;
+  /** The mute stage, last before the speakers: a high-pass that sweeps up as the sound fades out, and back down. */
+  private muteHp!: BiquadFilterNode;
+  private muteGain!: GainNode;
   sfx!: GainNode;
   music!: GainNode;
   /** Effects' sends into the shared reverb, echo and room (gated with the effects level). */
@@ -57,7 +65,7 @@ export class Audio {
   /** Fires once the context is running (after the first tap). */
   onStart: (() => void) | null = null;
 
-  settings = { sfxOn: true, musicOn: true, sfxVol: 0.8, musicVol: 0.6 };
+  settings = { sfxOn: true, musicOn: true, sfxVol: 0.8, musicVol: 0.6, muted: false };
 
   constructor() {
     try {
@@ -121,7 +129,13 @@ export class Audio {
     bus.release.value = 0.3;
     const busGain = ctx.createGain();
     busGain.gain.value = 1.3;
-    this.master.connect(bus).connect(busGain).connect(limiter).connect(ctx.destination);
+    this.muteHp = ctx.createBiquadFilter();
+    this.muteHp.type = 'highpass';
+    this.muteHp.Q.value = 2; // a little resonance, so the sweep sings
+    this.muteHp.frequency.value = this.settings.muted ? MUTE_TOP : MUTE_BOTTOM;
+    this.muteGain = ctx.createGain();
+    this.muteGain.gain.value = this.settings.muted ? 0 : 1;
+    this.master.connect(bus).connect(busGain).connect(limiter).connect(this.muteHp).connect(this.muteGain).connect(ctx.destination);
     // Master tone: take the fizz off the top so square waves and noise sit back a little.
     const air = ctx.createBiquadFilter();
     air.type = 'lowpass';
@@ -274,6 +288,27 @@ export class Audio {
     // The sends only switch on and off (the volume sliders never scaled the tails; keep that balance).
     for (const g of [this.verb, this.room, this.echo]) g.gain.setTargetAtTime(fxOn ? 1 : 0, t, fade);
     for (const g of [this.musicVerb, this.musicEcho]) g.gain.setTargetAtTime(s.musicOn ? 1 : 0, t, 0.08);
+  }
+
+  /** Mute everything (M): the high-pass sweeps up and the sound thins away; unmuting sweeps it back down. */
+  toggleMute() {
+    const s = this.settings;
+    s.muted = !s.muted;
+    localStorage.setItem(KEY, JSON.stringify(s));
+    if (!this.ctx) return;
+    const t = this.ctx.currentTime;
+    const f = this.muteHp.frequency, g = this.muteGain.gain;
+    // Pick up from wherever a sweep in progress has got to.
+    const fNow = f.value, gNow = g.value;
+    f.cancelScheduledValues(t).setValueAtTime(fNow, t);
+    g.cancelScheduledValues(t).setValueAtTime(gNow, t);
+    if (s.muted) {
+      f.exponentialRampToValueAtTime(MUTE_TOP, t + MUTE_SWEEP);
+      g.setTargetAtTime(0, t + MUTE_SWEEP * 0.35, MUTE_SWEEP * 0.2);
+    } else {
+      f.exponentialRampToValueAtTime(MUTE_BOTTOM, t + MUTE_SWEEP);
+      g.setTargetAtTime(1, t, 0.04);
+    }
   }
 
   get running() {

@@ -15,7 +15,7 @@ export const MODS: Mod[] = ['spread', 'seek', 'blast', 'pierce'];
 
 /**
  * Carriers: each weapon drops from one family of enemy, so what you hunt is what you get. Whether one
- * drops is rolled at spawn (chances in CFG.power.drop), and those that will carry the weapon's token
+ * drops is rolled at spawn (chances in CFG.power.drop), and those that will carry the pickup
  * overhead. Lancers and leeches carry nothing.
  */
 export const CARRIES: Partial<Record<string, Mod>> = {
@@ -127,6 +127,16 @@ export function posePickup(m: PickupMesh, age: number, axis: THREE.Vector3, came
   m.root.scale.setScalar(size * (1 + 0.08 * Math.sin(age * 4)));
 }
 
+const toCam = new THREE.Vector3();
+/**
+ * The axis a token on a surface turns about: local `up` tipped toward the camera, so a token near the
+ * horizon still shows its face instead of its edge. Written into `up`.
+ */
+export function tokenAxis(up: THREE.Vector3, pos: THREE.Vector3, camera: THREE.Camera) {
+  toCam.subVectors(camera.position, pos).normalize();
+  return up.multiplyScalar(0.6).add(toCam).normalize();
+}
+
 /** A token turning flat about `axis`. */
 export function poseToken(token: THREE.Object3D, age: number, axis: THREE.Vector3) {
   token.quaternion.setFromUnitVectors(Y, axis).multiply(qSpin.setFromAxisAngle(Y, age * 1.8));
@@ -223,7 +233,7 @@ export class Pickups {
       }
       b.worldPos(p.u, p.alt + Math.sin(p.age * 3) * 0.3, p.pos);
       p.mesh.position.copy(p.pos);
-      posePickup(p.pm, p.age, b.upAt(p.u, tmpUp), this.camera, PICKUP_INFO[p.kind].size);
+      posePickup(p.pm, p.age, tokenAxis(b.upAt(p.u, tmpUp), p.pos, this.camera), this.camera, PICKUP_INFO[p.kind].size);
       const left = p.keep ? Infinity : P.life - p.age;
       p.mesh.visible = left > 3 || Math.floor(p.age * 10) % 2 === 0;
       if (left <= 0) this.remove(i);

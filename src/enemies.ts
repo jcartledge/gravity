@@ -3,7 +3,7 @@ import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
-import { CARRIES, type Mod, pickupToken, poseToken } from './powerups';
+import { CARRIES, type Mod, PICKUP_INFO, pickupToken, poseToken, tokenAxis } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
@@ -52,7 +52,7 @@ interface Enemy {
   mesh: THREE.Group;
   edges: THREE.LineBasicMaterial;
   base: THREE.Color;
-  /** The weapon this one will drop, rolled at spawn; it flies a small copy of the pickup's token overhead. */
+  /** The weapon this one will drop, rolled at spawn; the pickup rides overhead until then. */
   carry: Mod | null;
   badge: THREE.Group | null;
 }
@@ -458,7 +458,7 @@ export class EnemyField {
   private grace = 0;
   private nextId = 1;
 
-  constructor(private scene: THREE.Scene, private particles: Particles, private events: EnemyEvents) {
+  constructor(private scene: THREE.Scene, private particles: Particles, private events: EnemyEvents, private camera: THREE.Camera) {
     scene.add(this.bullets.mesh, this.bullets.orbMesh);
   }
 
@@ -516,11 +516,12 @@ export class EnemyField {
       }
       e.mesh.scale.setScalar(Math.min(1, e.age * 2));
       if (e.badge) {
-        // The badge rides above, along local up, so the enemy's own body never hides it.
+        // The pickup itself rides above, along local up (so the enemy's body never hides it), moving as
+        // it will once dropped: turning flat, breathing and bobbing. Only the loot frame waits for the drop.
         const up = body.upAt(e.u, v1);
-        e.badge.position.copy(e.pos).addScaledVector(up, e.kind.radius + 0.9);
-        e.badge.scale.setScalar(BADGE_SIZE * Math.min(1, e.age * 2));
-        poseToken(e.badge, e.age, up);
+        e.badge.position.copy(e.pos).addScaledVector(up, e.kind.radius + 1.6 + Math.sin(e.age * 3) * 0.3);
+        e.badge.scale.setScalar(PICKUP_INFO[e.carry!].size * (1 + 0.08 * Math.sin(e.age * 4)) * Math.min(1, e.age * 2));
+        poseToken(e.badge, e.age, tokenAxis(up, e.badge.position, this.camera));
       }
 
       e.flash -= dt;
@@ -764,7 +765,7 @@ export class EnemyField {
     // Carriers roll for their drop now, so the ones that will pay out can show it.
     const m = CARRIES[kind.name];
     const carry = m && Math.random() < (CFG.power.drop[kind.name] ?? 0) ? m : null;
-    const badge = carry ? pickupToken(carry, 0.35) : null;
+    const badge = carry ? pickupToken(carry) : null;
     if (badge) {
       badge.scale.setScalar(0.01);
       this.scene.add(badge);
@@ -782,6 +783,4 @@ export class EnemyField {
 }
 
 const WHITE = new THREE.Color(0xffffff);
-/** A drop badge's size, as a share of a pickup's token. */
-const BADGE_SIZE = 0.55;
 
