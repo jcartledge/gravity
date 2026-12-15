@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Body, CoreFight, Hole, SocketRing } from './body';
 import { Satellites } from './satellites';
+import { Routes } from './routes';
 import { Strikes, type Strike } from './strikes';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
@@ -283,6 +284,7 @@ export class Game {
   })();
   /** A satellite per locked route, orbiting its world; opened, they gather over Crown. */
   private satellites = new Satellites(this.scene);
+  private routes = new Routes(this.scene);
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
   /** Soft halo that shows the cloak: strongest on a healthy hull, gone as damage fills the ship in. */
@@ -586,6 +588,7 @@ export class Game {
     else this.updateTransit(dt);
     this.updateFight(dt);
     this.satellites.update(dt);
+    this.routes.update(dt);
     this.shipMesh.visible = this.gameOver <= 0;
 
     this.updateBullets(dt);
@@ -2471,6 +2474,8 @@ export class Game {
     for (const b of this.bodies) if (b.inverted && !b.interior) this.buildCore(b);
     for (const b of this.bodies) b.applyDim(); // structures are in the groups now
     this.satellites.build(this.bodies);
+    this.routes.build(this.bodies);
+    this.sysWorlds = [];
     return world.start;
   }
   private startU = new THREE.Vector3(0, 1, 0);
@@ -2942,6 +2947,7 @@ export class Game {
     }
     this.shipMesh.scale.setScalar(1 + e * 24);
     this.satellites.magnify(1 + e * 4);
+    this.routes.view(w);
   }
 
   /**
