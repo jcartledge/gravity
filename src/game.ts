@@ -2962,20 +2962,32 @@ export class Game {
     for (const [b, el] of this.sysLabels) if (!this.sysWorlds.includes(b)) { el.remove(); this.sysLabels.delete(b); }
     const host = document.getElementById('hud') ?? document.body;
     const W = innerWidth, H = innerHeight;
+    // The world you're on (or the one it's nested inside) stands out; the rest are quiet.
+    const cur = this.current;
+    const here = this.sysWorlds.find((b) => b === cur || b.center.distanceTo(cur.center) + cur.radius <= b.radius + 1);
     for (const b of this.sysWorlds) {
       let el = this.sysLabels.get(b);
       if (!el) {
         el = document.createElement('div');
         const hex = `#${b.color.getHexString()}`;
         el.textContent = b.name;
-        el.style.cssText = `position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;font-size:13px;letter-spacing:0.3em;text-transform:uppercase;color:#fff;text-shadow:0 0 3px #000,0 0 6px #000,0 0 10px ${hex};`;
+        el.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;letter-spacing:0.3em;text-transform:uppercase;';
+        el.dataset.hex = hex;
         host.appendChild(el);
         this.sysLabels.set(b, el);
+      }
+      const on = b === here;
+      if (el.dataset.on !== `${on}`) {
+        el.dataset.on = `${on}`;
+        const hex = el.dataset.hex!;
+        el.style.fontSize = on ? '14px' : '11px';
+        el.style.color = on ? '#fff' : hex;
+        el.style.textShadow = on ? `0 0 3px #000, 0 0 8px ${hex}, 0 0 16px ${hex}` : '0 0 3px #000, 0 0 6px #000';
       }
       const v = sysAt.copy(b.center).project(this.camera);
       if (v.z > 1) { el.style.display = 'none'; continue; }
       el.style.display = '';
-      el.style.opacity = `${k}`;
+      el.style.opacity = `${k * (on ? 1 : 0.65)}`;
       // Centred on the world (the trailing letter-space nudged back so the word sits truly centred).
       el.style.transform = `translate(${((v.x + 1) / 2) * W}px, ${((1 - v.y) / 2) * H}px) translate(calc(-50% + 0.15em), -50%)`;
     }
