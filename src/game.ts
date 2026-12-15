@@ -278,7 +278,7 @@ export class Game {
     return new THREE.CanvasTexture(c);
   })();
   /** A satellite per locked route, orbiting its world; opened, they gather over Crown. */
-  private satellites = new Satellites(this.scene, this.glowTex);
+  private satellites = new Satellites(this.scene);
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
   /** Soft halo that shows the cloak: strongest on a healthy hull, gone as damage fills the ship in. */

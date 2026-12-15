@@ -20,13 +20,12 @@ const PARK_HEIGHT = 75;
 const PARK_RADIUS = 34;
 /** The ring's slow turn, rad/s. */
 const PARK_SPIN = 0.08;
-/** Glow size on screen (constant, so a satellite reads as a light in the sky at any distance). */
-const GLOW = 0.04;
+/** Scale of the model (about 9 units across the panels at 1). */
+const SIZE = 1.8;
 
 interface Sat {
   link: Link;
   mesh: THREE.Group;
-  glow: THREE.Sprite;
   state: 'orbit' | 'travel' | 'parked';
   /** Orbit: its plane's normal, a start direction in it, radius, and angle. */
   normal: THREE.Vector3;
@@ -42,11 +41,14 @@ interface Sat {
 }
 
 const geo = () => {
-  // A key's diamond core between two flat panels.
-  const core = new THREE.OctahedronGeometry(1, 0).scale(0.9, 1.3, 0.9);
-  const panel = (x: number) => new THREE.BoxGeometry(1.5, 0.12, 0.9).translate(x, 0, 0);
-  const strut = new THREE.BoxGeometry(3.2, 0.08, 0.08);
-  return mergeNonIndexed([core, panel(-2.3), panel(2.3), strut]);
+  // A classic satellite: a drum body (its axis pointing away from the world), a dish underneath facing
+  // the ground, and a boom out each side carrying three solar panels.
+  const body = new THREE.CylinderGeometry(0.75, 0.75, 2, 8);
+  const dish = new THREE.ConeGeometry(0.9, 0.5, 8, 1, true).rotateX(Math.PI).translate(0, -1.3, 0);
+  const boom = new THREE.BoxGeometry(8.6, 0.1, 0.1);
+  const panels = [-1, 1].flatMap((side) => [0, 1, 2].map((i) =>
+    new THREE.BoxGeometry(1, 0.08, 1.4).translate(side * (1.5 + i * 1.12), 0, 0)));
+  return mergeNonIndexed([body, dish, boom, ...panels]);
 };
 
 /** Join geometries (position only) into one, so the satellite is a single edge-traced shape. */
@@ -72,7 +74,7 @@ export class Satellites {
   private crown: Body | null = null;
   private time = 0;
 
-  constructor(private scene: THREE.Scene, private glowTex: THREE.Texture) {}
+  constructor(private scene: THREE.Scene) {}
 
   /** One satellite per locked route in a fresh world. */
   build(bodies: Body[]) {
@@ -83,19 +85,14 @@ export class Satellites {
         if (link.open) return;
         const c = link.to.color;
         const mesh = wire(sharedGeo('satellite', geo), c, 0.3);
-        mesh.scale.setScalar(2.4);
-        const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: this.glowTex, color: c, transparent: true, opacity: 0.9,
-          blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: false,
-        }));
-        glow.scale.setScalar(GLOW);
-        this.scene.add(mesh, glow);
+        mesh.scale.setScalar(SIZE);
+        this.scene.add(mesh);
         // Each on its own tilted orbit, spread round the world so they don't bunch.
         const normal = new THREE.Vector3(Math.random() - 0.5, 1, Math.random() - 0.5).normalize()
           .applyAxisAngle(new THREE.Vector3(0, 1, 0), (i / b.links.length) * Math.PI * 2);
         const start = tangentToward(normal, new THREE.Vector3(1, 0, 0), new THREE.Vector3());
         this.list.push({
-          link, mesh, glow, state: 'orbit', normal, start,
+          link, mesh, state: 'orbit', normal, start,
           r: b.radius + b.altMax * ORBIT_ALT, angle: Math.random() * Math.PI * 2,
           from: new THREE.Vector3(), via: new THREE.Vector3(), t: 0, T: 1, pos: new THREE.Vector3(),
         });
@@ -105,9 +102,8 @@ export class Satellites {
 
   clear() {
     for (const s of this.list) {
-      this.scene.remove(s.mesh, s.glow);
+      this.scene.remove(s.mesh);
       disposeWire(s.mesh);
-      s.glow.material.dispose();
     }
     this.list = [];
   }
@@ -120,7 +116,7 @@ export class Satellites {
         s.angle += (ORBIT_SPEED / s.r) * dt;
         v1.copy(s.start).applyAxisAngle(s.normal, s.angle);
         s.pos.copy(b.center).addScaledVector(v1, s.r);
-        // Panels face the sun-less sky: keep them flat to the orbit, core pointing out from the world.
+        // Drum pointing away from the world, dish down at it, panels flat to the orbit.
         q.setFromUnitVectors(v2.set(0, 1, 0), v1);
         s.mesh.quaternion.copy(q);
         if (s.link.open) this.depart(s);
@@ -137,7 +133,6 @@ export class Satellites {
         s.mesh.rotation.y += dt * 0.5;
       }
       s.mesh.position.copy(s.pos);
-      s.glow.position.copy(s.pos);
     }
   }
 
