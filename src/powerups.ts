@@ -27,12 +27,12 @@ export const CARRIES: Partial<Record<string, Mod>> = {
 export const CARRIER_TINT = 0.8;
 
 export const PICKUP_INFO: Record<PickupKind, { color: number; letter: string; size: number }> = {
-  spread: { color: 0x66ff88, letter: 'S', size: 1 },
-  seek: { color: 0x5aa8ff, letter: 'H', size: 1 },
-  blast: { color: 0xffa030, letter: 'B', size: 1 },
-  pierce: { color: 0xffff66, letter: 'P', size: 1 },
-  hull: { color: 0xffffff, letter: '+', size: 1 },
-  bomb: { color: 0xffe066, letter: '◆', size: 1.3 },
+  spread: { color: 0x66ff88, letter: 'S', size: 1.3 },
+  seek: { color: 0x5aa8ff, letter: 'H', size: 1.3 },
+  blast: { color: 0xffa030, letter: 'B', size: 1.3 },
+  pierce: { color: 0xffff66, letter: 'P', size: 1.3 },
+  hull: { color: 0xffffff, letter: '+', size: 1.3 },
+  bomb: { color: 0xffe066, letter: '◆', size: 1.5 },
 };
 
 // ------------------------------------------------------------------ glyphs
@@ -40,44 +40,36 @@ export const PICKUP_INFO: Record<PickupKind, { color: number; letter: string; si
 // shots are all solids). The same outlines draw the HUD's mod icons, so the two always match.
 
 type Poly = [number, number][];
-const d2r = Math.PI / 180;
-/** An annulus segment from a0 to a1 (radians), inner radius r0, outer r1. */
-function arc(r0: number, r1: number, a0: number, a1: number, n: number): Poly {
-  const p: Poly = [];
-  for (let i = 0; i <= n; i++) { const t = a0 + ((a1 - a0) * i) / n; p.push([Math.cos(t) * r1, Math.sin(t) * r1]); }
-  for (let i = n; i >= 0; i--) { const t = a0 + ((a1 - a0) * i) / n; p.push([Math.cos(t) * r0, Math.sin(t) * r0]); }
-  return p;
-}
-function star(n: number, ro: number, ri: number): Poly {
-  return Array.from({ length: n * 2 }, (_, i) => {
-    const r = i % 2 ? ri : ro, t = Math.PI / 2 + (i * Math.PI) / n;
-    return [Math.cos(t) * r, Math.sin(t) * r] as [number, number];
-  });
-}
-function circle(r: number, n: number, cx: number, cy: number): Poly {
-  return Array.from({ length: n }, (_, i) => [cx + Math.cos((i / n) * Math.PI * 2) * r, cy + Math.sin((i / n) * Math.PI * 2) * r] as [number, number]);
+/** One piece of a glyph: an outline, and optionally holes cut through it. */
+interface Part { o: Poly; holes?: Poly[] }
+
+function circle(r: number, n: number): Poly {
+  return Array.from({ length: n }, (_, i) => [Math.cos((i / n) * Math.PI * 2) * r, Math.sin((i / n) * Math.PI * 2) * r] as [number, number]);
 }
 
-/** Each kind's outlines, y up, about a unit in radius. */
-const GLYPHS: Record<PickupKind, Poly[]> = {
-  // Three prongs fanned out: three streams.
-  spread: [[[-0.26, -0.95], [0.26, -0.95], [0.34, -0.3], [0.9, 0.7], [0.12, 0.02], [0, 1.1], [-0.12, 0.02], [-0.9, 0.7], [-0.34, -0.3]]],
-  // A reticle: lock-on.
-  seek: [0, 1, 2, 3].map((i) => arc(0.62, 0.95, (i * 90 + 18) * d2r, (i * 90 + 72) * d2r, 4)).concat([[[0, 0.32], [0.32, 0], [0, -0.32], [-0.32, 0]]]),
-  // A starburst.
-  blast: [star(8, 1, 0.45)],
-  // An arrow: straight through.
-  pierce: [[[0, 1.1], [0.5, 0.4], [0.16, 0.4], [0.16, -0.7], [0.42, -1.05], [-0.42, -1.05], [-0.16, -0.7], [-0.16, 0.4], [-0.5, 0.4]]],
-  hull: [[[-0.3, 0.9], [0.3, 0.9], [0.3, 0.3], [0.9, 0.3], [0.9, -0.3], [0.3, -0.3], [0.3, -0.9], [-0.3, -0.9], [-0.3, -0.3], [-0.9, -0.3], [-0.9, 0.3], [-0.3, 0.3]]],
-  // A round bomb with a fuse.
-  bomb: [circle(0.75, 14, 0, -0.2), [[0.12, 0.6], [0.32, 0.62], [0.52, 1], [0.36, 1.06]]],
+/**
+ * Each kind's outlines, y up, about a unit in radius. Plain, bold forms that stay apart by silhouette
+ * even while they turn (so no square-and-diamond pairs): triangle, ring, square, bar, cross, disc.
+ */
+const GLYPHS: Record<PickupKind, Part[]> = {
+  spread: [{ o: [[0, 1.05], [-0.91, -0.53], [0.91, -0.53]] }],
+  seek: [{ o: circle(0.95, 16), holes: [circle(0.5, 16)] }],
+  blast: [{ o: [[-0.75, 0.75], [-0.75, -0.75], [0.75, -0.75], [0.75, 0.75]] }],
+  pierce: [{ o: [[0, 1.15], [-0.38, 0], [0, -1.15], [0.38, 0]] }],
+  hull: [{ o: [[-0.3, 0.9], [-0.3, 0.3], [-0.9, 0.3], [-0.9, -0.3], [-0.3, -0.3], [-0.3, -0.9], [0.3, -0.9], [0.3, -0.3], [0.9, -0.3], [0.9, 0.3], [0.3, 0.3], [0.3, 0.9]] }],
+  bomb: [{ o: circle(0.85, 16) }],
 };
 
-const TOKEN_DEPTH = 0.32;
+const TOKEN_DEPTH = 0.45;
 
 /** The glyph as a token: extruded, lying flat in XZ, spun about Y. */
 function tokenGeo(kind: PickupKind) {
-  const shapes = GLYPHS[kind].map((poly) => new THREE.Shape(poly.map(([x, y]) => new THREE.Vector2(x, y))));
+  const v = (poly: Poly) => poly.map(([x, y]) => new THREE.Vector2(x, y));
+  const shapes = GLYPHS[kind].map((part) => {
+    const sh = new THREE.Shape(v(part.o));
+    for (const h of part.holes ?? []) sh.holes.push(new THREE.Path(v(h)));
+    return sh;
+  });
   const g = new THREE.ExtrudeGeometry(shapes, { depth: TOKEN_DEPTH, bevelEnabled: false, curveSegments: 1 });
   g.translate(0, 0, -TOKEN_DEPTH / 2).rotateX(-Math.PI / 2);
   return g;
@@ -85,8 +77,9 @@ function tokenGeo(kind: PickupKind) {
 
 /** The glyph as an SVG path, at `scale` units per glyph unit (SVG y down). */
 export function glyphPath(kind: PickupKind, scale: number) {
-  const d = GLYPHS[kind].map((poly) => 'M' + poly.map(([x, y]) => `${(x * scale).toFixed(2)} ${(-y * scale).toFixed(2)}`).join('L') + 'Z').join('');
-  return `<path d="${d}"/>`;
+  const sub = (poly: Poly) => 'M' + poly.map(([x, y]) => `${(x * scale).toFixed(2)} ${(-y * scale).toFixed(2)}`).join('L') + 'Z';
+  const d = GLYPHS[kind].map((part) => [part.o, ...(part.holes ?? [])].map(sub).join('')).join('');
+  return `<path fill-rule="evenodd" d="${d}"/>`;
 }
 
 // The loot frame: corner brackets round every pickup, always square to the camera. Nothing else wears one.
@@ -103,7 +96,7 @@ const frameGeo = (() => {
 
 /** A pickup's token on its own (the ship's option pods use this: they're yours, so no frame). */
 export function pickupToken(kind: PickupKind, fill = 0.2) {
-  return wire(sharedGeo(`pickup:${kind}`, () => tokenGeo(kind)), PICKUP_INFO[kind].color, fill);
+  return wire(sharedGeo(`pickup:${kind}`, () => tokenGeo(kind), 30), PICKUP_INFO[kind].color, fill);
 }
 
 export interface PickupMesh {

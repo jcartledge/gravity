@@ -24,13 +24,13 @@ const geoCache = new Map<string, THREE.BufferGeometry>();
 
 /**
  * A shared shape for things spawned over and over (enemies, pickups): built and edge-traced once per
- * key, then reused, so a spawn costs no geometry work and nothing piles up on the GPU.
+ * key (edges drawn where faces meet at more than `edgeAngle` degrees), then reused, so a spawn costs no geometry work and nothing piles up on the GPU.
  */
-export function sharedGeo(key: string, make: () => THREE.BufferGeometry) {
+export function sharedGeo(key: string, make: () => THREE.BufferGeometry, edgeAngle = 1) {
   let g = geoCache.get(key);
   if (!g) {
     g = make();
-    edgeCache.set(g, new THREE.EdgesGeometry(g, 1));
+    edgeCache.set(g, new THREE.EdgesGeometry(g, edgeAngle));
     geoCache.set(key, g);
   }
   return g;
