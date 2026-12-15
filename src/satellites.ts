@@ -103,6 +103,11 @@ export class Satellites {
     }
   }
 
+  /** Grow (1 = true size) so they still read from the system view, miles above. */
+  magnify(k: number) {
+    for (const s of this.list) s.mesh.scale.setScalar(SIZE * k);
+  }
+
   clear() {
     for (const s of this.list) {
       this.scene.remove(s.mesh);
