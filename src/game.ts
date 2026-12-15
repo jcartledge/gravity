@@ -827,7 +827,8 @@ export class Game {
         if (h.hatch?.alive) { if (dist(h.u) * b.radius < CFG.hatchSpot) marks.push({ u: h.u, color: h.to.color, label: '', minor: true }); }
         else if (h.open) marks.push({ u: h.u, color: h.to.color, label: `↓ ${h.to.name}` });
       }
-      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, color: ring.armed ? WHITE_C : new THREE.Color(0x666666), label: 'master key' });
+      // Always marked: sealed, in the key's own warm white, dimmed (grey vanished against Crown's red).
+      if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, color: ring.armed ? WHITE_C : '#c8bc98', label: ring.armed ? 'master key' : 'master key · sealed' });
       if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C, label: 'final gate' });
     }
     if (sup) marks.push({ u: sup.u, color: '#ffe066', label: 'bombs' });
