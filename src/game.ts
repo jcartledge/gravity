@@ -589,6 +589,11 @@ export class Game {
     else this.updateTransit(dt);
     this.updateFight(dt);
     this.satellites.update(dt);
+    const ring = this.current.ring;
+    if (this.masterWave && ring && this.mode === 'surface' && ring.master.alive) {
+      this.masterWave = false;
+      this.field.spawnNear(ring.master.u, Game.MASTER_WAVE[0], 30, 60);
+    }
     this.routes.update(dt);
     this.shipMesh.visible = this.gameOver <= 0;
 
@@ -1098,6 +1103,8 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.5);
   }
 
+  /** A wave of the master key's defenders is owed for when you land on Crown. */
+  private masterWave = false;
   /** Guards round the master key for each of its bombs to go: fewer as it weakens. */
   private static readonly MASTER_GUARDS = [6, 5, 4];
   /** Each time its guards rise, a wave of Crown's defenders comes in round the key. */
@@ -1108,7 +1115,9 @@ export class Game {
     const guards = guardMaster(crown, m, count);
     this.shownKey = ''; // the new turrets follow the world's show/hide
     this.showStructures();
-    if (crown !== this.current) return;
+    // Armed from another world: the first wave waits for you to land.
+    if (crown !== this.current || this.mode !== 'surface') { this.masterWave = true; return; }
+    this.masterWave = false;
     const step = Math.max(0, SPECS.master.hp - m.hp);
     this.field.spawnNear(m.u, Game.MASTER_WAVE[Math.min(step, Game.MASTER_WAVE.length - 1)], 30, 60);
     for (const g of guards) {
