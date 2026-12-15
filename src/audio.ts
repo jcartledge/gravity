@@ -38,7 +38,7 @@ const KEY = 'gravity.audio';
 
 /** Switching sound off or on: a low-pass travels between these (Hz) over this long (s). */
 const SWEEP_BOTTOM = 150;
-const SWEEP_TIME = 0.7;
+const SWEEP_TIME = 0.45;
 
 /**
  * A low-pass sweep over a set of paths, for switching sound off and on: going off, the filter closes
