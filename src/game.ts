@@ -19,8 +19,8 @@ import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
 import type { Marker, StatusPart } from './hud';
 import { EnemyField } from './enemies';
-import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, sharedGeo, shipMesh, wire } from './meshes';
-import { CARRIES, Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, Pickups } from './powerups';
+import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
+import { CARRIES, Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { buildSlide, bump, pointOn, type Slide } from './slide';
@@ -100,7 +100,7 @@ interface Transit {
   tunnels: WarpTunnel[];
   slide?: Slide;
   /** Powerups floating in the slide: fly through to take. */
-  pods?: { pos: THREE.Vector3; kind: PickupKind; mesh: THREE.Object3D; taken: boolean }[];
+  pods?: { pos: THREE.Vector3; kind: PickupKind; mesh: THREE.Object3D; pm: PickupMesh; age: number; taken: boolean }[];
 }
 
 const COL = {
@@ -155,7 +155,7 @@ function podBearings(n: number, centre: number, arc: number): number[] {
   if (n === 1) return [centre];
   return Array.from({ length: n }, (_, i) => centre - arc + (2 * arc * i) / (n - 1));
 }
-interface Pod { kind: Mod; mesh: THREE.Group; pos: THREE.Vector3; off: THREE.Vector3; cd: number }
+interface Pod { kind: Mod; mesh: THREE.Group; pos: THREE.Vector3; off: THREE.Vector3; cd: number; age: number }
 
 export class Game {
   readonly scene = new THREE.Scene();
@@ -347,7 +347,7 @@ export class Game {
       },
     });
     this.field.enter(this.current, this.current.roster, this.playerView);
-    this.pickups = new Pickups(this.scene, this.particles);
+    this.pickups = new Pickups(this.scene, this.particles, this.camera);
     this.structs = new StructureSystem(this.particles, {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
       shieldDown: (key) => this.onShieldDown(key),
@@ -1966,16 +1966,14 @@ export class Game {
     const pod = (d: number, side: number, kind: PickupKind) => {
       const pos = pointOn(sl, d, side);
       const info = PICKUP_INFO[kind];
-      const mesh = new THREE.Group();
-      const g = info.geo();
-      g.scale(1.4, 1.4, 1.4);
-      mesh.add(wire(g, info.color, 0.2));
+      const pm = pickupMesh(kind);
+      const mesh = pm.root;
       const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, color: info.color, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
-      glow.scale.setScalar(6);
+      glow.scale.setScalar(6 / 1.4); // the root is scaled 1.4 (see the pod loop)
       mesh.add(glow);
       mesh.position.copy(pos);
       this.scene.add(mesh);
-      tr.pods!.push({ pos, kind, mesh, taken: false });
+      tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false });
     };
     const mod = () => MODS[Math.floor(Math.random() * MODS.length)];
     // Coils: score gates, a scatter of rocks, and a mod at the end of each.
@@ -2156,8 +2154,9 @@ export class Game {
 
     for (const pod of tr.pods ?? []) {
       if (pod.taken) continue;
-      pod.mesh.rotation.x += dt * 1.3;
-      pod.mesh.rotation.y += dt * 2;
+      // Out here the token turns to face you: a pinwheel in the chase view.
+      pod.age += dt;
+      posePickup(pod.pm, pod.age, tmp.subVectors(this.camera.position, pod.pos).normalize(), this.camera, PICKUP_INFO[pod.kind].size * 1.4);
       if (this.pos.distanceTo(pod.pos) < 2.8) {
         pod.taken = true;
         this.scene.remove(pod.mesh);
@@ -2766,11 +2765,10 @@ export class Game {
       this.pods = stack.map((m) => {
         const i = old.findIndex((p) => p.kind === m);
         if (i >= 0) return old.splice(i, 1)[0];
-        const info = PICKUP_INFO[m];
-        const mesh = wire(sharedGeo(`pickup:${m}`, info.geo), info.color, 0.25);
+        const mesh = pickupToken(m, 0.25);
         mesh.scale.setScalar(POD.size);
         this.scene.add(mesh);
-        return { kind: m, mesh, pos: this.pos.clone(), off: new THREE.Vector3(), cd: Math.random() * CFG.power.seekInterval };
+        return { kind: m, mesh, pos: this.pos.clone(), off: new THREE.Vector3(), cd: Math.random() * CFG.power.seekInterval, age: Math.random() * 5 };
       });
       for (const p of old) {
         this.particles.burst(p.pos, new THREE.Color(PICKUP_INFO[p.kind].color), 30, 8, 0.5);
@@ -2796,8 +2794,8 @@ export class Game {
       p.pos.copy(this.pos).add(p.off);
       p.mesh.position.copy(p.pos);
       p.mesh.visible = this.shipMesh.visible;
-      p.mesh.rotation.y += dt * 1.6;
-      p.mesh.rotation.x += dt * 0.7;
+      p.age += dt;
+      poseToken(p.mesh, p.age, this.up);
       p.cd -= dt;
     });
   }

@@ -1,3 +1,5 @@
+import { glyphPath, MODS } from './powerups';
+
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 export interface HudState {
@@ -68,13 +70,8 @@ export interface Marker {
 const SVG = 'http://www.w3.org/2000/svg';
 /** The ship's outline: lives, everywhere they're shown. */
 const SHIP = 'M0 -12 L10 9 L0 4 L-10 9 Z';
-/** Each mod drawn as its pickup's shape (see powerups.ts): spread tetra, seek octa, blast ico, pierce spike. */
-const MOD_GLYPH: Record<string, string> = {
-  spread: '<polygon points="0,-8 7.5,6 -7.5,6"/>',
-  seek: '<polygon points="0,-9 7,0 0,9 -7,0"/>',
-  blast: '<polygon points="0,-8 7,-4 7,4 0,8 -7,4 -7,-4"/>',
-  pierce: '<polygon points="0,-10 4,8 -4,8"/>',
-};
+/** Each mod drawn as its pickup's glyph (see powerups.ts). */
+const MOD_GLYPH: Record<string, string> = Object.fromEntries(MODS.map((m) => [m, glyphPath(m, 9)]));
 
 /** DOM writes only when the value changes: an unchanged write still costs a style/layout pass. */
 function text(e: HTMLElement, v: string) {
