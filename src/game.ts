@@ -79,8 +79,6 @@ interface Transit {
   kind: 'warp' | 'hole' | 'slide';
   /** The reverse whoosh into the capture has started. */
   swelled?: boolean;
-  /** The system-view pull-back before arrival has started. */
-  surveyed?: boolean;
   rail: Rail;
   from: Body;
   target: Body;
@@ -473,10 +471,6 @@ export class Game {
     this.pauseT = this.pauseK > 0 ? this.pauseT + dt : 0;
     const eased = THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
     const scale = 1 - eased;
-    if (this.sysT >= 0) {
-      this.sysT += dt * scale;
-      if (this.sysT >= this.sysLen) this.sysT = -1;
-    }
     if (scale > 0.001) this.update(dt * scale);
     // Fully paused: the world holds, but the camera still drifts out of body.
     else this.updateCamera(0);
@@ -485,35 +479,16 @@ export class Game {
   private pauseT = 0;
 
   /**
-   * System view: the camera pulls right out of the world to look straight down on the whole system,
-   * every world at its size and place, then dives back in. As you launch (seeing where you're off to),
-   * just before you arrive, and while paused. `sysT` is seconds into a launch or arrival pull-back
-   * (-1: none), over `sysLen`.
+   * System view, while paused: the camera pulls right out of the world to look straight down on the whole
+   * system, every world at its size and place, and drifts slowly there.
    */
-  private sysT = -1;
-  private sysLen = 0;
-  private static readonly SYS_LAUNCH = 2.4;
-  private static readonly SYS_ARRIVE = 2.2;
-  private static readonly SYS_IN = 0.75;
-  private static readonly SYS_OUT = 0.8;
   private static readonly SYS_FOV = 50;
-  private static readonly reducedMotion = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
   /** The worlds to frame: the outer ones (worlds nested inside another are hidden in it anyway). */
   private sysWorlds: Body[] = [];
   private fovBase = -1;
-  private sysBegin(len: number) {
-    if (Game.reducedMotion) return;
-    this.sysT = 0;
-    this.sysLen = len;
-  }
   /** 0 normal camera .. 1 right out in the system view. */
   private sysWeight() {
-    let w = 0;
-    if (this.sysT >= 0) {
-      const t = this.sysT;
-      w = Math.min(THREE.MathUtils.smootherstep(t, 0, Game.SYS_IN), THREE.MathUtils.smootherstep(this.sysLen - t, 0, Game.SYS_OUT));
-    }
-    return Math.max(w, THREE.MathUtils.smoothstep(this.pauseK, 0, 1));
+    return THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
   }
   togglePause() {
     if (this.gameOver > 0) return;
@@ -2120,7 +2095,6 @@ export class Game {
 
     this.transit = tr;
     this.particles.burst(this.pos, COL.ring, 60, 18, 0.9);
-    this.sysBegin(Game.SYS_LAUNCH);
   }
 
   private updateTransit(dt: number) {
@@ -2226,12 +2200,7 @@ export class Game {
     }
 
     // The capture's reverse whoosh: start it so it peaks as you arrive.
-    const left = tr.kind === 'warp' && (!tr.swelled || !tr.surveyed) ? this.timeLeft(tr) : 99;
-    // Pull out for a look at the system on the way in, diving back down as you're captured.
-    if (left < Game.SYS_ARRIVE && !tr.surveyed) {
-      tr.surveyed = true;
-      if (this.sysT < 0) this.sysBegin(left);
-    }
+    const left = tr.kind === 'warp' && !tr.swelled ? this.timeLeft(tr) : 99;
     if (left < 1.4 && !tr.swelled) {
       tr.swelled = true;
       this.audio.captureIn(Math.max(0.3, left));
@@ -2412,6 +2381,14 @@ export class Game {
       this.addShake(0.6);
       this.announce(`${MOD_NAME[lost]} lost.`, this.pos, { mod: lost, color: `#${c.getHexString()}`, follow: true });
       this.audio.hurt(false);
+      // That was the last cover over a critical hull: say so, once the loss has been called.
+      if (this.hull === 1 && !this.loadout.stack.length) {
+        this.beats.push({ t: 1.1, fn: () => {
+          if (this.hull !== 1 || this.loadout.stack.length || this.gameOver > 0) return;
+          this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
+          this.radio.say('Hull critical.', 'hull');
+        } });
+      }
       return;
     }
     this.hull -= 1;
@@ -2916,7 +2893,7 @@ export class Game {
 
   /**
    * Blend the camera (already posed) out to the system view: high above the middle of the worlds, looking
-   * straight down, with the way you're heading (or where you're warping to) up the screen. The pull-back
+   * down, with the way you're heading (or where you're warping to) up the screen. The pull-back
    * runs in distance, not straight-line, so it zooms out at an even rate rather than leaping off. The ship
    * and the satellites grow as it does, so they still read from up there.
    */
@@ -2942,14 +2919,19 @@ export class Game {
       }
       const halfV = THREE.MathUtils.degToRad(Game.SYS_FOV / 2);
       const half = Math.min(halfV, Math.atan(Math.tan(halfV) * this.camera.aspect));
-      const H = (ext * 1.08) / Math.tan(half);
+      const H = (ext * 1.14) / Math.tan(half);
       const at = sysAt.copy(c).addScaledVector(N, H + (top - c.y));
+      // A slow drift while you hang there: the camera sways a little off centre (still looking at the
+      // middle, so the worlds shift against each other) and the view turns very slowly.
+      const t = this.pauseT;
+      at.x += Math.sin(t * 0.21) * ext * 0.07;
+      at.z += Math.sin(t * 0.17 + 1.2) * ext * 0.07;
       // Up the screen: the way to the world you're warping to, or the way you're flying.
       const tr = this.transit;
       const head = tr && tr.kind === 'warp' ? sysHead.subVectors(tr.target.center, tr.from.center) : sysHead.copy(this.fwd);
       head.addScaledVector(N, -head.dot(N));
       if (head.lengthSq() < 1e-6) head.set(0, 0, -1);
-      head.normalize();
+      head.normalize().applyAxisAngle(N, t * 0.04);
       // Even-rate zoom: the distance grows geometrically with the weight.
       const d0 = Math.max(1, this.camera.position.distanceTo(look));
       const r = Math.max(1.001, this.camera.position.distanceTo(at) / d0);
