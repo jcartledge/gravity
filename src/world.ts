@@ -31,9 +31,9 @@ export function createWorld() {
       tier: 3,
       // The goal, a giant: broad rings with dark gaps, visible far off from the start and looming larger as you get closer.
       rings: { tilt: 0.9, heading: -0.4, dust: 1500, seed: 11, bands: [ // tilted to open toward Kettle
-        { inner: 1.3, outer: 1.6, hoops: 26, strength: 0.12 },
-        { inner: 1.67, outer: 2.0, hoops: 34, strength: 0.18 },
-        { inner: 2.06, outer: 2.15, hoops: 8, strength: 0.08 },
+        { inner: 1.3, outer: 1.6, hoops: 26, strength: 0.2 },
+        { inner: 1.67, outer: 2.0, hoops: 34, strength: 0.29 },
+        { inner: 2.06, outer: 2.15, hoops: 8, strength: 0.13 },
       ] },
       roster: { count: 12, weights: { spinner: 2, dasher: 2, lancer: 2, leech: 2, minelayer: 2, splitter: 1 } },
       features: { pylonClusters: 6, turrets: 30, depots: 10 } }),
