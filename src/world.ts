@@ -12,17 +12,17 @@ export function createWorld() {
       tier: 0,
       roster: { count: 6, weights: { drone: 4, lancer: 2 } },
       features: { pylonClusters: 4, turrets: 6, depots: 6 } }),
-    new Body({ name: 'Halo', center: new THREE.Vector3(511, 133, -378), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
+    new Body({ name: 'Halo', center: new THREE.Vector3(950, 160, -770), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
       tier: 2,
       // speed: swarms and dashers (pierce turns up here), a spinner now and then
       roster: { count: 8, weights: { leech: 3, dasher: 3, drone: 2, lancer: 1, spinner: 1 } },
       features: { pylonClusters: 3, turrets: 10, depots: 5 } }),
-    new Body({ name: 'Mire', center: new THREE.Vector3(-480, -150, -450), radius: 150, gravity: 0.6, color: 0x8a7bff, detail: 14,
+    new Body({ name: 'Mire', center: new THREE.Vector3(300, -60, -520), radius: 150, gravity: 0.6, color: 0x8a7bff, detail: 14,
       tier: 1,
       // the minefield: mines, bursting orbs, things that split
       roster: { count: 8, weights: { minelayer: 3, splitter: 3, drone: 2, lancer: 1 } },
       features: { pylonClusters: 6, turrets: 8, depots: 7, hatch: true } }),
-    new Body({ name: 'Vane', center: new THREE.Vector3(40, -80, -950), radius: 100, gravity: 1.5, color: 0x5ad0ff, detail: 10,
+    new Body({ name: 'Vane', center: new THREE.Vector3(260, -40, -1190), radius: 100, gravity: 1.5, color: 0x5ad0ff, detail: 10,
       tier: 2,
       // spinners (seek turns up here), with the Mire's mines and splitters carried over; no dashers yet
       roster: { count: 9, weights: { lancer: 3, spinner: 3, minelayer: 1, splitter: 1, drone: 1, leech: 1 } },
