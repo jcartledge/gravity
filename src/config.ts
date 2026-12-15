@@ -35,6 +35,13 @@ export const CFG = {
     strafeRadius: 9,
     ringSpacing: 70, // one gate per this many units of rail
     rocksPerUnit: 0.06,
+    // The slide home: a wide tube you fly round the inside of, on its wall. Steer moves you round the
+    // circumference (wallSpeed, units/s along the wall), climb lifts you off it toward the middle.
+    slideRadius: 30,
+    slideWallSpeed: 34,
+    slideClimbSpeed: 14,
+    slideHMin: 1.2,
+    slideHMax: 10,
   },
   // Per-kind behaviour numbers live with the behaviours in enemies.ts; rosters live on the bodies.
   enemies: {

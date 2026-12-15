@@ -25,6 +25,8 @@ export interface Fork {
 
 export interface Slide {
   rail: Rail;
+  /** The tube's full radius (it narrows to a neck at each end: see radiusAt). */
+  radius: number;
   forks: Fork[];
   tunnels: WarpTunnel[];
   /** Stretches (master distance) that coil: good for gates and rocks. */
@@ -45,6 +47,28 @@ export function laneAt(forks: Fork[], d: number) {
   for (const f of forks) if (f.side && d > f.d0 && d < f.d1) return f.side * f.w * bump(f, d);
   return 0;
 }
+
+/** The tube's radius at d: a neck at the pole and at the arrival, full width between. */
+export function radiusAt(slide: Slide, d: number) {
+  const ramp = CFG.transfer.rampDist, len = slide.rail.length;
+  const open = Math.min(THREE.MathUtils.smoothstep(d, 0, ramp), 1 - THREE.MathUtils.smoothstep(d, len - ramp, len));
+  return THREE.MathUtils.lerp(1.5, slide.radius, open);
+}
+
+/** Out from the centre line toward the wall at angle th (0 right, PI/2 the frame's up). */
+export function wallDir(fr: { tan: THREE.Vector3; up: THREE.Vector3 }, th: number, out: THREE.Vector3) {
+  const right = tmpR.crossVectors(fr.tan, fr.up).normalize();
+  return out.copy(right).multiplyScalar(Math.cos(th)).addScaledVector(fr.up, Math.sin(th));
+}
+const tmpR = new THREE.Vector3();
+
+/** A point `h` up off the wall at angle th, at master distance d, on branch `side` of a fork there. */
+export function wallPoint(slide: Slide, d: number, side: number, th: number, h: number, out = new THREE.Vector3()) {
+  pointOn(slide, d, side, out);
+  const fr = slide.rail.frameAt(d, newFrame());
+  return out.addScaledVector(wallDir(fr, th, tmpW), Math.max(0, radiusAt(slide, d) - h));
+}
+const tmpW = new THREE.Vector3();
 
 /** A point at master distance d on branch `side` of whatever fork is there (0: the centre line). */
 export function pointOn(slide: Slide, d: number, side: number, out = new THREE.Vector3()) {
@@ -143,23 +167,26 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   const rail = new Rail(new THREE.CatmullRomCurve3(mod, false, 'centripetal'), upStart, into.center, { arrivalSign: into.sign, roll: [0.95, 0.995], samples: M * 3 });
 
   const near2 = (frac: number) => rail.distNearest(base.getPointAt(frac));
-  const forks: Fork[] = forkFrac.map(([a, b]) => ({ d0: near2(a), d1: near2(b), w: 26, rich: Math.random() < 0.5 ? 1 : -1, side: 0 }));
+  const T = CFG.transfer;
+  const R = T.slideRadius;
+  // The branches part far enough for two whole tubes side by side.
+  const forks: Fork[] = forkFrac.map(([a, b]) => ({ d0: near2(a), d1: near2(b), w: R * 1.25, rich: Math.random() < 0.5 ? 1 : -1, side: 0 }));
   const coils = coilFrac.map(([a, b]) => [near2(a), near2(b)] as [number, number]);
 
   // Tubes: the trunk between the forks, and both branches of each.
-  const T = CFG.transfer;
-  const R = T.strafeRadius + 3;
+  // Wide and dim: from inside, the wall is the floor, and it has to sit back like a planet's surface does.
+  const tube = { radius: R, sides: 24, hoops: 4, near: [-12, 6] as [number, number], shade: 0.85, lines: 0.3, skin: 0.02 };
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const tunnels: WarpTunnel[] = [];
   let d = 0;
   for (const f of forks) {
-    tunnels.push(new WarpTunnel(rail, trunk, { radius: R, neck: 1.5, ramp: T.rampDist, range: [d, f.d0 + 20], fade: [25, 1] }));
+    tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, f.d0 + 20], fade: [25, 1] }));
     for (const s of [1, -1]) {
       const c = s === f.rich ? new THREE.Color(0xffc040) : kettle.color;
-      tunnels.push(new WarpTunnel(rail, c, { radius: R, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] }));
+      tunnels.push(new WarpTunnel(rail, c, { ...tube, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] }));
     }
     d = f.d1 - 20;
   }
-  tunnels.push(new WarpTunnel(rail, trunk, { radius: R, neck: 1.5, ramp: T.rampDist, range: [d, rail.length], fade: [1, 60] }));
-  return { rail, forks, tunnels, coils, arrivalU };
+  tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, rail.length], fade: [1, 60] }));
+  return { rail, radius: R, forks, tunnels, coils, arrivalU };
 }

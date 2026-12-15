@@ -25,7 +25,7 @@ import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wir
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
-import { buildSlide, bump, pointOn, type Slide } from './slide';
+import { buildSlide, bump, radiusAt, wallDir, wallPoint, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, guardMaster, SPECS } from './structures';
@@ -97,6 +97,8 @@ interface Transit {
   oy: number;
   vx: number;
   vy: number;
+  /** On the slide's wall: angle round the tube, height off the wall, and their rates. */
+  wall?: { th: number; h: number; vth: number; vh: number };
   rocks: Rock[];
   rings: Ring[];
   tunnels: WarpTunnel[];
@@ -1996,7 +1998,8 @@ export class Game {
     const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo')], into);
     const T = CFG.transfer;
     const tr: Transit = { kind: 'slide', rail: sl.rail, from: crown, target: into, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed,
-      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [], events: [] };
+      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [], events: [],
+      wall: { th: -Math.PI / 2, h: T.slideHMin + 1, vth: 0, vh: 0 } };
     // Nothing standing where you come out on the chamber wall.
     for (const st of into.structures) {
       if (!st.alive || st.kind === 'anchor' || st.u.angleTo(sl.arrivalU) * into.radius > 22) continue;
@@ -2012,16 +2015,11 @@ export class Game {
     for (const t of tr.tunnels) this.scene.add(t.group);
 
     const fr = newFrame();
-    const right = new THREE.Vector3();
-    const jitter = (p: THREE.Vector3, d: number, spread: number) => {
-      sl.rail.frameAt(d, fr);
-      right.crossVectors(fr.tan, fr.up).normalize();
-      const a = Math.random() * Math.PI * 2;
-      const rr = Math.sqrt(Math.random()) * spread;
-      return p.addScaledVector(right, Math.cos(a) * rr).addScaledVector(fr.up, Math.sin(a) * rr);
-    };
+    // Everything sits round the wall: anywhere round the tube, at a height you can reach.
+    const anyTh = () => Math.random() * Math.PI * 2;
+    const H = (lo: number, hi: number) => THREE.MathUtils.lerp(T.slideHMin + lo, T.slideHMin + hi, Math.random());
     const gate = (d: number, side: number) => {
-      const pos = jitter(pointOn(sl, d, side), d, T.strafeRadius * 0.6);
+      const pos = wallPoint(sl, d, side, anyTh(), H(2.5, 6.5));
       const mesh = ringMesh(2.6);
       mesh.position.copy(pos);
       sl.rail.frameAt(d, fr);
@@ -2030,15 +2028,15 @@ export class Game {
       tr.rings.push({ dist: d, pos, radius: 2.6, passed: false, mesh });
     };
     const rock = (d: number, side: number) => {
-      const radius = 0.8 + Math.random() * 1.4;
-      const pos = jitter(pointOn(sl, d, side), d, T.strafeRadius * 1.1);
+      const radius = 1 + Math.random() * 1.8;
+      const pos = wallPoint(sl, d, side, anyTh(), H(-0.5, 4));
       const mesh = rockMesh(radius);
       mesh.position.copy(pos);
       this.scene.add(mesh);
       tr.rocks.push({ pos, radius, spin: randomUnit(new THREE.Vector3()).multiplyScalar(1 + Math.random() * 2), mesh });
     };
     const pod = (d: number, side: number, kind: PickupKind) => {
-      const pos = pointOn(sl, d, side);
+      const pos = wallPoint(sl, d, side, anyTh(), H(1, 3));
       const info = PICKUP_INFO[kind];
       const pm = pickupMesh(kind);
       const mesh = pm.root;
@@ -2053,14 +2051,15 @@ export class Game {
     // Coils: score gates, a scatter of rocks, and a mod at the end of each.
     for (const [a, b] of sl.coils) {
       for (let d = a + 60; d < b - 40; d += 110) gate(d, 0);
-      for (let d = a; d < b; d += 1 / 0.025) rock(d + Math.random() * 30, 0);
+      // The wall is about three times the old corridor's girth round: three times the rocks.
+      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 3; i++) rock(d + Math.random() * 30, 0);
       pod(b - 30, 0, mod());
     }
     // Forks: the rich side is crowded with rocks round its powerups; the clean side has gates.
     const rewards: PickupKind[][] = [[mod(), mod()], ['hull', 'bomb'], [mod(), 'hull']];
     sl.forks.forEach((f, i) => {
       const L = f.d1 - f.d0;
-      for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) rock(d, f.rich);
+      for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) for (let i = 0; i < 3; i++) rock(d, f.rich);
       pod(f.d0 + L * 0.42, f.rich, rewards[i][0]);
       pod(f.d0 + L * 0.62, f.rich, rewards[i][1]);
       for (const k of [0.3, 0.45, 0.6, 0.75]) gate(f.d0 + L * k, -f.rich);
@@ -2169,7 +2168,58 @@ export class Game {
     for (const t of tr.tunnels) t.update(tr.dist, performance.now() / 1000);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
-    // Star-Fox-style strafing inside a circular corridor around the rail.
+    if (tr.wall && tr.slide) {
+      this.wallRide(tr, tr.slide, tr.wall, fr, right, dt);
+    } else {
+      this.strafeRide(tr, fr, right, dt, inK, outK);
+    }
+    this.roll += (-inp.steer * CFG.ship.rollMax - this.roll) * damp(8, dt);
+
+    // speed streaks
+    for (let i = 0; i < 3; i++) {
+      tmp2.copy(randomUnit(new THREE.Vector3())).multiplyScalar(10 + Math.random() * 16).add(this.pos).addScaledVector(fr.tan, 60);
+      this.particles.emit(tmp2, fr.tan.clone().multiplyScalar(-railSpeed * 0.6), this.shipHue.clone().multiplyScalar(0.35), 0.5, 0);
+    }
+
+    if (inp.fire) this.fireTransit(fr.tan, this.up, tmp3.crossVectors(fr.tan, this.up).normalize(), railSpeed);
+    this.transitThings(tr, dt);
+  }
+
+  /**
+   * The slide: you ride the inside wall of a wide tube. Steer carries you round it (the view turns with
+   * you, so the wall is always the floor), climb lifts you off it toward the middle. At a fork, the
+   * side of the tube you're on as the branches part is the branch you take.
+   */
+  private wallRide(tr: Transit, sl: Slide, w: NonNullable<Transit['wall']>, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number) {
+    const T = CFG.transfer;
+    const inp = this.ctl;
+    const R = radiusAt(sl, tr.dist);
+    const k = damp(T.strafeAccel, dt);
+    w.vth += (inp.steer * T.slideWallSpeed - w.vth) * k;
+    w.vh += (inp.climb * T.slideClimbSpeed - w.vh) * k;
+    w.th += (w.vth / Math.max(4, sl.radius - w.h)) * dt;
+    w.h = THREE.MathUtils.clamp(w.h + w.vh * dt, T.slideHMin, T.slideHMax);
+    let lane = 0;
+    for (const f of sl.forks) {
+      if (tr.dist <= f.d0 || tr.dist >= f.d1) continue;
+      const off = f.w * bump(f, tr.dist);
+      // Committed once the branches part: the right half of the tube takes the right branch.
+      if (!f.side && off > 4) f.side = Math.cos(w.th) >= 0 ? 1 : -1;
+      if (f.side) lane = f.side * off;
+    }
+    const n = wallDir(fr, w.th, tmp);
+    this.pos.copy(fr.pos).addScaledVector(right, lane).addScaledVector(n, Math.max(0, R - w.h));
+    this.fwd.copy(fr.tan);
+    // Near the necks the wall closes in on the line: ease "up" from the wall's to the rail's.
+    const wallK = THREE.MathUtils.smoothstep(R, 4, 12);
+    this.up.copy(fr.up).lerp(n.negate(), wallK).normalize();
+  }
+
+  /** Star-Fox-style strafing inside a circular corridor around the rail (warps). */
+  private strafeRide(tr: Transit, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number, inK: number, outK: number) {
+    const T = CFG.transfer;
+    const inp = this.ctl;
+    const len = tr.rail.length;
     const k = damp(T.strafeAccel, dt);
     tr.vx += (inp.steer * T.strafeSpeed - tr.vx) * k;
     tr.vy += (inp.climb * T.strafeSpeed - tr.vy) * k;
@@ -2200,16 +2250,10 @@ export class Game {
     this.pos.copy(fr.pos).addScaledVector(right, tr.ox + lane).addScaledVector(fr.up, tr.oy);
     this.fwd.copy(fr.tan);
     this.up.copy(fr.up);
-    this.roll += (-inp.steer * CFG.ship.rollMax - this.roll) * damp(8, dt);
+  }
 
-    // speed streaks
-    for (let i = 0; i < 3; i++) {
-      tmp2.copy(randomUnit(new THREE.Vector3())).multiplyScalar(10 + Math.random() * 16).add(this.pos).addScaledVector(fr.tan, 60);
-      this.particles.emit(tmp2, fr.tan.clone().multiplyScalar(-railSpeed * 0.6), this.shipHue.clone().multiplyScalar(0.35), 0.5, 0);
-    }
-
-    if (inp.fire) this.fireTransit(fr.tan, fr.up, right, railSpeed);
-
+  /** Gates, pods and rocks along a transit, and the arrival. */
+  private transitThings(tr: Transit, dt: number) {
     for (const ring of tr.rings) {
       ring.mesh.rotateZ(dt * 0.8);
       if (!ring.passed && tr.dist >= ring.dist) {

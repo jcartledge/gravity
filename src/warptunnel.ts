@@ -51,11 +51,15 @@ export class WarpTunnel {
     /** Only this stretch of the rail, and pushed off it sideways by `offset(d)` (a branch of a fork). */
     range?: [number, number]; offset?: (d: number) => number;
     /** How much the tube's wall blocks the view out (0 clear .. 1 solid). */
-    shade?: number; }) {
+    shade?: number;
+    /** Sides round the tube, and where (distance ahead of the ship) the glow fades in: [hidden, full]. */
+    sides?: number; near?: [number, number];
+    /** Brightness of the lines and the faint skin. */
+    lines?: number; skin?: number; }) {
     const len = rail.length;
     const fr = newFrame();
     const right = new THREE.Vector3();
-    const SIDES = 12;
+    const SIDES = opts.sides ?? 12;
     const STEP = 4; // distance between cross-sections
     const [d0, d1] = opts.range ?? [0, len];
     const n = Math.max(2, Math.ceil((d1 - d0) / STEP));
@@ -93,7 +97,7 @@ export class WarpTunnel {
           uSpeed: { value: opts.speed ?? 160 },
           uFade: { value: new THREE.Vector2(...(opts.fade ?? [25, 60])) },
           // The dark wall carries on right round the ship (it can't hide anything bright); the glow clears.
-          uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(-6, 14) },
+          uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(...(opts.near ?? [-6, 14])) },
         },
         transparent: true,
         blending: shade ? THREE.NormalBlending : THREE.AdditiveBlending,
@@ -118,7 +122,7 @@ export class WarpTunnel {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
-    const lines = new THREE.LineSegments(lg, make(0.9));
+    const lines = new THREE.LineSegments(lg, make(opts.lines ?? 0.9));
     lines.frustumCulled = false;
 
     // Skin: a faint triangle tube.
@@ -145,7 +149,7 @@ export class WarpTunnel {
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     sg.setAttribute('aDist', new THREE.Float32BufferAttribute(sd, 1));
     sg.setIndex(idx);
-    const skin = new THREE.Mesh(sg, make(0.07));
+    const skin = new THREE.Mesh(sg, make(opts.skin ?? 0.07));
     skin.frustumCulled = false;
     // Shade: a dark wall behind the glow, so the inside of the tube reads as a tube and the starfield
     // and worlds outside are only half seen through it. Drawn first, under the glow.
