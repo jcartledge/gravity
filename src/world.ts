@@ -13,7 +13,7 @@ export function createWorld() {
       roster: { count: 6, weights: { drone: 4, lancer: 2 } },
       features: { pylonClusters: 4, turrets: 6, depots: 6 } }),
     new Body({ name: 'Halo', center: new THREE.Vector3(511, 133, -378), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
-      tier: 1,
+      tier: 2,
       // speed: swarms and dashers (pierce turns up here), a spinner now and then
       roster: { count: 8, weights: { leech: 3, dasher: 3, drone: 2, lancer: 1, spinner: 1 } },
       features: { pylonClusters: 3, turrets: 10, depots: 5 } }),
@@ -40,11 +40,12 @@ export function createWorld() {
   ];
   const by = Object.fromEntries(bodies.map((b) => [b.name, b]));
   const routes: [string, string][] = [
-    ['Kettle', 'Halo'], ['Kettle', 'Mire'],
-    ['Halo', 'Kettle'], ['Halo', 'Vane'],
-    ['Mire', 'Kettle'], ['Mire', 'Vane'],
-    ['Vane', 'Halo'], ['Vane', 'Mire'], ['Vane', 'Crown'],
-    ['Crown', 'Vane'],
+    // Kettle opens onto Mire; Mire forks to Vane and Halo, and both lead on to Crown. Every way back too.
+    ['Kettle', 'Mire'],
+    ['Mire', 'Kettle'], ['Mire', 'Vane'], ['Mire', 'Halo'],
+    ['Vane', 'Mire'], ['Vane', 'Crown'],
+    ['Halo', 'Mire'], ['Halo', 'Crown'],
+    ['Crown', 'Vane'], ['Crown', 'Halo'],
   ];
   for (const [a, b] of routes) by[a].links.push({ from: by[a], to: by[b], open: false, key: null });
 
@@ -55,7 +56,7 @@ export function createWorld() {
     populate(b, neighbours, b.features, b === start ? [startU] : []);
   }
 
-  // Crown's master key, on a pole on the far side from where you arrive (the Vane window), well clear
+  // Crown's master key, on a pole on the far side from the Vane window (the Halo window is ~40° from that), well clear
   // of the key fort there, ringed by a beacon for every route. Anything already standing there is
   // cleared away.
   const crown = by.Crown;
