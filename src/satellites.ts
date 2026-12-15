@@ -20,6 +20,8 @@ const PARK_HEIGHT = 75;
 const PARK_RADIUS = 34;
 /** The ring's slow turn, rad/s. */
 const PARK_SPIN = 0.08;
+/** Edge brightness, as a share of the destination's colour. */
+const BRIGHTNESS = 0.5;
 /** Scale of the model (about 9 units across the panels at 1). */
 const SIZE = 1.8;
 
@@ -83,8 +85,9 @@ export class Satellites {
     for (const b of bodies) {
       b.links.forEach((link, i) => {
         if (link.open) return;
-        const c = link.to.color;
-        const mesh = wire(sharedGeo('satellite', geo), c, 0.3);
+        // Dimmed, so the bloom doesn't haze them into glowing blobs.
+        const c = link.to.color.clone().multiplyScalar(BRIGHTNESS);
+        const mesh = wire(sharedGeo('satellite', geo), c, 0.2);
         mesh.scale.setScalar(SIZE);
         this.scene.add(mesh);
         // Each on its own tilted orbit, spread round the world so they don't bunch.
