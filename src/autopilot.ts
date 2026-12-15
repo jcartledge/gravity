@@ -190,6 +190,14 @@ export class Autopilot implements Controls {
       if (v.u.angleTo(b.ring.axis) * b.radius < 40) this.altTarget = b.altMax + 4;
       this.burning = true;
       this.intent = 'final gate';
+    } else if (b.ring?.armed && b.ring.master.alive && keyShielded(b.ring.master)) {
+      // The master key's guard ring holds its dome up: take the guards out, low, like any key's.
+      const g = this.nearestGuard(v, b.ring.master);
+      steer = this.attack(v, g.u);
+      target = g.u;
+      this.altTarget = this.extending ? Math.min(b.altMax - 0.5, b.altMax * 0.6 + 1.8) : b.altMin + 0.6;
+      this.weave = !this.extending;
+      this.intent = 'breaking master shield';
     } else if (ringTarget && v.bombs > 0) {
       steer = this.bombRun(v, ringTarget);
       target = ringTarget.u;

@@ -735,6 +735,20 @@ export class EnemyField {
     return KINDS[entries[0][0]];
   }
 
+  /** A wave of `n` from this world's roster, spread round `u` between `minArc` and `maxArc` along the surface. */
+  spawnNear(u: THREE.Vector3, n: number, minArc: number, maxArc: number) {
+    const body = this.body;
+    if (!body) return;
+    for (let i = 0; i < n; i++) {
+      const kind = this.pickKind();
+      const dir = tangentToward(u, randomUnit(new THREE.Vector3()), new THREE.Vector3());
+      const axis = new THREE.Vector3().crossVectors(u, dir).normalize();
+      const at = u.clone().applyAxisAngle(axis, (minArc + Math.random() * (maxArc - minArc)) / body.radius);
+      const alt = body.altMin + Math.random() * (body.altMax - body.altMin);
+      this.spawnAt(kind, at, tangentToward(at, randomUnit(new THREE.Vector3()), new THREE.Vector3()), alt);
+    }
+  }
+
   private spawnOne() {
     const body = this.body!;
     const E = CFG.enemies;

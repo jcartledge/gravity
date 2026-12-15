@@ -28,7 +28,7 @@ import { WarpTunnel } from './warptunnel';
 import { buildSlide, bump, pointOn, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
-import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R } from './structures';
+import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, guardMaster, SPECS } from './structures';
 import { createWorld } from './world';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
@@ -360,6 +360,7 @@ export class Game {
     this.structs = new StructureSystem(this.particles, {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
       shieldDown: (key) => this.onShieldDown(key),
+      damaged: (s) => { if (s.kind === 'master') this.onMasterHit(s); },
       shieldHit: (key, at, n, k) => this.onShieldHit(key, at, n, k),
     });
     this.bombSys = new Bombs(this.scene, this.particles);
@@ -1076,13 +1077,11 @@ export class Game {
     if (ring.armed || !ring.beacons.every((x) => x.live)) return;
     ring.armed = true;
     crown.roster.count += 6;
-    this.hud.banner('Crown armed', 2.8, { color: `#${crown.color.getHexString()}`, sub: 'bomb the master key' });
+    this.hud.banner('Crown armed', 2.8, { color: `#${crown.color.getHexString()}`, sub: 'kill the guards, bomb the master key' });
     this.radio.say('Crown armed. Bomb the master key.');
     const m = ring.master;
-    if (m.shield) {
-      m.mesh.remove(m.shield);
-      m.shield = undefined;
-    }
+    // The dome stays, held up now by a ring of guards, and the key calls in its defence.
+    this.raiseMasterGuard(crown, m, Game.MASTER_GUARDS[0]);
     if (!here) return;
     const g = crown.worldPos(m.u, 0.2, new THREE.Vector3());
     const up = crown.upAt(m.u, new THREE.Vector3());
@@ -1097,6 +1096,44 @@ export class Game {
     this.addRumble(1);
     this.addShake(0.6);
     this.bloomBoost = Math.max(this.bloomBoost, 0.5);
+  }
+
+  /** Guards round the master key for each of its bombs to go: fewer as it weakens. */
+  private static readonly MASTER_GUARDS = [6, 5, 4];
+  /** Each time its guards rise, a wave of Crown's defenders comes in round the key. */
+  private static readonly MASTER_WAVE = [4, 5, 6];
+
+  /** Raise the master key's guard ring (and its dome), with a wave of defenders if you're there to meet them. */
+  private raiseMasterGuard(crown: Body, m: Structure, count: number) {
+    const guards = guardMaster(crown, m, count);
+    this.shownKey = ''; // the new turrets follow the world's show/hide
+    this.showStructures();
+    if (crown !== this.current) return;
+    const step = Math.max(0, SPECS.master.hp - m.hp);
+    this.field.spawnNear(m.u, Game.MASTER_WAVE[Math.min(step, Game.MASTER_WAVE.length - 1)], 30, 60);
+    for (const g of guards) {
+      const at = crown.worldPos(g.u, 0.2, new THREE.Vector3());
+      const up = crown.upAt(g.u, new THREE.Vector3());
+      this.blasts.pillar(at, up, COL.hurt, 18, 0.6, 0.4);
+      this.particles.burst(crown.worldPos(g.u, 2, new THREE.Vector3()), COL.hurt, 30, 8, 0.5);
+    }
+  }
+
+  /** A bomb landed on the bared master key and it held: after a beat, the dome and a smaller guard ring come back. */
+  private onMasterHit(m: Structure) {
+    const crown = this.current;
+    if (!crown.ring) return;
+    const step = SPECS.master.hp - m.hp;
+    this.hud.callout(`MASTER KEY ${step}/${SPECS.master.hp}`, crown.worldPos(m.u, m.height, new THREE.Vector3()), { icon: 'key', color: '#fff0c8' });
+    this.addRumble(0.6);
+    this.beats.push({ t: 1.6, fn: () => {
+      if (!m.alive || m.shield || crown !== this.current) return;
+      const now = SPECS.master.hp - m.hp;
+      this.raiseMasterGuard(crown, m, Game.MASTER_GUARDS[Math.min(now, Game.MASTER_GUARDS.length - 1)]);
+      this.hud.callout('SHIELD BACK UP', crown.worldPos(m.u, m.height, new THREE.Vector3()), { icon: 'shield', color: '#ff8aa0' });
+      this.radio.say('Master key shielded.');
+      this.audio.swell(110, 1.2);
+    } });
   }
 
   /** The master key's gone: the ring burns out and the final gate rises on the pole. */
@@ -1634,6 +1671,9 @@ export class Game {
       const to = key.link ? `${key.link.to.name} ` : '';
       this.hud.callout(`${to.toUpperCase()}SHIELD DOWN · bomb it`, at, { icon: 'shield', color: `#${c.getHexString()}` });
       this.radio.say(`${to}shield down.`);
+    } else if (key.kind === 'master') {
+      this.hud.callout('MASTER KEY EXPOSED · bomb it', at, { icon: 'shield', color: '#fff0c8' });
+      this.radio.say('Master key exposed.');
     }
   }
 
@@ -3066,7 +3106,7 @@ export class Game {
     const ring = b.ring;
     if (ring) {
       if (!ring.armed) return 'open every route to light the ring';
-      if (ring.master.alive) return 'bomb the master key';
+      if (ring.master.alive) return ring.master.shield ? 'kill the guards, bomb the master key' : 'bomb the master key';
       return undefined;
     }
     const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);

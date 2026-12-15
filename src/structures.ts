@@ -20,8 +20,9 @@ import { orient, tangentToward } from './sphere';
 //  cache   crystal in a hollow. Shoot it open for a weapon of any kind.
 //  beacon  one of the ring round Crown's master key, one per route in the system. Can't be hurt;
 //          it lights in its route's colour when that route opens.
-//  master  Crown's master key, on the pole. Sealed under a dome until every beacon is lit; then
-//          bomb it to open the final gate.
+//  master  Crown's master key, on the pole. Sealed under a dome until every beacon is lit; then a
+//          ring of guards holds the dome up. Kill them, bomb the key; the dome and a smaller ring come
+//          back after each bomb, until the third opens the final gate.
 //  anchor  inside Kettle: a mast on the chamber wall, tethered to the core. Shoot or bomb it; the core's
 //          shield holds while any stands.
 //  vent    a weak point on the core itself, once it's grown. Take them all and the core goes.
@@ -101,6 +102,8 @@ export interface StructEvents {
   destroyed(s: Structure, at: THREE.Vector3): void;
   /** A key's last guard fell: its shield is down and it can be bombed. */
   shieldDown(key: Structure): void;
+  /** A hit that didn't destroy `s` (the master key counts its bombs). */
+  damaged?(s: Structure): void;
   /** Something struck a key's shield at `at` (on the dome), outward normal `n`. `k` 0..1: shot small, bomb 1. */
   shieldHit(key: Structure, at: THREE.Vector3, n: THREE.Vector3, k: number): void;
 }
@@ -402,7 +405,7 @@ function build(body: Body, kind: StructKind, u: THREE.Vector3, f: THREE.Vector3,
 /**
  * The master key's fort: a tight ring of turrets round the key, a broken palisade inside the beacon
  * ring to weave through on the run in, and flak out past the beacons lobbing over the approach.
- * They don't hold the dome up (the beacons do); they just make the bombing run hard.
+ * They don't hold the dome up (the beacons, then the guard rings, do); they just make the run in hard.
  */
 export function addMasterFort(body: Body, master: Structure, beaconArc: number) {
   const axis = master.u;
@@ -423,6 +426,50 @@ export function addMasterFort(body: Body, master: Structure, beaconArc: number) 
   }
   for (let i = 0; i < 5; i++) add('flak', at(beaconArc + 12, ((i + 0.5) / 5) * TAU), undefined, undefined, 2 + i * 0.6);
   for (let i = 0; i < 5; i++) add('turret', at(beaconArc + 20, (i / 5) * TAU), undefined, undefined, 1.5 + i * 0.5);
+}
+
+/**
+ * Crown armed: the master key's dome is held up by a fresh ring of guard turrets, tethered to it like
+ * any key's, and drops when the last falls. Raised again (fewer each time) after every bomb that lands.
+ * Returns the new guards.
+ */
+export function guardMaster(body: Body, master: Structure, count: number, arc = 17): Structure[] {
+  if (!master.shield) {
+    const shield = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(SHIELD_R, 2),
+      new THREE.MeshBasicMaterial({ color: master.base, wireframe: true, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false }),
+    );
+    shield.position.y = SHIELD_Y;
+    master.mesh.add(shield);
+    master.shield = shield;
+  }
+  for (const g of master.guards ?? []) if (g.tether) master.mesh.remove(g.tether);
+  const axis = master.u;
+  const e1 = tangentToward(axis, new THREE.Vector3(0, 0, 1), new THREE.Vector3());
+  const phase = Math.random() * Math.PI * 2;
+  const inv = master.mesh.quaternion.clone().invert();
+  const scale = master.mesh.scale.x;
+  master.guards = [];
+  for (let i = 0; i < count; i++) {
+    const dir = e1.clone().applyAxisAngle(axis, phase + (i / count) * Math.PI * 2);
+    const u = axis.clone().applyAxisAngle(new THREE.Vector3().crossVectors(axis, dir).normalize(), arc / body.radius);
+    const g = build(body, 'turret', u, tangentToward(u, randomTangent(u), new THREE.Vector3()), undefined, undefined, 1 + i * 0.3);
+    g.guardOf = master;
+    body.structures.push(g);
+    master.guards.push(g);
+    const to = u.clone().multiplyScalar(body.orbit(1.6)).sub(master.mesh.position).applyQuaternion(inv).divideScalar(scale);
+    const tether = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 4.2, 0), to]),
+      new THREE.LineBasicMaterial({ color: master.base, transparent: true, opacity: 0.5 }),
+    );
+    master.mesh.add(tether);
+    g.tether = tether;
+  }
+  return master.guards;
+}
+
+function randomTangent(u: THREE.Vector3) {
+  return tangentToward(u, new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5), new THREE.Vector3());
 }
 
 // ------------------------------------------------------------------ placement
@@ -775,6 +822,7 @@ export class StructureSystem {
     s.flash = 0.08;
     if (s.hp > 0) {
       this.particles.burst(at, s.base, 6, 6, 0.3);
+      this.events.damaged?.(s);
       return;
     }
     s.alive = false;
