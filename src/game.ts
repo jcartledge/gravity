@@ -20,7 +20,7 @@ import { toggleFullscreen } from './fullscreen';
 import type { Marker, StatusPart } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
-import { CARRIES, Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
+import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { buildSlide, bump, pointOn, type Slide } from './slide';
@@ -315,8 +315,8 @@ export class Game {
         if (n >= 50) this.hud.callout(`+${n}`, at, { small: true });
       },
       hurt: () => this.hurt(),
-      killed: (kind, at) => {
-        this.drop(kind, at);
+      killed: (kind, at, carry) => {
+        this.drop(kind, at, carry);
         const now = performance.now();
         this.combo = now - this.comboAt < 700 ? this.combo + 1 : 0;
         this.comboAt = now;
@@ -2521,8 +2521,11 @@ export class Game {
 
   // ---------------------------------------------------------------- powerups
 
-  /** A kill's drop: carriers their weapon (or a repair if you're hurt), turrets and flak sometimes a repair. */
-  private drop(kind: string, at: THREE.Vector3) {
+  /**
+   * A kill's drop: the weapon an enemy carried (rolled at its spawn), or a repair in its place if you're
+   * hurt; turrets and flak sometimes a repair.
+   */
+  private drop(kind: string, at: THREE.Vector3, carry: Mod | null = null) {
     if (this.mode !== 'surface') return;
     const b = this.current;
     const P = CFG.power;
@@ -2532,10 +2535,8 @@ export class Game {
       this.pickups.spawn(b, at, hurt && Math.random() < 0.25 ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
       return;
     }
-    const carry = CARRIES[kind];
-    if (carry) {
-      if (Math.random() < (P.drop[kind] ?? 0)) this.pickups.spawn(b, at, hurt && Math.random() < P.hullChance ? 'hull' : carry);
-    } else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
+    if (carry) this.pickups.spawn(b, at, hurt && Math.random() < P.hullChance ? 'hull' : carry);
+    else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
   }
 
   private collect(kind: PickupKind) {

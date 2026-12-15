@@ -14,8 +14,9 @@ export type PickupKind = Mod | 'hull' | 'bomb';
 export const MODS: Mod[] = ['spread', 'seek', 'blast', 'pierce'];
 
 /**
- * Carriers: each weapon drops from one family of enemy (tinted toward its colour), so what you hunt is
- * what you get. Lancers and leeches carry nothing.
+ * Carriers: each weapon drops from one family of enemy, so what you hunt is what you get. Whether one
+ * drops is rolled at spawn (chances in CFG.power.drop), and those that will carry the weapon's token
+ * overhead. Lancers and leeches carry nothing.
  */
 export const CARRIES: Partial<Record<string, Mod>> = {
   drone: 'spread',
@@ -23,8 +24,6 @@ export const CARRIES: Partial<Record<string, Mod>> = {
   spinner: 'seek',
   dasher: 'pierce',
 };
-/** How far a carrier's colour is pulled toward its weapon's. */
-export const CARRIER_TINT = 0.8;
 
 export const PICKUP_INFO: Record<PickupKind, { color: number; letter: string; size: number }> = {
   spread: { color: 0x66ff88, letter: 'S', size: 1.3 },

@@ -3,7 +3,7 @@ import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
-import { CARRIER_TINT, CARRIES, PICKUP_INFO } from './powerups';
+import { CARRIES, type Mod, pickupToken, poseToken } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
@@ -23,7 +23,8 @@ export interface PlayerView {
 export interface EnemyEvents {
   score(points: number, at: THREE.Vector3): void;
   hurt(): void;
-  killed(kind: KindName, at: THREE.Vector3): void;
+  /** `carry`: the weapon it was carrying (decided at spawn), if any. */
+  killed(kind: KindName, at: THREE.Vector3, carry: Mod | null): void;
   /** Something fired at you (for sound): where from, and whether it's a bursting orb. */
   fired?(at: THREE.Vector3, orb: boolean): void;
   /** An orb burst into its ring. */
@@ -51,6 +52,9 @@ interface Enemy {
   mesh: THREE.Group;
   edges: THREE.LineBasicMaterial;
   base: THREE.Color;
+  /** The weapon this one will drop, rolled at spawn; it flies a small copy of the pickup's token overhead. */
+  carry: Mod | null;
+  badge: THREE.Group | null;
 }
 
 export interface FireOpts {
@@ -478,8 +482,7 @@ export class EnemyField {
   clear() {
     for (const e of this.enemies) {
       this.particles.burst(e.pos, e.base, 12, 6);
-      this.scene.remove(e.mesh);
-      disposeWire(e.mesh);
+      this.discard(e);
     }
     this.enemies = [];
     this.bullets.clear();
@@ -512,6 +515,13 @@ export class EnemyField {
         orient(e.mesh, body.upAt(e.u, v1), e.f);
       }
       e.mesh.scale.setScalar(Math.min(1, e.age * 2));
+      if (e.badge) {
+        // The badge rides above, along local up, so the enemy's own body never hides it.
+        const up = body.upAt(e.u, v1);
+        e.badge.position.copy(e.pos).addScaledVector(up, e.kind.radius + 0.9);
+        e.badge.scale.setScalar(BADGE_SIZE * Math.min(1, e.age * 2));
+        poseToken(e.badge, e.age, up);
+      }
 
       e.flash -= dt;
       const blink = e.tele && Math.floor(e.age * 20) % 2 === 0;
@@ -680,14 +690,22 @@ export class EnemyField {
   private kill(i: number, scored: boolean) {
     const e = this.enemies[i];
     this.particles.burst(e.pos, e.base, 40, 14);
-    this.scene.remove(e.mesh);
-    disposeWire(e.mesh);
+    this.discard(e);
     this.enemies.splice(i, 1);
     if (!scored) return;
     this.events.score(e.kind.score, e.pos);
-    this.events.killed(e.kind.name, e.pos);
+    this.events.killed(e.kind.name, e.pos, e.carry);
     this.cancelBullets(e.id, e.pos);
     e.kind.onDeath?.(e, this);
+  }
+
+  private discard(e: Enemy) {
+    this.scene.remove(e.mesh);
+    disposeWire(e.mesh);
+    if (e.badge) {
+      this.scene.remove(e.badge);
+      disposeWire(e.badge);
+    }
   }
 
   private clearBulletsNear(pos: THREE.Vector3, r: number) {
@@ -739,15 +757,24 @@ export class EnemyField {
 
   private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
     const body = this.body!;
-    const col = tinted(kind.name, kind.color);
+    const col = kind.color;
     const mesh = wire(sharedGeo(`enemy:${kind.name}`, kind.geo), col, 0.12);
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
+    // Carriers roll for their drop now, so the ones that will pay out can show it.
+    const m = CARRIES[kind.name];
+    const carry = m && Math.random() < (CFG.power.drop[kind.name] ?? 0) ? m : null;
+    const badge = carry ? pickupToken(carry, 0.35) : null;
+    if (badge) {
+      badge.scale.setScalar(0.01);
+      this.scene.add(badge);
+    }
     const e: Enemy = {
       id: this.nextId++, kind, u, f, alt, pos: body.worldPos(u, alt, new THREE.Vector3()),
       age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
       base: new THREE.Color(col),
+      carry, badge,
     };
     kind.init(e);
     this.enemies.push(e);
@@ -755,15 +782,6 @@ export class EnemyField {
 }
 
 const WHITE = new THREE.Color(0xffffff);
+/** A drop badge's size, as a share of a pickup's token. */
+const BADGE_SIZE = 0.55;
 
-/** A carrier's colour: its own, pulled toward the weapon it drops. */
-const tintCache = new Map<string, number>();
-function tinted(name: string, color: number) {
-  let c = tintCache.get(name);
-  if (c === undefined) {
-    const m = CARRIES[name];
-    c = m ? new THREE.Color(color).lerp(new THREE.Color(PICKUP_INFO[m].color), CARRIER_TINT).getHex() : color;
-    tintCache.set(name, c);
-  }
-  return c;
-}

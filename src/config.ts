@@ -69,11 +69,11 @@ export const CFG = {
     magnetRadius: 14,
     magnetSpeed: 40,
     collectRadius: 2.4,
-    // Carriers drop their weapon at these chances (see CARRIES); everything else drops nothing.
+    // Carriers carry their weapon at these chances, rolled at spawn (see CARRIES); everything else drops nothing.
     drop: {
       drone: 0.3, minelayer: 0.4, splitter: 0.3, splitter2: 0.12, splitter3: 0.05, spinner: 0.5, dasher: 0.35,
     } as Record<string, number>,
-    // Hull repairs, only while damaged: a carrier's drop comes as a repair instead this often, and
+    // Hull repairs, only while damaged: a carrier's drop comes as a repair instead this often (decided at the kill), and
     // turrets and flak (which carry no weapon) leave one at these chances.
     hullChance: 0.3,
     repair: { turret: 0.15, flak: 0.25 } as Record<string, number>,
