@@ -2948,6 +2948,37 @@ export class Game {
     this.shipMesh.scale.setScalar(1 + e * 24);
     this.satellites.magnify(1 + e * 4);
     this.routes.view(w);
+    this.sysNames(THREE.MathUtils.smoothstep(w, 0.6, 1));
+  }
+
+  /** Each world's name over it in the system view, fading in once the camera is most of the way out. */
+  private sysLabels = new Map<Body, HTMLDivElement>();
+  private sysNames(k: number) {
+    if (k <= 0.001) {
+      for (const el of this.sysLabels.values()) el.style.display = 'none';
+      return;
+    }
+    // A new game brings new worlds: drop the old ones' labels.
+    for (const [b, el] of this.sysLabels) if (!this.sysWorlds.includes(b)) { el.remove(); this.sysLabels.delete(b); }
+    const host = document.getElementById('hud') ?? document.body;
+    const W = innerWidth, H = innerHeight;
+    for (const b of this.sysWorlds) {
+      let el = this.sysLabels.get(b);
+      if (!el) {
+        el = document.createElement('div');
+        const hex = `#${b.color.getHexString()}`;
+        el.textContent = b.name;
+        el.style.cssText = `position:absolute;left:0;top:0;pointer-events:none;white-space:nowrap;font-size:13px;letter-spacing:0.3em;text-transform:uppercase;color:#fff;text-shadow:0 0 3px #000,0 0 6px #000,0 0 10px ${hex};`;
+        host.appendChild(el);
+        this.sysLabels.set(b, el);
+      }
+      const v = sysAt.copy(b.center).project(this.camera);
+      if (v.z > 1) { el.style.display = 'none'; continue; }
+      el.style.display = '';
+      el.style.opacity = `${k}`;
+      // Centred on the world (the trailing letter-space nudged back so the word sits truly centred).
+      el.style.transform = `translate(${((v.x + 1) / 2) * W}px, ${((1 - v.y) / 2) * H}px) translate(calc(-50% + 0.15em), -50%)`;
+    }
   }
 
   /**
