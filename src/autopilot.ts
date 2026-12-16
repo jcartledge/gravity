@@ -50,6 +50,21 @@ function progress(l: Link) {
   return (l.to.visited ? 0 : 10) + (l.to.tier - l.from.tier);
 }
 
+const gapE1 = new THREE.Vector3();
+const gapE2 = new THREE.Vector3();
+const gapT = new THREE.Vector3();
+const gapW = new THREE.Vector3();
+const gapAx = new THREE.Vector3();
+const gapG = new THREE.Vector2();
+const gapS = new THREE.Vector2();
+const gapO = new THREE.Vector2();
+/** Distance from p to the segment a-b. */
+function segDist(p: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2) {
+  const abx = b.x - a.x, aby = b.y - a.y;
+  const t = THREE.MathUtils.clamp(((p.x - a.x) * abx + (p.y - a.y) * aby) / (abx * abx + aby * aby || 1), 0, 1);
+  return Math.hypot(a.x + abx * t - p.x, a.y + aby * t - p.y);
+}
+
 /** Backstop: leave a world after this long even with work left (it may be beyond the autopilot). */
 const STALL = 120;
 /** How far off the autopilot will turn aside to hunt an enemy carrying a powerup. */
@@ -58,6 +73,14 @@ const CARRIER_RANGE = 70;
 const HUNT_BELOW = 2;
 /** How long it hunts a hollow's wardens before heading back out. */
 const HOLLOW_TIME = 45;
+/** Chasing one carrier or pickup longer than this means circling it: give it up for a while. */
+const CHASE_GIVE_UP = 6;
+const CHASE_IGNORE = 20;
+/** Longest spell of powerup hunting before it gets back to work for a while. */
+const HUNT_SPELL = 10;
+/** Palisade radius round a key fort (and the master key's, on Crown). */
+const PALISADE_R = 24;
+const MASTER_PALISADE_R = 21;
 
 /** Somewhere the stage still needs you: a key to crack, or Crown once its ring is armed or cleared. */
 function hasWork(o: Body) {
@@ -128,6 +151,7 @@ export class Autopilot implements Controls {
     this.bomb = this.burning = false;
     this.fire = true;
     this.dt = dt;
+    this.clock += dt;
     if (v.mode === 'transit') {
       this.body = null;
       this.flyTransit(v);
@@ -154,6 +178,7 @@ export class Autopilot implements Controls {
     // Right of the heading, by local up (which is -u inside a hollow).
     right.crossVectors(v.f, b.upAt(v.u, rel)).normalize();
     this.altTarget = (b.altMin + b.altMax) * 0.5;
+    this.runIn = false;
 
     const key = this.nearestKey(v);
     const open = b.links.filter((l) => l.open);
@@ -203,7 +228,7 @@ export class Autopilot implements Controls {
     } else if (b.ring?.armed && b.ring.master.alive && keyShielded(b.ring.master)) {
       // The master key's guard ring holds its dome up: take the guards out, low, like any key's.
       const g = this.nearestGuard(v, b.ring.master);
-      steer = this.attack(v, g.u);
+      steer = this.guardRun(v, b.ring.master, g, MASTER_PALISADE_R);
       target = g.u;
       this.altTarget = this.extending ? Math.min(b.altMax - 0.5, b.altMax * 0.6 + 1.8) : b.altMin + 0.6;
       this.weave = !this.extending;
@@ -248,7 +273,7 @@ export class Autopilot implements Controls {
     } else if (key && keyShielded(key)) {
       // Shielded: take out the guard ring first. Fly low so auto-fire hits them.
       const g = this.nearestGuard(v, key);
-      steer = this.attack(v, g.u);
+      steer = this.guardRun(v, key, g, PALISADE_R);
       target = g.u;
       // Low enough for auto-fire to hit only on the final run in; otherwise cruise above the fort's
       // palisade so turning and extending don't plough through it.
@@ -278,21 +303,25 @@ export class Autopilot implements Controls {
 
     // Opportunistic: running (nearly) empty, an enemy carrying a powerup close by is worth a detour, while
     // nothing more pressing (a bomb run, the way out) is under way. Once armed, more come naturally.
-    const busy = this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
-    if (!busy && v.mods < HUNT_BELOW) {
-      const c = this.nearest(v, v.enemies.filter((e) => e.carry), CARRIER_RANGE);
+    const busy = this.runIn || this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
+    this.huntCool -= this.dt;
+    if (!busy && v.mods < HUNT_BELOW && this.huntCool <= 0) {
+      const c = this.chase(this.nearest(v, v.enemies.filter((e) => e.carry && !this.ignored(e)), CARRIER_RANGE));
       if (c) {
         b.locate(c.pos, n);
         steer = this.attack(v, n);
         target = n;
         this.altTarget = THREE.MathUtils.clamp(b.locate(c.pos, ground), b.altMin + 0.6, b.altMax - 0.5);
         this.intent = 'hunting powerup';
+        // A side hunt, not the job: after a while at it, back to work for a bit.
+        this.huntT += this.dt;
+        if (this.huntT > HUNT_SPELL) { this.huntT = 0; this.huntCool = CHASE_IGNORE; }
       }
     }
 
     // Pickups nearby beat everything except burning.
-    if (!this.burning) {
-      const p = this.nearest(v, v.pickups, 45);
+    if (!this.burning && !this.runIn) {
+      const p = this.chase(this.nearest(v, v.pickups.filter((x) => !this.ignored(x)), 45));
       if (p) {
         b.locate(p.pos, n);
         steer = this.steerToward(v, this.dirTo(v, n));
@@ -302,7 +331,9 @@ export class Autopilot implements Controls {
 
     // Bullets first, then structures: a post is a certain hit, a bullet only a likely one, so structure
     // avoidance gets the last word on steering and sets a height floor that dodging can't undercut.
-    steer = this.dodge(v, steer);
+    // Committed to a run on a guard: no hopping or swerving off the line; low, so auto-fire hits it.
+    if (this.runIn) this.altTarget = b.altMin + 0.6;
+    else steer = this.dodge(v, steer);
     // Bombs it needs for the key (or the master key) are spoken for; any over that can clear a hot spot.
     const ring = b.ring?.armed && b.ring.master.alive ? b.ring.master : null;
     this.panicBomb(v, (key ?? ring)?.hp ?? 0);
@@ -388,7 +419,121 @@ export class Autopilot implements Controls {
     return best;
   }
 
+  /** Clock for give-ups (never reset). */
+  private clock = 0;
+  private chased = new WeakMap<object, number>();
+  private ignore = new WeakMap<object, number>();
+  /** Time spent hunting powerup carriers lately, and a cooldown once it's had its fill. */
+  private huntT = 0;
+  private huntCool = 0;
+  private ignored(o: object) {
+    return (this.ignore.get(o) ?? -Infinity) > this.clock;
+  }
+  /** Something it keeps turning after but never reaches (circling it): drop it for a while. */
+  private chase<T extends object>(o: T | null): T | null {
+    if (!o) return null;
+    const t = (this.chased.get(o) ?? 0) + this.dt;
+    this.chased.set(o, t);
+    if (t < CHASE_GIVE_UP) return o;
+    this.ignore.set(o, this.clock + CHASE_IGNORE);
+    this.chased.delete(o);
+    return null;
+  }
+
+  /**
+   * A run on a guard inside a key fort's palisade. Straight in, the posts shove it off line and it circles
+   * the fort. So it picks a gap with a clear straight line from the guard out through it, gets onto that
+   * line well outside, and rides it in (aiming a little ahead along the line) onto the guard.
+   */
+  private guardRun(v: DemoView, key: Structure, guard: Structure, palR: number) {
+    const b = v.body;
+    const R = b.radius;
+    const dk = v.u.angleTo(key.u) * R;
+    if (this.extending) return this.attack(v, guard.u);
+    // Flat map of the fort: the key at the origin, distances along the ground.
+    const e1 = tangentToward(key.u, guard.u, gapE1);
+    const e2 = gapE2.crossVectors(key.u, e1);
+    const flat = (u: V3, out: THREE.Vector2) => {
+      const t = tangentToward(key.u, u, gapT);
+      const d = u.angleTo(key.u) * R;
+      return out.set(t.dot(e1) * d, t.dot(e2) * d);
+    };
+    const G = flat(guard.u, gapG);
+    const S = flat(v.u, gapS);
+    const posts: THREE.Vector2[] = [];
+    const angs: number[] = [];
+    for (const s of b.structures) {
+      if (!s.alive || s.kind !== 'pylon') continue;
+      const d = s.u.angleTo(key.u) * R;
+      if (Math.abs(d - palR) > 3) continue;
+      const p = flat(s.u, new THREE.Vector2());
+      posts.push(p);
+      angs.push(Math.atan2(p.y, p.x));
+    }
+    if (angs.length < 3) return this.attack(v, guard.u);
+    angs.sort((a, c) => a - c);
+    const spacing = (Math.PI * 2) / (angs.length + 3);
+    // Each gap: the line from the guard out through its middle. Clear of posts and the key, it's a run.
+    let best: { P: THREE.Vector2; dir: THREE.Vector2 } | null = null;
+    let bestCost = Infinity;
+    for (let i = 0; i < angs.length; i++) {
+      const a0 = angs[i];
+      const a1 = i + 1 < angs.length ? angs[i + 1] : angs[0] + Math.PI * 2;
+      if (a1 - a0 < spacing * 1.5) continue;
+      const mid = (a0 + a1) / 2;
+      const P = new THREE.Vector2(Math.cos(mid), Math.sin(mid)).multiplyScalar(palR);
+      const dir = P.clone().sub(G).normalize();
+      const far = P.clone().addScaledVector(dir, 30);
+      if (segDist(gapO, G, far) < 7) continue; // through the key itself
+      if (posts.some((p) => segDist(p, G, far) < 3.6)) continue;
+      // Nearest from where we are to the start of the run, out in front of the gap.
+      const cost = S.distanceTo(far) + Math.max(0, -S.clone().sub(P).dot(dir)) * 2;
+      if (cost < bestCost) { bestCost = cost; best = { P, dir }; }
+    }
+    if (!best) return this.attack(v, guard.u);
+    const { P, dir } = best;
+    // Where we are along the line (out from the gap) and off to the side of it.
+    const rel2 = S.clone().sub(P);
+    const along = rel2.dot(dir);
+    const side = Math.abs(rel2.x * dir.y - rel2.y * dir.x);
+    const pg = P.distanceTo(G);
+    if (dk < palR - 3) {
+      // Inside: on the line and short of the guard, keep going straight at it; otherwise the usual pass.
+      if (side < 5 && along > -pg + 1) {
+        this.runIn = true;
+        return this.steerToward(v, this.dirTo(v, guard.u));
+      }
+     
+      return this.attack(v, guard.u);
+    }
+    let c: THREE.Vector2;
+    if (along < 8 || side > along * 1.2 + 6) {
+      // Not on the approach yet: out to the start of the run, well in front of the gap.
+      c = P.clone().addScaledVector(dir, 26);
+    } else {
+      // On it: chase a point 18 ahead along the line, which pulls us onto it and in through the gap. Close
+      // in, committed: straight at the guard until past it (then attack's usual swing out and round).
+      if (along < 40) this.runIn = true;
+      const t = along - 18;
+      if (t <= -pg + 4) return this.steerToward(v, this.dirTo(v, guard.u));
+      c = P.clone().addScaledVector(dir, t);
+    }
+    // Back from the flat map onto the sphere.
+    const r = c.length();
+    const w = gapT.copy(e1).multiplyScalar(c.x / Math.max(r, 1e-6)).addScaledVector(e2, c.y / Math.max(r, 1e-6));
+    gapW.copy(key.u).applyAxisAngle(gapAx.crossVectors(key.u, w).normalize(), r / R);
+    return this.steerToward(v, this.dirTo(v, gapW));
+  }
+
   private nearestGuard(v: DemoView, key: Structure) {
+    // Stick with the one we're lining up on: switching mid-approach throws the run away.
+    if (this.guardLock?.alive && key.guards!.includes(this.guardLock)) return this.guardLock;
+    this.guardLock = this.pickGuard(v, key);
+    return this.guardLock;
+  }
+  private guardLock: Structure | null = null;
+
+  private pickGuard(v: DemoView, key: Structure) {
     let best = key.guards![0];
     let bestD = -2;
     for (const g of key.guards!) {
@@ -435,12 +580,22 @@ export class Autopilot implements Controls {
   }
 
   private extending = false;
+  /** On the last stretch of a run on a guard: no dodging, pickups or side hunts. */
+  private runIn = false;
   /** Prefer steering round structures to climbing over them (low attack runs). */
   private weave = false;
 
   private steerToward(v: DemoView, dir: V3) {
-    return Math.atan2(dir.dot(right), dir.dot(v.f)) * 2.5;
+    let a = Math.atan2(dir.dot(right), dir.dot(v.f));
+    // Dead behind, the sign flips frame to frame and the stick (rate-limited) averages it to nothing:
+    // pick a way round and keep it until the target's ahead again.
+    if (Math.abs(a) > 2.4) {
+      if (!this.turnSign) this.turnSign = Math.sign(a) || 1;
+      a = this.turnSign * Math.abs(a);
+    } else if (Math.abs(a) < 1.8) this.turnSign = 0;
+    return a * 2.5;
   }
+  private turnSign = 0;
 
   /**
    * Structures ahead: climb over what we can clear in time, steer round what we can't. Looks about
