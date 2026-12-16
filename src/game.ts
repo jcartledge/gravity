@@ -20,7 +20,7 @@ import { setupMouse } from './mouse';
 import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
-import type { Marker, StatusPart } from './hud';
+import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
@@ -3281,13 +3281,29 @@ export class Game {
       bombsMax: CFG.bomb.max,
       routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
         .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open, fresh: l.open && !l.to.visited })),
+      progress: this.progress(),
     };
   }
 
-  /**
-   * The status line as an icon sentence: over a hole, its world and the way; in a gate's window, the gate
-   * and where it goes; at a locked one, the key and what it still needs (its guards, then a bomb).
-   */
+  /** The progress rows: every world with routes, in tier order (Kettle first, Crown last). */
+  private progressWorlds: Body[] = [];
+  private progress(): ProgressRow[] {
+    if (!this.progressWorlds.length || !this.bodies.includes(this.progressWorlds[0])) {
+      this.progressWorlds = this.bodies.filter((b) => b.links.length && !b.inverted).sort((a, b) => a.tier - b.tier);
+    }
+    // You're "on" the world you're at, or the one it's nested in (its hollow, the fight inside Kettle).
+    const cur = this.current;
+    const here = this.mode === 'surface' ? this.progressWorlds.find((b) => b === cur || b.center.distanceTo(cur.center) + cur.radius <= b.radius + 1) : null;
+    const hex = (b: Body) => `#${b.color.getHexString()}`;
+    return this.progressWorlds.map((b) => ({
+      color: hex(b),
+      visited: b.visited,
+      here: b === here,
+      keys: b.links.map((l) => ({ color: hex(l.to), open: l.open })),
+      master: b.ring ? (!b.ring.master.alive ? 'down' : b.ring.armed ? 'armed' : 'sealed') : undefined,
+    }));
+  }
+
   /** What to do here, under the world's name on arrival. Nothing in a hollow or the last fight. */
   private worldLine(b: Body): string | undefined {
     if (b.inverted) return undefined;
@@ -3312,32 +3328,14 @@ export class Game {
     return b.links.some((l) => !l.open && l.key?.alive);
   }
 
-  private statusLine(hole: { to: Body } | null, ls: ReturnType<Game['launchState']>, to: string): StatusPart[] {
-    if (hole) return [{ text: `${hole.to.inverted ? '↓' : '↑'} ${hole.to.name}`, color: `#${hole.to.color.getHexString()}` }];
-    if (!ls.link || ls.state === 'none') return [];
-    const c = `#${ls.link.to.color.getHexString()}`;
-    if (ls.state === 'ready') return [{ icon: 'gate', text: to, color: c }];
-    const key = ls.link.key;
-    if (key && keyShielded(key)) {
-      const guards = key.guards?.filter((g) => g.alive).length ?? 0;
-      return [{ text: to, color: c }, { icon: 'key', color: c }, { icon: 'shield', text: `×${guards}`, color: '#ff8aa0' }];
-    }
-    return [{ text: to, color: c }, { icon: 'key', color: c }, { text: '←' }, { icon: 'bomb' }];
-  }
-
   private updateHud(dt: number) {
     if (this.mode === 'surface') {
       const b = this.current;
-      const ls = this.launchState();
-      const to = ls.link?.to.name ?? '';
-      const hole = this.nearestHole(b);
-      const atHole = hole && this.u.angleTo(hole.u) * b.radius < 25;
       this.hud.update(dt, {
         bodyName: b.name,
         bodyInfo: '',
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
-        status: this.statusLine(atHole ? hole : null, ls, to),
         ...this.hudCommon(),
       });
     } else {
@@ -3347,7 +3345,6 @@ export class Game {
         bodyInfo: '',
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
-        status: [],
         ...this.hudCommon(),
       });
     }

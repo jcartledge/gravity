@@ -15,22 +15,39 @@ export interface HudState {
   hullMax: number;
   lives: number;
   livesMax: number;
-  /** The status line: an icon sentence for the state you're in (see StatusPart). */
-  status: StatusPart[];
   bombs: number;
   bombsMax: number;
   routes: { name: string; color: string; open: boolean; fresh: boolean }[];
+  /** A row per world: has it been visited, are you there, its keys (destination colour, open), and Crown's master key. */
+  progress: ProgressRow[];
   /** The mod stack, oldest first (the last one is lost first on a hit). */
 }
 
-/** One piece of the status line: an icon, some text, or both, in a colour. */
-export interface StatusPart {
-  icon?: 'gate' | 'key' | 'shield' | 'bomb';
-  text?: string;
-  color?: string;
+export interface ProgressRow {
+  color: string;
+  visited: boolean;
+  here: boolean;
+  keys: { color: string; open: boolean }[];
+  master?: 'sealed' | 'armed' | 'down';
 }
 
-/** Small inline icons for the status line and callouts. */
+const MASTER_COLOR = '#ffe9b0';
+function progWorld(r: ProgressRow) {
+  const c = r.color;
+  return `<svg width="16" height="16" viewBox="-8 -8 16 16">${r.here ? '<circle r="7.5" fill="none" stroke="#fff" stroke-width="1" opacity="0.9"/>' : ''}`
+    + `<circle r="5" fill="${c}" fill-opacity="${r.visited ? 0.18 : 0}" stroke="${c}" stroke-width="1.5" opacity="${r.visited ? 1 : 0.28}"${r.here ? ` style="filter:drop-shadow(0 0 4px ${c})"` : ''}/></svg>`;
+}
+function progKey(c: string, open: boolean) {
+  return `<svg width="10" height="14" viewBox="-5 -7 10 14"><polygon points="0,-6 4.5,0 0,6 -4.5,0" fill="${c}" fill-opacity="${open ? 0.35 : 0}" stroke="${c}" stroke-width="1.3" opacity="${open ? 1 : 0.3}"${open ? ` style="filter:drop-shadow(0 0 3px ${c})"` : ''}/>${open ? `<circle r="1.4" fill="${c}"/>` : ''}</svg>`;
+}
+function progMaster(state: 'sealed' | 'armed' | 'down') {
+  const c = MASTER_COLOR, o = state === 'sealed' ? 0.3 : 1;
+  return `<svg width="16" height="16" viewBox="-8 -8 16 16" style="margin-left:5px">${state === 'armed' ? `<circle r="7.5" fill="none" stroke="${c}" stroke-width="1" stroke-dasharray="2 2"/>` : ''}`
+    + `<polygon points="0,-6.5 5.5,0 0,6.5 -5.5,0" fill="${c}" fill-opacity="${state === 'down' ? 0.8 : state === 'armed' ? 0.25 : 0}" stroke="${c}" stroke-width="1.4" opacity="${o}"${state !== 'sealed' ? ` style="filter:drop-shadow(0 0 4px ${c})"` : ''}/>`
+    + `<line x1="-5.5" y1="0" x2="5.5" y2="0" stroke="${c}" stroke-width="1" opacity="${o * 0.8}"/></svg>`;
+}
+
+/** Small inline icons for callouts. */
 const ICON: Record<string, string> = {
   gate: '<circle r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><circle r="2" fill="currentColor"/>',
   key: '<polygon points="0,-8 6,0 0,8 -6,0" fill="currentColor" fill-opacity="0.3" stroke="currentColor" stroke-width="1.8"/><circle r="2" fill="currentColor"/>',
@@ -102,11 +119,11 @@ export class Hud {
     altBar: $('alt-bar'),
     score: $('score'),
     card: $('card'),
-    window: $('window'),
     msg: $('msg'),
     callouts: $('callouts'),
     bombs: $('bombs'),
     routes: $('routes'),
+    prog: $('prog'),
     demo: $('demo'),
     hit: $('hit'),
     pointers: $('pointers'),
@@ -149,14 +166,16 @@ export class Hud {
       this.els.pointers.appendChild(d);
       this.ptrEls.push(d);
     }
-    // Markers that would overlap stack downward instead.
+    // Markers that would overlap stack downward instead. They keep clear of the world card (top left)
+    // where it reaches down to their strip.
     const W = innerWidth;
+    const minX = this.cardClear();
     const rows: number[] = [];
     const lefts: number[] = [];
     const placed: [number, number][][] = [];
     [...list.keys()].sort((a, b) => list[a].x - list[b].x).forEach((i) => {
       const w = Math.max(24, list[i].label.length * 8) / 2 + 6;
-      const x = Math.max(w, Math.min(W - w, list[i].x * W));
+      const x = Math.max(w + minX, Math.min(W - w, list[i].x * W));
       let r = 0;
       while ((placed[r] ?? []).some(([px, pw]) => Math.abs(px - x) < pw + w)) r++;
       (placed[r] ??= []).push([x, w]);
@@ -176,6 +195,20 @@ export class Hud {
       css(d.firstChild as HTMLElement, 'transform', `rotate(${p.rot.toFixed(2)}rad)`);
       text(d.lastChild as HTMLElement, p.label);
     });
+  }
+
+  /** How far right of the left edge pointers must stay to miss the world card (0 if it ends above them). */
+  private clearX = -1;
+  private clearFor = '';
+  private cardClear() {
+    const size = `${innerWidth}x${innerHeight}`;
+    if (this.clearX < 0 || size !== this.clearFor) {
+      this.clearFor = size;
+      const card = document.getElementById('tl')!.getBoundingClientRect();
+      const strip = this.els.pointers.getBoundingClientRect().top;
+      this.clearX = card.bottom > strip - 30 ? card.right : 0;
+    }
+    return this.clearX;
   }
 
   /** The game over banner; a life lost needs nothing here (the reserve row just loses a ship). */
@@ -293,7 +326,7 @@ export class Hud {
     }
   }
 
-  private statusKey = '';
+  private progKey = '';
 
   update(dt: number, s: HudState) {
     const e = this.els;
@@ -321,11 +354,12 @@ export class Hud {
         e.hit.style.background = `radial-gradient(ellipse at center, transparent 35%, ${col} 140%)`;
       }
     }
-    const sk = JSON.stringify(s.status);
-    if (sk !== this.statusKey) {
-      this.statusKey = sk;
-      e.window.innerHTML = s.status
-        .map((q) => `<span style="${q.color ? `color:${q.color}` : ''}">${q.icon ? icon(q.icon) : ''}${q.text ?? ''}</span>`)
+    const pk = JSON.stringify(s.progress);
+    if (pk !== this.progKey) {
+      this.progKey = pk;
+      this.clearX = -1;
+      e.prog.innerHTML = s.progress
+        .map((r) => `<div class="row">${progWorld(r)}${r.keys.map((k) => progKey(k.color, k.open)).join('')}${r.master ? progMaster(r.master) : ''}</div>`)
         .join('');
     }
     this.updateCallouts(s.realDt ?? dt);
@@ -333,6 +367,7 @@ export class Hud {
     const rk = JSON.stringify(s.routes);
     if (rk !== this.routesKey) {
       this.routesKey = rk;
+      this.clearX = -1;
       e.routes.innerHTML = s.routes
         .map((r) => `<span class="${r.fresh ? 'route-new' : ''}" style="color:${r.color};opacity:${r.open ? 1 : 0.45}">${r.open ? '▶' : '▷'} ${r.name}${r.fresh ? ' ✦' : ''}</span>`)
         .join('');

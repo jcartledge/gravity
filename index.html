@@ -57,12 +57,12 @@
     #touch .bomb .ring circle.on { fill: #ffe066; stroke: #ffe066; }
     /* Mods: each as its pickup's shape, with its level. The one a hit takes next is outlined. */
     #routes span { margin-right: 10px; }
-    #bc { bottom: 28px; left: 50%; transform: translateX(-50%); text-align: center; width: 320px; }
-    /* Narrow: bottom left, clear of the radar and the bomb button. */
-    @media (max-width: 800px) { #bc { left: 0; transform: none; text-align: left; bottom: 12px; width: calc(100vw - min(210px, 34vmin) - 40px); } }
+    /* Progress: a row per world (circle: visited / here), its keys (lit: route open), Crown's master key. */
+    #prog { margin-top: 10px; display: grid; gap: 3px; }
+    #prog .row { display: flex; align-items: center; gap: 5px; height: 16px; }
+    #prog svg { overflow: visible; }
     .bar { height: 4px; background: #0a2a2a; margin-top: 4px; }
     .bar > div { height: 100%; background: #8ff; width: 0; }
-    #window { color: #ff6; min-height: 1.4em; font-size: 13px; letter-spacing: 0.15em; }
     /* Banner: big beats only. */
     #msg { position: absolute; top: 24%; width: 100%; text-align: center; font-size: 24px; color: #fff; text-transform: uppercase; letter-spacing: 0.3em; text-shadow: 0 0 12px currentColor, 0 0 3px #fff; opacity: 0; transition: opacity 0.25s; }
     #msg.big { font-size: 40px; letter-spacing: 0.35em; text-shadow: 0 0 16px #f34, 0 0 4px #fff; }
@@ -83,7 +83,6 @@
     .call.small { font-size: 16px; opacity: 0.85; }
     .ic { width: 1.1em; height: 1.1em; overflow: visible; vertical-align: -0.15em; }
     /* Status line: an icon sentence. */
-    #window span { margin: 0 3px; display: inline-flex; align-items: center; gap: 3px; }
     /* Autopilot: a tag in the top strip. Any input takes control. */
     #demo { display: none; position: absolute; top: max(16px, calc(env(safe-area-inset-top) + 6px)); left: 50%; transform: translateX(-50%); text-align: center; color: #ffe066; }
     #demo b { display: inline-block; font-weight: normal; padding: 3px 12px; border: 1px solid #ffe066; border-radius: 12px; font-size: 12px; letter-spacing: 0.25em; text-transform: uppercase; animation: blink 1.6s steps(2) infinite; }
@@ -116,14 +115,12 @@
       <div id="body-info"></div>
       <div class="bar" id="alt" style="width:140px;margin-top:8px"><div id="alt-bar"></div></div>
       <div id="routes" style="margin-top:10px"></div>
+      <div id="prog"></div>
     </div>
     <div class="panel" id="tr">
       <div class="big" id="score">0</div>
       <div id="card"></div>
       <div id="bombs"></div>
-    </div>
-    <div class="panel" id="bc">
-      <div id="window"></div>
     </div>
     <div id="demo"><b>auto</b><div class="goal"></div></div>
     <div id="msg"></div>
