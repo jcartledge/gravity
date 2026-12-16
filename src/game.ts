@@ -454,6 +454,7 @@ export class Game {
       get enemyBullets() { return g.field.bullets.list; },
       get pickups() { return g.pickups.list; },
       get bombs() { return g.bombs; },
+      get mods() { return g.loadout.stack.length; },
       get bombImpact() { return g.bombSys.impact; },
       get hazards() { return g.strikes.list.filter((x) => x.body === g.current); },
       get launch() { return g.launchState(); },

@@ -17,3 +17,7 @@ Stage one has a satellite for every locked route, orbiting the world it leaves f
 - **Orbital strike.** A marked ship, or any ship on a world with many locked routes, draws a telegraphed strike from the satellite overhead. The core fight's strikes (`strikes.ts`) already do the ring-and-beam warning. Satellites are out of reach above the band, so the only way to stop one is to open its route, which makes each world calm down as you clear it.
 - **Shield relay.** While overhead, it strengthens its key's shield, with a tether down to the key. This overlaps with the guard turrets.
 - **Turncoat.** Once its route opens, it escorts you for a while before leaving for Crown.
+
+## Enemy fire
+
+- **Hardened bullets.** Your shots knock out plain enemy bullets (and are spent doing it). A tougher kind of bullet that only a pierce shot can stop would give pierce a defensive job and make later worlds harder to carve into. It should look different at a glance (heavier, another colour), so you know which streams your guns can clear.
