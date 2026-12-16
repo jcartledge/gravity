@@ -92,7 +92,7 @@ const PLAN: Section[] = [
   { kind: 'fork', to: 0.56 },
   { kind: 'coil', to: 0.71, amp: 12, period: 320 },
   { kind: 'fork', to: 0.81 },
-  { kind: 'coil', to: 0.9, amp: 10, period: 360 },
+  // A straight run out: the ship levels off before it comes out over Kettle.
   { kind: 'calm', to: 1 },
 ];
 
@@ -113,10 +113,25 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   const outR = crown.radius * 2.15 + 60;
   pts.push(crown.center.clone().addScaledVector(axis, crown.radius + 260));
   around(crown, pts[pts.length - 1], via[0].center, outR, [0.25, 0.55, 0.85], 0);
-  for (const b of via) around(b, pts[pts.length - 1], via[via.indexOf(b) + 1]?.center ?? kettle.center, b.radius + 220, [0.1, 0.35, 0.65, 0.9], 2.4);
+  // Past each world on the way: an arc round its near side, between the way in and the way out, so the
+  // line only ever bends one way there (swinging out past and back doubles it over into a knot).
+  for (const b of via) {
+    const A = pts[pts.length - 1];
+    const C = via[via.indexOf(b) + 1]?.center ?? kettle.center;
+    const a = A.clone().sub(b.center).normalize();
+    const c = C.clone().sub(b.center).normalize();
+    let n = new THREE.Vector3().crossVectors(a, c);
+    if (n.lengthSq() < 1e-4) n = tangentToward(a, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+    n.normalize();
+    const sweep = a.angleTo(c);
+    const r = b.radius + 420;
+    for (const k of [0.2, 0.5, 0.8]) pts.push(b.center.clone().addScaledVector(a.clone().applyAxisAngle(n, sweep * k), r));
+  }
   // Arrival: dive at Kettle's near side and punch through the shell, levelling out on the chamber wall inside.
   const near = pts[pts.length - 1].clone().sub(kettle.center).normalize();
-  const side = tangentToward(near, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  // Swing in along the way you're already heading, not doubling back to some fixed side.
+  const travel = pts[pts.length - 1].clone().sub(pts[pts.length - 2]);
+  const side = tangentToward(near, travel, new THREE.Vector3());
   const ax = new THREE.Vector3().crossVectors(near, side).normalize();
   const at = (th: number, r: number) => near.clone().applyAxisAngle(ax, th).multiplyScalar(r).add(kettle.center);
   const RK = kettle.radius;
@@ -130,7 +145,17 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // Coil it: a corkscrew round the base line, its radius swelling and fading section by section.
   const Lb = base.getLength();
   const M = Math.ceil(Lb / 8);
-  const spaced = base.getSpacedPoints(M);
+  let spaced = base.getSpacedPoints(M);
+  // Iron out kinks where the swings round each world hand over to the next: relax every point toward
+  // its neighbours, many times over (about a 70-unit smoothing reach), leaving both ends exactly where
+  // they are so the launch and the punch into Kettle still line up.
+  const keepHead = 12, keepTail = Math.ceil(90 / (Lb / M));
+  for (let pass = 0; pass < 80; pass++) {
+    const prev = spaced.map((v) => v.clone());
+    for (let i = keepHead; i < M - keepTail; i++) spaced[i].copy(prev[i]).multiplyScalar(0.5).addScaledVector(prev[i - 1], 0.25).addScaledVector(prev[i + 1], 0.25);
+  }
+  // Smoothing bunches points up on the bends; space them evenly again so the coil turns at an even rate.
+  spaced = new THREE.CatmullRomCurve3(spaced, false, 'centripetal').getSpacedPoints(M);
   const mod: THREE.Vector3[] = [];
   let n1 = upStart.clone();
   let phase = 0;
@@ -144,7 +169,7 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   }
   for (let i = 0; i <= M; i++) {
     const t = i / M;
-    const tan = base.getTangentAt(t).normalize();
+    const tan = new THREE.Vector3().subVectors(spaced[Math.min(M, i + 1)], spaced[Math.max(0, i - 1)]).normalize();
     n1 = n1.addScaledVector(tan, -n1.dot(tan)).normalize();
     const n2 = new THREE.Vector3().crossVectors(tan, n1);
     let lo = 0;
@@ -181,7 +206,7 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // A nearly solid dark wall, so inside reads as inside; lines fade with distance for depth.
   // Lines run right round under and behind the ship (the follow camera sits a little back), blaze
   // close by and fade into the distance.
-  const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], shade: 0.97, lines: 0.32, skin: 0.02,
+  const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], solid: true, shade: 0.9, lines: 0.32, skin: 0.02,
     far: [40, 300] as [number, number], nearBoost: [2.2, 90] as [number, number] };
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const tunnels: WarpTunnel[] = [];

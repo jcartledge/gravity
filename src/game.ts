@@ -59,6 +59,8 @@ interface FreeBullet extends ShotMods {
   vel: THREE.Vector3;
   life: number;
   mesh: THREE.Mesh;
+  /** In the slide, shots ride the tube (distance, angle round it, height off the wall) so they follow its bends. */
+  tube?: { d: number; th: number; h: number; vd: number; vth: number };
 }
 type Bullet = SurfaceBullet | FreeBullet;
 
@@ -458,7 +460,10 @@ export class Game {
       get transit() {
         const tr = g.transit;
         if (!tr) return null;
-        return { pos: g.pos, tan: g.frame.tan, up: g.frame.up, right: g.railRight, rocks: tr.rocks, rings: tr.rings };
+        const wall = tr.wall && tr.haz ? { th: tr.wall.th, h: tr.wall.h, barrier: tr.haz.nextBarrier(tr.dist, tr.speed) } : null;
+        // On the slide, sideways and up are the ship's own (it rides round the wall).
+        if (wall) return { pos: g.pos, tan: g.frame.tan, up: g.up, right: g.dvRight.crossVectors(g.frame.tan, g.up).normalize(), rocks: tr.rocks, rings: tr.rings, wall };
+        return { pos: g.pos, tan: g.frame.tan, up: g.frame.up, right: g.railRight, rocks: tr.rocks, rings: tr.rings, wall };
       },
     };
   })();
@@ -1963,6 +1968,15 @@ export class Game {
     }
   }
 
+  /** Tunnels flown, kept to show on the pause map. */
+  private trail: WarpTunnel[] = [];
+  /** 0..1 how far the slide has taken the controls to level you off at its end. */
+  private levelOut = 0;
+  private clearTrail() {
+    for (const t of this.trail) { this.scene.remove(t.group); t.dispose(); }
+    this.trail = [];
+  }
+
   private disposeTransit(tr: Transit) {
     tr.haz?.dispose();
     for (const r of tr.rocks) this.scene.remove(r.mesh);
@@ -2188,12 +2202,13 @@ export class Game {
     for (const t of tr.tunnels) t.update(tr.dist, performance.now() / 1000);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
+    this.levelOut = 0;
     if (tr.wall && tr.slide) {
       this.wallRide(tr, tr.slide, tr.wall, fr, right, dt);
     } else {
       this.strafeRide(tr, fr, right, dt, inK, outK);
     }
-    this.roll += (-inp.steer * CFG.ship.rollMax - this.roll) * damp(8, dt);
+    this.roll += (-inp.steer * (1 - this.levelOut) * CFG.ship.rollMax - this.roll) * damp(8, dt);
 
     // speed streaks
     for (let i = 0; i < 3; i++) {
@@ -2216,10 +2231,20 @@ export class Game {
     const inp = this.ctl;
     const R = radiusAt(sl, tr.dist);
     const k = damp(T.strafeAccel, dt);
-    w.vth += (inp.steer * T.slideWallSpeed - w.vth) * k;
-    w.vh += (inp.climb * T.slideClimbSpeed - w.vh) * k;
+    // On the run out the ship is brought back level, onto the floor, whatever you do.
+    const len = sl.rail.length;
+    const lvl = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist - 700, len - T.rampDist - 100);
+    w.vth += (inp.steer * (1 - lvl) * T.slideWallSpeed - w.vth) * k;
+    w.vh += (inp.climb * (1 - lvl) * T.slideClimbSpeed - w.vh) * k;
     w.th += (w.vth / Math.max(4, sl.radius - w.h)) * dt;
     w.h = THREE.MathUtils.clamp(w.h + w.vh * dt, T.slideHMin, T.slideHMax);
+    if (lvl > 0) {
+      const floor = -Math.PI / 2 + Math.round((w.th + Math.PI / 2) / (Math.PI * 2)) * Math.PI * 2;
+      const kk = lvl * damp(2.5, dt);
+      w.th += (floor - w.th) * kk;
+      w.h += (T.slideHMin + 1 - w.h) * kk;
+    }
+    this.levelOut = lvl;
     let lane = 0;
     for (const f of sl.forks) {
       if (tr.dist <= f.d0 || tr.dist >= f.d1) continue;
@@ -2365,6 +2390,13 @@ export class Game {
     const b = tr.target;
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
+    // The slide stays on the pause map once you're through: the way you came, branches you took.
+    if (tr.slide) {
+      this.clearTrail();
+      this.trail = tr.tunnels.filter((t) => t.group.visible);
+      tr.tunnels = tr.tunnels.filter((t) => !this.trail.includes(t));
+      for (const t of this.trail) t.group.visible = false;
+    }
     this.disposeTransit(tr);
     this.transit = null;
     this.clearBullets();
@@ -2433,6 +2465,17 @@ export class Game {
         moveAlong(b.u, b.f, b.speed * dt, b.body.orbit(b.alt));
         b.body.worldPos(b.u, b.alt, b.mesh.position);
         orient(b.mesh, b.body.upAt(b.u, tmp3), b.f);
+      } else if (b.tube && this.transit?.slide) {
+        const sl = this.transit.slide, t = b.tube;
+        t.d += t.vd * dt;
+        t.th += (t.vth / Math.max(4, sl.radius - t.h)) * dt;
+        let side = 0;
+        for (const f of sl.forks) if (t.d > f.d0 && t.d < f.d1) side = f.side;
+        const prev = tmp2.copy(b.pos);
+        wallPoint(sl, t.d, side, t.th, t.h, b.pos);
+        b.vel.copy(b.pos).sub(prev).divideScalar(Math.max(dt, 1e-4));
+        b.mesh.position.copy(b.pos);
+        orient(b.mesh, this.up, tmp2.copy(b.vel).normalize());
       } else {
         b.pos.addScaledVector(b.vel, dt);
         b.mesh.position.copy(b.pos);
@@ -2479,6 +2522,8 @@ export class Game {
 
   /** A hit strips the most recent powerup level first; only an empty stack costs hull. */
   /** Steer a homing shot toward the nearest target. */
+  private seekFrame = newFrame();
+  private dvRight = new THREE.Vector3();
   private home(b: Bullet, dt: number) {
     if (b.kind === 'surface') {
       if (!this.seekTarget(b.mesh.position, b.f, tmp2)) return;
@@ -2488,6 +2533,16 @@ export class Game {
       turn(b.u, b.f, sgn * Math.min(ang, b.seek * dt));
       const tAlt = b.body.locate(tmp2);
       b.alt = THREE.MathUtils.clamp(b.alt + (tAlt - b.alt) * damp(5, dt), b.body.altMin * 0.5, b.body.altMax);
+    } else if (b.tube && this.transit?.slide) {
+      // Tube shots home by swinging round the tube toward the target.
+      const t = b.tube, dir = tmp.copy(b.vel).normalize();
+      if (!this.seekTarget(b.pos, dir, tmp2)) return;
+      const fr = this.transit.slide.rail.frameAt(t.d, this.seekFrame);
+      const right = tmp3.crossVectors(fr.tan, fr.up).normalize();
+      const lat = right.multiplyScalar(-Math.sin(t.th)).addScaledVector(fr.up, Math.cos(t.th));
+      const sp = Math.hypot(t.vd, t.vth);
+      const want = THREE.MathUtils.clamp(tmp2.sub(b.pos).dot(lat) * 4, -sp * 0.6, sp * 0.6);
+      t.vth += THREE.MathUtils.clamp(want - t.vth, -b.seek * sp * dt, b.seek * sp * dt);
     } else {
       const dir = tmp.copy(b.vel).normalize();
       if (!this.seekTarget(b.pos, dir, tmp2)) return;
@@ -2639,6 +2694,7 @@ export class Game {
     this.beats = [];
     this.phase = 'off';
     this.strikes.clear();
+    this.clearTrail();
     if (this.transit) {
       const tr = this.transit;
       for (const r of tr.rocks) this.scene.remove(r.mesh);
@@ -2831,7 +2887,17 @@ export class Game {
       const v = tan.clone().applyAxisAngle(up, yaw).multiplyScalar(railSpeed + (missile ? P.seekSpeed : S.bulletSpeed));
       const mods = this.mods();
       if (missile) mods.seek = P.seekTurn;
-      this.addBullet({ kind: 'free', pos: p, vel: v, life: (missile ? P.seekLife : S.bulletLife) * 1.5, mesh: this.shotMesh(missile), ...mods });
+      const tr = this.transit;
+      let tube: FreeBullet['tube'];
+      if (tr?.slide && tr.wall) {
+        // Pods sit a little off the ship: carry that offset as angle and height round the tube.
+        const w = tr.wall, R = Math.max(4, tr.slide.radius - w.h);
+        const off = tmp2.copy(p).sub(this.pos);
+        const sp = v.length();
+        tube = { d: tr.dist + 1, th: w.th + off.dot(right) / R, h: THREE.MathUtils.clamp(w.h + off.dot(up), 0.3, CFG.transfer.slideHMax + 2),
+          vd: sp * Math.cos(yaw), vth: -sp * Math.sin(yaw) };
+      }
+      this.addBullet({ kind: 'free', pos: p, vel: v, life: (missile ? P.seekLife : S.bulletLife) * 1.5, mesh: this.shotMesh(missile), tube, ...mods });
     }, 0.5);
   }
 
@@ -3046,7 +3112,7 @@ export class Game {
     this.camera.position.addScaledVector(right, s);
     look.addScaledVector(right, s * 0.6);
   }
-  private static readonly TUBE_LEAN = 3.2;
+  private static readonly TUBE_LEAN = 1.5;
 
   /**
    * Blend the camera (already posed) out to the system view: high above the middle of the worlds, looking
@@ -3100,6 +3166,10 @@ export class Game {
     this.shipMesh.scale.setScalar(1 + e * 24);
     this.satellites.magnify(1 + e * 4);
     this.routes.view(w);
+    // Paused in a tunnel: all of it lights up, so you can see where it goes.
+    const rk = THREE.MathUtils.smoothstep(w, 0.2, 0.8);
+    if (this.transit) for (const t of this.transit.tunnels) t.reveal(rk);
+    for (const t of this.trail) { t.reveal(rk); t.group.visible = rk > 0.01; }
     this.sysNames(THREE.MathUtils.smoothstep(w, 0.6, 1));
   }
 

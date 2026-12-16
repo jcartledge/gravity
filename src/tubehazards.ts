@@ -13,7 +13,7 @@ const SHOT_SPEED = 55;
 const SHOT_LIFE = 4;
 const SHOT_HIT = 1.4;
 /** Turrets wake within this stretch ahead of you, and stop once you're this close (they can't track that fast). */
-const WAKE = 210;
+const WAKE = 320;
 const SLEEP = 28;
 const TURRET_HP = 3;
 const TURRET_HIT = 2.6;
@@ -21,6 +21,10 @@ const TURRET_HIT = 2.6;
 const TURRET_COLOR = 0xff3a5a;
 const SHOT_COLOR = 0xff40b0;
 const BARRIER_COLOR = 0xff2a6a;
+const GAP_COLOR = 0xfff0c0;
+/** Barriers show from this far ahead (through bends), full strength by NEAR. */
+const SHOW_FAR = 650;
+const SHOW_NEAR = 380;
 
 interface Turret { d: number; side: number; fork: Fork | null; pos: THREE.Vector3; mesh: THREE.Group; hp: number; cd: number; alive: boolean; flash: number }
 interface Shot { pos: THREE.Vector3; vel: THREE.Vector3; life: number; mesh: THREE.Group }
@@ -72,7 +76,7 @@ export class TubeHazards {
     // Standing up off the wall, toward the middle of the tube.
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), wallDir(fr, th, tmp).negate());
     this.scene.add(mesh);
-    this.turrets.push({ d, side, fork: side ? forkAt(sl, d) : null, pos: pos.clone().addScaledVector(tmp, 2), mesh, hp: TURRET_HP, cd: 0.5 + Math.random() * 1.5, alive: true, flash: 0 });
+    this.turrets.push({ d, side, fork: side ? forkAt(sl, d) : null, pos: pos.clone().addScaledVector(tmp, 2), mesh, hp: TURRET_HP, cd: 0.15 + Math.random() * 0.5, alive: true, flash: 0 });
   }
 
   /**
@@ -98,13 +102,19 @@ export class TubeHazards {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const mesh = new THREE.Group();
-    mesh.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: BARRIER_COLOR })));
+    // Drawn through the tube's dark wall, so one round a bend shows up in time to line up the gap.
+    mesh.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: BARRIER_COLOR, transparent: true, depthTest: false })));
+    // Bright posts either side of the gap: the way through.
+    const pg = new THREE.BufferGeometry();
+    pg.setAttribute('position', new THREE.Float32BufferAttribute([...at(a0, R - 0.2), ...at(a0, R - height), ...at(a1, R - 0.2), ...at(a1, R - height)], 3));
+    mesh.add(new THREE.LineSegments(pg, new THREE.LineBasicMaterial({ color: GAP_COLOR, transparent: true, depthTest: false })));
     // A faint fill so it reads as a wall in the way, not just lines.
     const fill = new THREE.Mesh(
       new THREE.RingGeometry(R - height, R - 0.2, 48, 1, a0, a1 - a0),
       new THREE.MeshBasicMaterial({ color: new THREE.Color(BARRIER_COLOR).multiplyScalar(0.18), transparent: true, opacity: 0.6, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending }),
     );
     mesh.add(fill);
+    for (const c of mesh.children) c.renderOrder = 2;
     const right = new THREE.Vector3().crossVectors(fr.tan, fr.up).normalize();
     const base = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, fr.up, fr.tan.clone().negate()));
     mesh.position.copy(pointOn(sl, d, side));
@@ -163,6 +173,9 @@ export class TubeHazards {
     for (const b of this.barriers) {
       b.gap += b.spin * dt;
       b.mesh.quaternion.copy(b.base).multiply(q.setFromAxisAngle(Z, b.gap));
+      const show = this.off(b) ? 0 : 1 - THREE.MathUtils.smoothstep(b.d - dist, SHOW_NEAR, SHOW_FAR);
+      b.mesh.visible = show > 0.01 && b.d - dist > -20;
+      for (const c of b.mesh.children) ((c as THREE.Mesh).material as THREE.Material).opacity = c instanceof THREE.LineSegments ? show : show * 0.6;
       if (b.passed || dist < b.d) continue;
       b.passed = true;
       if (this.off(b)) continue;
@@ -173,6 +186,15 @@ export class TubeHazards {
       }
     }
     return hit;
+  }
+
+  /** The next live barrier ahead of `dist` (for the autopilot): how far, and where its gap will be when you get there. */
+  nextBarrier(dist: number, speed: number) {
+    let best: Barrier | null = null;
+    for (const b of this.barriers) if (!b.passed && b.d > dist && !this.off(b) && (!best || b.d < best.d)) best = b;
+    if (!best) return null;
+    const ahead = best.d - dist;
+    return { ahead, gap: best.gap + best.spin * (ahead / Math.max(1, speed)), gapHalf: best.gapHalf, height: best.height };
   }
 
   /** A shot of yours at p: hits a turret? Returns the points it's worth (0 for a miss). */

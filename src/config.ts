@@ -38,7 +38,7 @@ export const CFG = {
     // The slide home: a wide tube you fly round the inside of, on its wall. Steer moves you round the
     // circumference (wallSpeed, units/s along the wall), climb lifts you off it toward the middle.
     slideRadius: 30,
-    slideWallSpeed: 62,
+    slideWallSpeed: 95,
     slideClimbSpeed: 14,
     slideHMin: 1.2,
     slideHMax: 10,

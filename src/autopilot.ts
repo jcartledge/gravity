@@ -38,6 +38,8 @@ export interface DemoView {
     right: V3;
     rocks: readonly { pos: V3; radius: number }[];
     rings: readonly { pos: V3; passed: boolean }[];
+    /** On the slide: angle round the tube, height off the wall, and the next barrier (gap where it'll be on arrival). */
+    wall: null | { th: number; h: number; barrier: null | { ahead: number; gap: number; gapHalf: number; height: number } };
   };
 }
 
@@ -606,6 +608,21 @@ export class Autopilot implements Controls {
       ty = -y * k * 6;
       this.intent = 'evading';
       break;
+    }
+
+    // Slide barriers come first: hop a low band, else swing round to where its gap will be.
+    const bar = t.wall?.barrier;
+    if (t.wall && bar && bar.ahead < 420) {
+      const hop = bar.height < CFG.transfer.slideHMax - 0.5;
+      const miss = Math.atan2(Math.sin(bar.gap - t.wall.th), Math.cos(bar.gap - t.wall.th));
+      if (hop) {
+        ty = (bar.height + 1.5 - t.wall.h) * 2;
+        if (this.intent !== 'evading') tx = 0;
+      } else {
+        tx = THREE.MathUtils.clamp(miss * 6, -2, 2) * 2;
+        ty = (2 - t.wall.h) * 0.5;
+      }
+      this.intent = 'gate';
     }
 
     this.steer = THREE.MathUtils.clamp(tx * 0.5, -1, 1);
