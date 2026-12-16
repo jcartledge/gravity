@@ -138,6 +138,9 @@ const WHITE_C = new THREE.Color(0xffffff);
  * The autopilot's intent as the AUTO tag shows it: goals only (manoeuvres like evading show plain
  * AUTO), and nothing that gives away the hatch or the hollow under it.
  */
+/** Bombs in each of a hollow's bomb drops. */
+const HOLLOW_BOMBS = 2;
+
 function autoGoal(intent: string): string {
   const to = intent.split('→')[1]?.trim() ?? '';
   if (intent.startsWith('bombing key')) return `bomb key → ${to}`;
@@ -148,6 +151,7 @@ function autoGoal(intent: string): string {
   if (intent === 'bombing master key') return 'master key';
   if (intent === 'final gate') return 'final gate';
   if (intent === 'raiding depot') return 'depot';
+  if (intent === 'hunting warden') return 'wardens';
   if (intent === 'waiting on bombs') return 'bombs';
   return '';
 }
@@ -330,6 +334,8 @@ export class Game {
       hurt: () => this.hurt(),
       killed: (kind, at, carry) => {
         this.drop(kind, at, carry);
+        // A warden down stays down: its post is empty for good.
+        if (kind === 'warden') for (const w of this.current.wardens) if (w.alive && !this.field.enemies.some((e) => e.id === w.id)) w.alive = false;
         const now = performance.now();
         this.combo = now - this.comboAt < 700 ? this.combo + 1 : 0;
         this.comboAt = now;
@@ -359,7 +365,7 @@ export class Game {
         try { localStorage.setItem('gravity.cam', this.topDown ? 'top' : 'follow'); } catch { /* private mode */ }
       },
     });
-    this.field.enter(this.current, this.current.roster, this.playerView);
+    this.enterField(this.current, this.current.roster);
     this.pickups = new Pickups(this.scene, this.particles, this.camera);
     this.structs = new StructureSystem(this.particles, {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
@@ -613,7 +619,7 @@ export class Game {
       this.field.update(dt, this.invuln <= 0);
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
-    for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k);
+    for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k.kind, k.amount);
     for (const p of this.pickups.list) {
       if (p.kind !== 'hull' || this.seenRepairs.has(p)) continue;
       this.seenRepairs.add(p);
@@ -808,7 +814,7 @@ export class Game {
 
   /**
    * Horizon pointers to goal-level targets on this world: keys, open gates, holes, Crown's master
-   * key and final gate, Kettle's anchors and vents, a hollow's caches and the way out, a bomb supply.
+   * key and final gate, Kettle's anchors and vents, a hollow's wardens, bombs and the way out, a bomb supply.
    * No enemies, depots or repairs. A hidden hatch only gets a small one once you're near it.
    */
   private updatePointers() {
@@ -823,14 +829,15 @@ export class Game {
     const ring = b.ring;
     const sup = this.pickups.list.find((p) => p.kind === 'bomb');
     const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
-    const caches = b.structures.filter((s) => s.alive && s.kind === 'cache');
+    const wardens = this.field.enemies.filter((e) => e.kind.name === 'warden');
     const gates = b.links.filter((l) => l.open).map((l) => ({ l, u: windowAxis(b, l.to, new THREE.Vector3()) }));
 
     if (F && (b === F.chamber || b === F.core)) {
       const live = (b === F.chamber ? F.anchors : F.vents).filter((s) => s.alive);
       for (const s of live) marks.push({ u: s.u, color: s.base, label: s.kind });
     } else if (b.inverted) {
-      for (const c of caches) marks.push({ u: c.u, color: c.base, label: 'cache' });
+      for (const w of wardens) marks.push({ u: w.u, color: w.shown ? new THREE.Color(PICKUP_INFO[w.shown].color) : w.base, label: 'warden' });
+      for (const p of this.pickups.list) if (p.kind === 'bomb' && p.body === b) marks.push({ u: p.u, color: '#ffe066', label: 'bombs', minor: true });
       const exit = b.holes.find((h) => h.open);
       if (exit) marks.push({ u: exit.u, color: exit.to.color, label: `↑ ${exit.to.name}` });
     } else {
@@ -845,7 +852,7 @@ export class Game {
       if (ring && !ring.cleared && ring.master.alive) marks.push({ u: ring.master.u, color: ring.armed ? WHITE_C : '#c8bc98', label: ring.armed ? 'master key' : 'master key · sealed' });
       if (this.finalGate) marks.push({ u: this.finalGate.axis, color: WHITE_C, label: 'final gate' });
     }
-    if (sup) marks.push({ u: sup.u, color: '#ffe066', label: 'bombs' });
+    if (sup && !b.inverted) marks.push({ u: sup.u, color: '#ffe066', label: 'bombs' });
     const list: Marker[] = marks.map((m) => {
       const dir = tangentToward(this.u, m.u, tmp);
       const bearing = Math.atan2(dir.dot(right), dir.dot(this.f));
@@ -1477,7 +1484,7 @@ export class Game {
     this.strikeCd = 4;
     this.radar.setBody(core);
     this.buildBeacon();
-    this.field.enter(core, core.roster, this.playerView);
+    this.enterField(core, core.roster);
     const g = core.worldPos(this.u, 0.2, new THREE.Vector3());
     this.blasts.ring(g, this.u, core.color, 60, 1.4);
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
@@ -1870,7 +1877,7 @@ export class Game {
     this.buildBeacon();
     this.radar.setBody(F.chamber);
     this.bombs = CFG.bomb.max;
-    this.field.enter(F.chamber, F.chamber.roster, this.playerView);
+    this.enterField(F.chamber, F.chamber.roster);
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
     this.startFight();
     if (!core) return;
@@ -1906,7 +1913,7 @@ export class Game {
     this.buildBeacon();
     this.radar.setBody(b);
     this.bombs = CFG.bomb.max;
-    this.field.enter(b, b.roster, this.playerView);
+    this.enterField(b, b.roster);
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
     this.hud.banner(b.name, 2, { color: `#${b.color.getHexString()}` });
   }
@@ -1946,7 +1953,7 @@ export class Game {
       this.startSlide();
       return;
     }
-    this.field.enter(crown, crown.roster, this.playerView);
+    this.enterField(crown, crown.roster);
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
   }
 
@@ -1967,6 +1974,18 @@ export class Game {
       if (o.ring) o.ring.line.visible = on;
       for (const s of o.structures) if (s.tether && s.kind === 'beacon') s.tether.visible = on;
     }
+  }
+
+  /** Start a world's enemies; a hollow's wardens take their posts and its bomb drops are laid out. */
+  private enterField(b: Body, roster: Body['roster']) {
+    this.field.enter(b, roster, this.playerView);
+    for (const w of b.wardens) {
+      if (!w.alive) continue;
+      w.mod ??= MODS[Math.floor(Math.random() * MODS.length)];
+      w.id = this.field.spawnWarden(w.u, w.mod as Mod);
+    }
+    // Bomb drops: restocked every time you come in.
+    for (const u of b.bombSpots) this.pickups.spawn(b, b.worldPos(u, (b.altMin + b.altMax) * 0.5, new THREE.Vector3()), 'bomb', true, HOLLOW_BOMBS);
   }
 
   /** Tunnels flown, kept to show on the pause map. */
@@ -2418,7 +2437,7 @@ export class Game {
     this.bombs = Math.max(this.bombs, CFG.bomb.minOnArrival);
     // Same cover as a fresh ship: a moment to get your bearings before anything can hurt you.
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
-    this.field.enter(b, b.roster, this.playerView);
+    this.enterField(b, b.roster);
     this.tfx.hideCapture();
     if (tr.kind === 'slide') {
       this.startFight();
@@ -2734,7 +2753,7 @@ export class Game {
     this.beacon.visible = true;
     this.buildBeacon();
     this.radar.setBody(this.current);
-    this.field.enter(this.current, this.current.roster, this.playerView);
+    this.enterField(this.current, this.current.roster);
     this.hud.banner(this.current.name, 2.4, { color: `#${this.current.color.getHexString()}`, sub: this.worldLine(this.current) });
     this.radio.say(this.current.name);
   }
@@ -2760,10 +2779,10 @@ export class Game {
     else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
   }
 
-  private collect(kind: PickupKind) {
+  private collect(kind: PickupKind, amount?: number) {
     this.audio.pickup(kind);
     if (kind === 'bomb') {
-      const n = Math.max(1, this.supplyAmount);
+      const n = amount ?? Math.max(1, this.supplyAmount);
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
       this.bombsGained(this.bombs - before, this.pos, true);

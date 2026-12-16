@@ -177,6 +177,8 @@ interface Pickup {
   age: number;
   /** Never expires (bomb supply). */
   keep: boolean;
+  /** Bombs it holds (bomb pickups; default: whatever the supply drop was for). */
+  amount?: number;
   pos: THREE.Vector3;
   mesh: THREE.Group;
   pm: PickupMesh;
@@ -190,7 +192,7 @@ export class Pickups {
 
   constructor(private scene: THREE.Scene, private particles: Particles, private camera: THREE.Camera) {}
 
-  spawn(body: Body, at: THREE.Vector3, kind: PickupKind, keep = false) {
+  spawn(body: Body, at: THREE.Vector3, kind: PickupKind, keep = false, amount?: number) {
     const u = tmp;
     const alt = THREE.MathUtils.clamp(body.locate(at, u), body.altMin + 0.5, body.altMax);
     const pm = pickupMesh(kind);
@@ -198,7 +200,7 @@ export class Pickups {
     this.scene.add(mesh);
     this.list.push({
       kind, body, u: u.clone(), f: tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3()),
-      alt, age: 0, keep, pos: at.clone(), mesh, pm,
+      alt, age: 0, keep, amount, pos: at.clone(), mesh, pm,
     });
   }
 
@@ -213,7 +215,7 @@ export class Pickups {
   /** Animate, attract toward the player, and return what was collected this frame. */
   update(dt: number, player: { pos: THREE.Vector3; u: THREE.Vector3; alt: number } | null) {
     const P = CFG.power;
-    const got: PickupKind[] = [];
+    const got: { kind: PickupKind; amount?: number }[] = [];
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i];
       p.age += dt;
@@ -221,7 +223,7 @@ export class Pickups {
       if (player) {
         const d = p.pos.distanceTo(player.pos);
         if (d < P.collectRadius) {
-          got.push(p.kind);
+          got.push({ kind: p.kind, amount: p.amount });
           this.particles.burst(p.pos, new THREE.Color(PICKUP_INFO[p.kind].color), 30, 10, 0.6);
           this.remove(i);
           continue;

@@ -88,6 +88,10 @@ export class Body {
   interior: Body | null = null;
   holes: Hole[] = [];
   ring: SocketRing | null = null;
+  /** A hollow's wardens: flying crystals that hold a post, each carrying a powerup. Dead ones stay dead. */
+  wardens: { u: THREE.Vector3; mod: string | null; alive: boolean; id: number }[] = [];
+  /** A hollow's bomb drops: all laid out afresh each time you come in. */
+  bombSpots: THREE.Vector3[] = [];
   /** Per-game decoration and state hung on the body by the game. */
   readonly userData: Record<string, unknown> = {};
   private fill: THREE.Object3D | null = null;

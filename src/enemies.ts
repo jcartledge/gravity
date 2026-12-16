@@ -12,7 +12,7 @@ import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } fr
 // player's altitude *at the moment of firing* and stay there. Patterns read as 2D on your layer,
 // and changing altitude after a volley is a legitimate dodge.
 
-export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3';
+export type KindName = 'warden' | 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3';
 
 export interface PlayerView {
   u: THREE.Vector3;
@@ -56,6 +56,8 @@ interface Enemy {
   base: THREE.Color;
   /** The weapon this one will drop, rolled at spawn; the pickup rides overhead until then. */
   carry: Mod | null;
+  /** A warden's post: it drifts round this spot on the surface and never strays far. */
+  home?: THREE.Vector3;
   /** Rolled at spawn: while you're hurt, this carrier holds a repair instead of its weapon. */
   repair: boolean;
   /** What its badge shows right now (and what it will drop). */
@@ -100,6 +102,37 @@ const v2 = new THREE.Vector3();
 // ------------------------------------------------------------------ kinds
 
 export const KINDS: Record<KindName, Kind> = {
+  /**
+   * A hollow's warden: a crystal that holds its post, drifting round it, and fires short aimed bursts
+   * when you come near. Each carries a powerup (set when it's placed, not from the roster).
+   */
+  warden: {
+    name: 'warden', color: 0xe8f4ff, hp: 5, score: 300, radius: 2.0, tumble: true, cost: 0,
+    geo: () => new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.5, 1),
+    init(e) { e.phase = 'hold'; e.t = 1 + Math.random() * 2; e.spin = Math.random() < 0.5 ? 1 : -1; },
+    update(e, F, dt) {
+      const home = e.home!;
+      const toHome = tangentToward(e.u, home, v2);
+      // Back toward the post if it's drifted off; otherwise circle it slowly.
+      if (F.arcTo(e, home) > 9) F.steer(e, toHome, 2, dt);
+      else F.steer(e, v1.crossVectors(e.u, toHome).multiplyScalar(e.spin), 1, dt);
+      F.move(e, 5, dt);
+      const near = F.arc(e) < 80;
+      if (e.phase === 'hold') {
+        e.t -= dt;
+        e.tele = e.t < 0.5 && near && F.canFire;
+        if (e.t <= 0 && near && F.canFire) { e.phase = 'fire'; e.n = 3; e.cd = 0; e.tele = false; }
+      } else {
+        e.cd -= dt;
+        if (e.cd <= 0) {
+          F.fire(e, F.aim(e, v1), { speed: 24 });
+          e.cd = 0.18;
+          if (--e.n <= 0) { e.phase = 'hold'; e.t = 2.2 + Math.random() * 1.2; }
+        }
+      }
+    },
+  },
+
   /** Slow homer. Occasional single aimed shot. */
   drone: {
     name: 'drone', color: 0xff3cc8, hp: 1, score: 100, radius: 1.6, tumble: true,
@@ -665,6 +698,23 @@ export class EnemyField {
   arc(e: Enemy) {
     const c = THREE.MathUtils.clamp(e.u.dot(this.player.u), -1, 1);
     return Math.acos(c) * this.body!.orbit(e.alt);
+  }
+
+  /** Arc distance from e to a surface direction u, at e's altitude. */
+  arcTo(e: Enemy, u: THREE.Vector3) {
+    return Math.acos(THREE.MathUtils.clamp(e.u.dot(u), -1, 1)) * this.body!.orbit(e.alt);
+  }
+
+  /** Place a hollow's warden at its post, carrying `mod`. Returns its id. */
+  spawnWarden(u: THREE.Vector3, mod: Mod) {
+    const body = this.body!;
+    const f = tangentToward(u, randomUnit(v1), new THREE.Vector3());
+    this.spawnAt(KINDS.warden, u.clone(), f, (body.altMin + body.altMax) * 0.5);
+    const e = this.enemies[this.enemies.length - 1];
+    e.home = u.clone();
+    e.carry = mod;
+    e.repair = Math.random() < CFG.power.hullChance;
+    return e.id;
   }
 
   inRange(e: Enemy) {

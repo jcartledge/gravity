@@ -21,7 +21,7 @@ export interface DemoView {
   alt: number;
   pos: V3;
   /** tele: winding up an attack (a dasher about to lunge down its heading). */
-  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number }; carry?: unknown }[];
+  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number; name: string }; carry?: unknown }[];
   /** altTarget: the layer a bullet settles on (your altitude when it was fired). */
   enemyBullets: readonly { pos: V3; f: V3; speed: number; altTarget: number }[];
   speed: number;
@@ -56,7 +56,7 @@ const STALL = 120;
 const CARRIER_RANGE = 70;
 /** It only goes hunting with fewer powerups than this. */
 const HUNT_BELOW = 2;
-/** How long it raids a hollow's caches before heading back out. */
+/** How long it hunts a hollow's wardens before heading back out. */
 const HOLLOW_TIME = 45;
 
 /** Somewhere the stage still needs you: a key to crack, or Crown once its ring is armed or cleared. */
@@ -170,7 +170,8 @@ export class Autopilot implements Controls {
     const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
     // Crown's master key, once its dome is down.
     const ringTarget = b.ring?.armed && b.ring.master.alive && !b.ring.master.shield ? b.ring.master : null;
-    const cache = b.inverted ? this.nearestOf(v, 'cache') : null;
+    // In a hollow: its wardens, each with a powerup (nearest first).
+    const warden = b.inverted ? this.nearest(v, v.enemies.filter((e) => e.kind.name === 'warden'), Infinity) : null;
     // Inside Kettle: the anchors on the chamber wall, then the vents on the core.
     const fort = this.nearestOf(v, 'anchor') ?? this.nearestOf(v, 'vent');
     if (fort) {
@@ -181,17 +182,18 @@ export class Autopilot implements Controls {
       b.locate(v.bombImpact, ground);
       this.bomb = v.bombs > 0 && ground.angleTo(fort.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = `attacking ${fort.kind}`;
-    } else if (exit && (!cache || this.time > HOLLOW_TIME)) {
-      // In a hollow with the caches cracked (or time's up): back to the hole, skimming the floor to drop in.
+    } else if (exit && (!warden || this.time > HOLLOW_TIME)) {
+      // In a hollow with the wardens down (or time's up): back to the hole, skimming the floor to drop in.
       steer = this.steerToward(v, this.dirTo(v, exit.u));
       target = exit.u;
       if (v.u.angleTo(exit.u) * b.radius < 35) this.altTarget = b.altMin;
       this.intent = `out → ${exit.to.name}`;
-    } else if (cache) {
-      steer = this.attack(v, cache.u);
-      target = cache.u;
-      this.altTarget = b.altMin + 0.6;
-      this.intent = 'raiding cache';
+    } else if (warden) {
+      b.locate(warden.pos, n);
+      steer = this.attack(v, n);
+      target = n;
+      this.altTarget = THREE.MathUtils.clamp(warden.alt, b.altMin + 0.6, b.altMax - 0.5);
+      this.intent = 'hunting warden';
     } else if (b.ring?.cleared) {
       // Crown's ring is down: up into the final gate on the pole.
       steer = this.steerToward(v, this.dirTo(v, b.ring.axis));
