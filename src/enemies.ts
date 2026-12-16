@@ -98,36 +98,49 @@ interface Kind {
 const TAU = Math.PI * 2;
 const v1 = new THREE.Vector3();
 const v2 = new THREE.Vector3();
+const leadU = new THREE.Vector3();
 
 // ------------------------------------------------------------------ kinds
 
 export const KINDS: Record<KindName, Kind> = {
   /**
-   * A hollow's warden: a crystal that holds its post, drifting round it, and fires short aimed bursts
-   * when you come near. Each carries a powerup (set when it's placed, not from the roster).
+   * A hollow's warden: a crystal that guards its post, and goes for you when you come near: it leaves the
+   * post to chase (never further than its leash, then it turns back) and fires quick aimed bursts. Each
+   * carries a powerup (set when it's placed, not from the roster).
    */
   warden: {
     name: 'warden', color: 0xe8f4ff, hp: 5, score: 300, radius: 2.0, tumble: true, cost: 0,
     geo: () => new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.5, 1),
-    init(e) { e.phase = 'hold'; e.t = 1 + Math.random() * 2; e.spin = Math.random() < 0.5 ? 1 : -1; },
+    init(e) { e.phase = 'hold'; e.t = 0.6 + Math.random() * 1.2; e.spin = Math.random() < 0.5 ? 1 : -1; },
     update(e, F, dt) {
       const home = e.home!;
       const toHome = tangentToward(e.u, home, v2);
-      // Back toward the post if it's drifted off; otherwise circle it slowly.
-      if (F.arcTo(e, home) > 9) F.steer(e, toHome, 2, dt);
-      else F.steer(e, v1.crossVectors(e.u, toHome).multiplyScalar(e.spin), 1, dt);
-      F.move(e, 5, dt);
-      const near = F.arc(e) < 80;
+      const away = F.arcTo(e, home);
+      const d = F.arc(e);
+      const aim = F.aim(e, v1);
+      if (d < 70 && away < 50) {
+        // You're close: after you, fast, holding off a little so it isn't just a ram.
+        if (d > 10) F.steer(e, aim, 2.6, dt);
+        else F.steer(e, v1.crossVectors(e.u, aim).multiplyScalar(e.spin), 2.6, dt);
+        F.move(e, 22, dt);
+      } else if (away > 9) {
+        F.steer(e, toHome, 2, dt);
+        F.move(e, away > 50 ? 18 : 8, dt);
+      } else {
+        F.steer(e, v1.crossVectors(e.u, toHome).multiplyScalar(e.spin), 1, dt);
+        F.move(e, 5, dt);
+      }
+      const near = d < 80;
       if (e.phase === 'hold') {
         e.t -= dt;
-        e.tele = e.t < 0.5 && near && F.canFire;
-        if (e.t <= 0 && near && F.canFire) { e.phase = 'fire'; e.n = 3; e.cd = 0; e.tele = false; }
+        e.tele = e.t < 0.4 && near && F.canFire;
+        if (e.t <= 0 && near && F.canFire) { e.phase = 'fire'; e.n = 5; e.cd = 0; e.tele = false; }
       } else {
         e.cd -= dt;
         if (e.cd <= 0) {
-          F.fire(e, F.aim(e, v1), { speed: 24 });
-          e.cd = 0.18;
-          if (--e.n <= 0) { e.phase = 'hold'; e.t = 2.2 + Math.random() * 1.2; }
+          F.fire(e, F.leadAim(e, 28, v1), { speed: 28 });
+          e.cd = 0.14;
+          if (--e.n <= 0) { e.phase = 'hold'; e.t = 1.3 + Math.random() * 0.8; }
         }
       }
     },
@@ -541,6 +554,8 @@ export class EnemyField {
     this.body = body;
     this.roster = roster;
     this.player = player;
+    this.playerPrev = null;
+    this.playerVel.set(0, 0, 0);
     this.grace = CFG.enemies.grace;
     this.fill();
   }
@@ -563,6 +578,11 @@ export class EnemyField {
     this.grace -= dt;
     this.canFire = this.grace <= 0;
     this.clock += dt;
+    // The player's drift over the surface (per second), for leading shots.
+    if (dt > 0) {
+      if (this.playerPrev) this.playerVel.subVectors(p.u, this.playerPrev).divideScalar(dt);
+      this.playerPrev = (this.playerPrev ?? new THREE.Vector3()).copy(p.u);
+    }
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -693,6 +713,15 @@ export class EnemyField {
   aim(e: Enemy, out: THREE.Vector3) {
     return tangentToward(e.u, this.player.u, out);
   }
+
+  /** Aim where the player will be when a shot at `speed` gets there (near enough). */
+  leadAim(e: Enemy, speed: number, out: THREE.Vector3) {
+    const t = this.arc(e) / speed;
+    leadU.copy(this.player.u).addScaledVector(this.playerVel, t).normalize();
+    return tangentToward(e.u, leadU, out);
+  }
+  private playerPrev: THREE.Vector3 | null = null;
+  private playerVel = new THREE.Vector3();
 
   /** Arc distance to the player along the surface. */
   arc(e: Enemy) {

@@ -56,6 +56,12 @@ const gapT = new THREE.Vector3();
 const gapW = new THREE.Vector3();
 const gapAx = new THREE.Vector3();
 const gapG = new THREE.Vector2();
+const gapIn = new THREE.Vector2();
+const gapD = new THREE.Vector3();
+/** A direction on the fort's flat map (at point p) as a direction in space (near enough, for steering). */
+function flatDir(_k: V3, e1: V3, e2: V3, _R: number, _p: THREE.Vector2, d: THREE.Vector2) {
+  return gapD.copy(e1).multiplyScalar(d.x).addScaledVector(e2, d.y).normalize();
+}
 const gapS = new THREE.Vector2();
 const gapO = new THREE.Vector2();
 /** Distance from p to the segment a-b. */
@@ -74,10 +80,13 @@ const HUNT_BELOW = 2;
 /** How long it hunts a hollow's wardens before heading back out. */
 const HOLLOW_TIME = 45;
 /** Chasing one carrier or pickup longer than this means circling it: give it up for a while. */
-const CHASE_GIVE_UP = 6;
+const CHASE_GIVE_UP = 4;
 const CHASE_IGNORE = 20;
 /** Longest spell of powerup hunting before it gets back to work for a while. */
 const HUNT_SPELL = 10;
+/** Longest stretch of sidestepping in one go, then this long holding course. */
+const SIDESTEP_MAX = 1.0;
+const SIDESTEP_REST = 1.2;
 /** Palisade radius round a key fort (and the master key's, on Crown). */
 const PALISADE_R = 24;
 const MASTER_PALISADE_R = 21;
@@ -324,7 +333,8 @@ export class Autopilot implements Controls {
       const p = this.chase(this.nearest(v, v.pickups.filter((x) => !this.ignored(x)), 45));
       if (p) {
         b.locate(p.pos, n);
-        steer = this.steerToward(v, this.dirTo(v, n));
+        // Like a ground target: too close and off to the side, fly on and come round rather than circle it.
+        steer = this.attack(v, n);
         this.intent = 'pickup';
       }
     }
@@ -507,7 +517,12 @@ export class Autopilot implements Controls {
       return this.attack(v, guard.u);
     }
     let c: THREE.Vector2;
-    if (along < 8 || side > along * 1.2 + 6) {
+    // Inward along the line, on the sphere: if we're heading well away from it we're not lined up yet,
+    // whatever our position (chasing the moving point along the line from there only circles).
+    const inward = flatDir(key.u, e1, e2, R, P, gapIn.copy(P).addScaledVector(dir, -1).sub(P));
+    const facing = inward.dot(v.f);
+    const stage = along < 8 || side > along * 1.2 + 6 || facing < 0.2;
+    if (stage) {
       // Not on the approach yet: out to the start of the run, well in front of the gap.
       c = P.clone().addScaledVector(dir, 26);
     } else {
@@ -522,6 +537,8 @@ export class Autopilot implements Controls {
     const r = c.length();
     const w = gapT.copy(e1).multiplyScalar(c.x / Math.max(r, 1e-6)).addScaledVector(e2, c.y / Math.max(r, 1e-6));
     gapW.copy(key.u).applyAxisAngle(gapAx.crossVectors(key.u, w).normalize(), r / R);
+    // The start point close by but off to the side: fly on and come round (turning for it only circles it).
+    if (stage) return this.attack(v, gapW);
     return this.steerToward(v, this.dirTo(v, gapW));
   }
 
@@ -673,6 +690,9 @@ export class Autopilot implements Controls {
 
   /** Altitude hop in progress (dodging a volley by changing layer), held a moment so it doesn't flip. */
   private hopAlt = 0;
+  /** Sidestepping lately, and a rest from it once it's gone on too long. */
+  private sideT = 0;
+  private sideCool = 0;
   private hopHold = 0;
   /** Enemy positions last frame, to tell how they're moving. */
   private enemyLast = new Map<object, V3>();
@@ -725,6 +745,7 @@ export class Autopilot implements Controls {
     this.enemyLast = seen;
     this.hopHold -= this.dt;
     if (threats === 0) {
+      this.sideT = Math.max(0, this.sideT - this.dt * 2);
       if (this.hopHold > 0) this.altTarget = this.hopAlt;
       return steer;
     }
@@ -745,8 +766,13 @@ export class Autopilot implements Controls {
       const needT = Math.abs(to - v.alt) / (CFG.ship.maxClimbSpeed * 0.6) + 0.12;
       if (needT < soonest + 0.1) return steer;
     }
-    // No room or no time: sidestep too, still leaning on the course.
-    return Math.abs(push) > 0.2 ? steer * 0.35 + push : steer;
+    // No room or no time: sidestep too, still leaning on the course. But not for long: something keeping
+    // pace alongside keeps pushing the same way, and sidestepping it for good is flying in circles.
+    this.sideCool -= this.dt;
+    if (Math.abs(push) <= 0.2 || this.sideCool > 0) return steer;
+    this.sideT += this.dt;
+    if (this.sideT > SIDESTEP_MAX) { this.sideT = 0; this.sideCool = SIDESTEP_REST; }
+    return steer * 0.35 + push;
   }
 
   // ---------------------------------------------------------------- transit
