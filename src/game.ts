@@ -30,7 +30,7 @@ import { Announcer } from './vectortext';
 import { buildSlide, bump, radiusAt, wallDir, wallPoint, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
-import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, guardMaster, SPECS } from './structures';
+import { type Link, type Structure, StructureSystem, windowAxis, HOLE_R, guardMaster, SPECS } from './structures';
 import { createWorld } from './world';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, turn } from './sphere';
 
@@ -436,7 +436,7 @@ export class Game {
     }, { capture: true, passive: true });
     if (location.hash === '#kettle') this.debugFight(false);
     if (location.hash === '#core') this.debugFight(true);
-    this.hud.banner(this.current.name, 2.6, { color: `#${this.current.color.getHexString()}`, sub: 'open every route' });
+    this.headline(this.current.name, this.current.color);
   }
 
   /** Live view of the ship for enemies (getters so altitude is never stale). */
@@ -1320,7 +1320,7 @@ export class Game {
     this.blasts.flash(this.pos, hot, 20, 0.6);
     this.blasts.shell(this.pos, hot, 16, 0.8);
     this.addRumble(0.8);
-    this.hud.banner('Crucible', 2.6, { color: `#${F.chamber.color.getHexString()}`, sub: 'break the anchors' });
+    this.headline('Crucible', F.chamber.color);
     this.radio.say('Crucible. Break the anchors.');
     // The core answers: a flare at the centre.
     this.blasts.shell(F.chamber.center, hot, 30, 1.4, 0.3);
@@ -1492,7 +1492,7 @@ export class Game {
     this.blasts.ring(g, this.u, core.color, 60, 1.4);
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
     this.addShake(0.5);
-    this.hud.banner('Core', 2.6, { color: `#${F.core.color.getHexString()}`, sub: 'hit the vents' });
+    this.headline('Core', F.core.color);
     this.radio.say('Core. Hit the vents.');
   }
 
@@ -1739,9 +1739,7 @@ export class Game {
       s.link.open = true;
       this.buildBeacon();
       this.radar.setBody(this.current);
-      const beacons = this.bodies.find((o) => o.ring)?.ring?.beacons ?? [];
-      const n = beacons.filter((x) => x.link?.open).length;
-      this.hud.banner(`${s.link.to.name} open`, 2.4, { color: `#${s.link.to.color.getHexString()}`, sub: beacons.length ? `${n} of ${beacons.length} routes` : undefined });
+      this.headline(`${s.link.to.name} open`);
       this.radio.say(`${s.link.to.name} open.`);
     }
   }
@@ -1918,7 +1916,7 @@ export class Game {
     this.bombs = CFG.bomb.max;
     this.enterField(b, b.roster);
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
-    this.hud.banner(b.name, 2, { color: `#${b.color.getHexString()}` });
+    this.headline(b.name, b.color);
   }
 
   private debugJump(slide: boolean) {
@@ -2449,11 +2447,11 @@ export class Game {
     }
     if (tr.kind === 'hole') {
       // The punch-through already made the noise; just the name.
-      this.hud.banner(b.name, 2.4, { color: `#${b.color.getHexString()}`, sub: this.worldLine(b) });
+      this.headline(b.name, b.color);
       this.radio.say(b.name);
       return;
     }
-    this.hud.banner(b.name, 2.4, { color: `#${b.color.getHexString()}`, sub: this.worldLine(b) });
+    this.headline(b.name, b.color);
     this.radio.say(b.name);
     // Captured: the band rings out across the surface.
     const g = b.worldPos(this.u, 0.2, new THREE.Vector3());
@@ -2759,7 +2757,7 @@ export class Game {
     this.buildBeacon();
     this.radar.setBody(this.current);
     this.enterField(this.current, this.current.roster);
-    this.hud.banner(this.current.name, 2.4, { color: `#${this.current.color.getHexString()}`, sub: this.worldLine(this.current) });
+    this.headline(this.current.name, this.current.color);
     this.radio.say(this.current.name);
   }
 
@@ -2820,6 +2818,12 @@ export class Game {
     });
     this.shout(text);
     this.radio.say(line);
+  }
+
+  /** A big beat (a world reached, a route opened): its name in large letters over the sky. */
+  private headline(title: string, color?: THREE.Color) {
+    const c = color ?? (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color;
+    this.shouts.show(title, c, 1.5, 2.6);
   }
 
   /** News about you: wireframe letters up over the sky, in the colour of the world you're on. */
@@ -3340,22 +3344,6 @@ export class Game {
       keys: b.links.map((l) => ({ color: hex(l.to), open: l.open })),
       master: b.ring ? (!b.ring.master.alive ? 'down' : b.ring.armed ? 'armed' : 'sealed') : undefined,
     }));
-  }
-
-  /** What to do here, under the world's name on arrival. Nothing in a hollow or the last fight. */
-  private worldLine(b: Body): string | undefined {
-    if (b.inverted) return undefined;
-    const ring = b.ring;
-    if (ring) {
-      if (!ring.armed) return 'open every route to light the ring';
-      if (ring.master.alive) return ring.master.shield ? 'kill the guards, bomb the master key' : 'bomb the master key';
-      return undefined;
-    }
-    const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
-    if (!keys.length) return 'all routes open';
-    const k = keys.reduce((m, x) => (this.u.angleTo(x.u) < this.u.angleTo(m.u) ? x : m));
-    if (keyShielded(k)) return 'kill the guards, bomb the key';
-    return this.bombs > 0 ? 'bomb the key' : 'shoot a depot for bombs';
   }
 
   /** Something on this world still needs bombing. */

@@ -84,7 +84,7 @@ export function textMesh(text: string, size: number, color: THREE.ColorRepresent
   return { mesh, width };
 }
 
-interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number }
+interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number; size: number; life: number }
 
 /**
  * Announcements about you ("SPREAD PLUS ONE", "HULL DAMAGE"): wireframe letters held in front of the
@@ -98,20 +98,21 @@ export class Announcer {
   private static readonly UP = 0.47;
   private static readonly SIZE = 0.75;
   private static readonly LIFE = 1.7;
-  private static readonly LINE = 1.5;
 
   constructor(private scene: THREE.Scene) {}
 
-  show(text: string, color: THREE.Color) {
-    // The last word on a crowded screen: three at once is plenty.
-    while (this.list.length >= 3) this.drop(0);
+  /** `size`: letter height relative to the usual (a headline 1.5, a line under it 0.7); `life` in seconds. */
+  show(text: string, color: THREE.Color, size = 1, life = Announcer.LIFE) {
+    // The last word on a crowded screen: four lines at once is plenty.
+    while (this.list.length >= 4) this.drop(0);
     const c = color.clone().multiplyScalar(2.2);
-    const { mesh, width } = textMesh(text, Announcer.SIZE, c);
+    const h = Announcer.SIZE * size;
+    const { mesh, width } = textMesh(text, h, c);
     (mesh.material as THREE.LineBasicMaterial).opacity = 0;
     this.scene.add(mesh);
     // Older lines step up; the new one takes the bottom line.
     for (const s of this.list) s.slot++;
-    this.list.push({ mesh, width, age: 0, slot: 0 });
+    this.list.push({ mesh, width, age: 0, slot: 0, size: h, life });
   }
 
   /** Pin to the camera. `dt` is game time (they hold while paused); `visible` hides them (the pause map). */
@@ -120,18 +121,23 @@ export class Announcer {
     const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * D;
     const halfW = halfH * camera.aspect;
     camera.updateMatrixWorld();
+    // Lines stack up from the newest, each as tall as its letters need.
+    let y = halfH * Announcer.UP;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const s = this.list[i];
       s.age += dt;
-      if (s.age >= Announcer.LIFE) { this.drop(i); continue; }
-      const k = s.age / Announcer.LIFE;
+      if (s.age >= s.life) { this.drop(i); continue; }
+      const k = s.age / s.life;
       const fade = k < 0.07 ? k / 0.07 : 1 - THREE.MathUtils.smoothstep(k, 0.7, 1);
       (s.mesh.material as THREE.LineBasicMaterial).opacity = fade;
       s.mesh.visible = visible;
       // Narrow screens: shrink to fit.
       const fit = Math.min(1, (halfW * 1.8) / s.width);
       s.mesh.scale.setScalar(fit);
-      s.mesh.position.set(0, halfH * Announcer.UP + s.slot * Announcer.LINE * fit + k * 0.3, -D).applyMatrix4(camera.matrixWorld);
+      const line = s.size * 2 * fit;
+      y += line / 2;
+      s.mesh.position.set(0, y + k * 0.3, -D).applyMatrix4(camera.matrixWorld);
+      y += line / 2;
       s.mesh.quaternion.copy(camera.quaternion);
     }
   }
