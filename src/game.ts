@@ -149,12 +149,12 @@ function autoGoal(intent: string): string {
 
 // Pods sit on a ring round the ship: spread across the front half (one dead ahead, two at the
 // sides, more filling between), seek across the back (one dead astern, two at the rear quarters),
-// blast off the left beam and pierce off the right. `follow` is how fast they ease after their slots.
+// pierce over the ship and blast under it, each a V. `follow` is how fast they ease after their slots.
 /** Radio words: weapon names, and numbers for levels and bomb counts. */
 const MOD_NAME: Record<Mod, string> = { spread: 'Spread', seek: 'Seek', blast: 'Blast', pierce: 'Pierce' };
 const NUMBER = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
-const POD = { size: 0.4, front: 1.9, back: 1.7, side: 1.8, frontArc: 90, backArc: 45, sideArc: 22, follow: 5 };
+const POD = { size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, v: 1.5, vArc: 40, vBack: 0.4, follow: 5 };
 /** Bearings (degrees off the nose) for n pods spread evenly across ±arc, centred on `centre`. */
 function podBearings(n: number, centre: number, arc: number): number[] {
   if (n === 1) return [centre];
@@ -2880,7 +2880,7 @@ export class Game {
 
   /**
    * Pods: every level you carry flies with you as a small copy of its pickup, on a ring round the
-   * ship (spread in front, seek behind, blast and pierce at the sides), easing after its slot so it swings a little through turns. New ones
+   * ship (spread in front, seek behind, pierce above and blast below), easing after its slot so it swings a little through turns. New ones
    * fly out from the ship; one lost breaks up where it is.
    */
   private updatePods(dt: number) {
@@ -2906,10 +2906,11 @@ export class Game {
     }
     const right = tmp3.crossVectors(this.fwd, this.up).normalize();
     const k = damp(POD.follow, dt);
-    // Spread across the front, seek across the back, blast off the left side, pierce off the right.
+    // Spread across the front and seek across the back, round the ship; pierce over it and blast
+    // under it, each opening out in a V as levels stack (bearings there are round the nose: 0 straight up).
     const place: Record<Mod, [number, number, number]> = {
       spread: [0, POD.frontArc, POD.front], seek: [180, POD.backArc, POD.back],
-      blast: [-90, POD.sideArc, POD.side], pierce: [90, POD.sideArc, POD.side],
+      pierce: [0, POD.vArc, POD.v], blast: [180, POD.vArc, POD.v],
     };
     const slot = (kind: Mod) => podBearings(this.pods.filter((q) => q.kind === kind).length, place[kind][0], place[kind][1]);
     const bearings = { spread: slot('spread'), seek: slot('seek'), blast: slot('blast'), pierce: slot('pierce') } as Record<Mod, number[]>;
@@ -2919,7 +2920,8 @@ export class Game {
       const r = place[p.kind][2];
       // The slot, relative to the ship; the pod's offset eases after it (so it swings out through a
       // turn, and slides round when the formation changes), riding along with the ship at any speed.
-      tmp.set(0, 0, 0).addScaledVector(this.fwd, Math.cos(a) * r).addScaledVector(right, Math.sin(a) * r);
+      if (p.kind === 'pierce' || p.kind === 'blast') tmp.copy(this.fwd).multiplyScalar(-POD.vBack).addScaledVector(this.up, Math.cos(a) * r).addScaledVector(right, Math.sin(a) * r);
+      else tmp.set(0, 0, 0).addScaledVector(this.fwd, Math.cos(a) * r).addScaledVector(right, Math.sin(a) * r);
       p.off.lerp(tmp, k);
       p.pos.copy(this.pos).add(p.off);
       p.mesh.position.copy(p.pos);
