@@ -249,7 +249,6 @@ export class Game {
   private fovKick = 0;
   /** Set-piece beats scheduled in game time. */
   private beats: { t: number; fn: () => void }[] = [];
-  private seenRepairs = new WeakSet<object>();
   /** Crown's final gate, once the ring is cleared (on the pole, floating at the top of the band). */
   private finalGate: { axis: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite } | null = null;
   /** Counts down after flying through the final gate; the game starts over when it runs out. */
@@ -623,11 +622,6 @@ export class Game {
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
     for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k.kind, k.amount);
-    for (const p of this.pickups.list) {
-      if (p.kind !== 'hull' || this.seenRepairs.has(p)) continue;
-      this.seenRepairs.add(p);
-      if (this.hull < CFG.ship.hull) this.shout('REPAIR');
-    }
     this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
     this.particles.update(dt);
     this.blasts.eye.copy(this.camera.position);
@@ -1696,10 +1690,10 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
     if (key.kind === 'key') {
       const to = key.link ? `${key.link.to.name} ` : '';
-      this.shout(`${to}SHIELD DOWN · BOMB IT`);
+      this.shout(`${to}SHIELD DOWN`);
       this.radio.say(`${to}shield down.`);
     } else if (key.kind === 'master') {
-      this.shout('MASTER KEY EXPOSED · BOMB IT');
+      this.shout('MASTER KEY EXPOSED');
       this.radio.say('Master key exposed.');
     }
   }
