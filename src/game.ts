@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Body, CoreFight, Hole, SocketRing } from './body';
 import { Satellites } from './satellites';
 import { Routes } from './routes';
+import { TubeHazards } from './tubehazards';
 import { Strikes, type Strike } from './strikes';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
@@ -99,6 +100,8 @@ interface Transit {
   vy: number;
   /** On the slide's wall: angle round the tube, height off the wall, and their rates. */
   wall?: { th: number; h: number; vth: number; vh: number };
+  /** The slide's turrets and barriers. */
+  haz?: TubeHazards;
   rocks: Rock[];
   rings: Ring[];
   tunnels: WarpTunnel[];
@@ -1961,6 +1964,7 @@ export class Game {
   }
 
   private disposeTransit(tr: Transit) {
+    tr.haz?.dispose();
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
     for (const p of tr.pods ?? []) this.scene.remove(p.mesh);
@@ -2048,9 +2052,25 @@ export class Game {
     // Coils: score gates, a scatter of rocks, and a mod at the end of each.
     for (const [a, b] of sl.coils) {
       for (let d = a + 60; d < b - 40; d += 110) gate(d, 0);
-      // The wall is about three times the old corridor's girth round: three times the rocks.
-      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 3; i++) rock(d + Math.random() * 30, 0);
+      // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
+      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2; i++) rock(d + Math.random() * 30, 0);
       pod(b - 30, 0, mod());
+    }
+    // Hazards. Coils: turrets on the wall, thickening toward the end, and turning barrier rings.
+    const haz = new TubeHazards(this.scene, this.particles, sl);
+    tr.haz = haz;
+    const len = sl.rail.length;
+    for (const [a, b] of sl.coils) {
+      const k = a / len;
+      for (let d = a + 50; d < b - 30; d += THREE.MathUtils.lerp(150, 80, k)) {
+        haz.turret(d + Math.random() * 30, 0, anyTh());
+        if (Math.random() < k) haz.turret(d + Math.random() * 30, 0, anyTh());
+      }
+      for (let d = a + 160; d < b - 80; d += THREE.MathUtils.lerp(420, 260, k)) {
+        // Tall bands want threading; low ones can be hopped.
+        const tall = Math.random() < 0.5;
+        haz.barrier(d, 0, tall ? T.slideHMax + 2 : 4.5, THREE.MathUtils.lerp(80, 55, k), (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.lerp(0.3, 0.8, k));
+      }
     }
     // Forks: the rich side is crowded with rocks round its powerups; the clean side has gates.
     const rewards: PickupKind[][] = [[mod(), mod()], ['hull', 'bomb'], [mod(), 'hull']];
@@ -2060,6 +2080,9 @@ export class Game {
       pod(f.d0 + L * 0.42, f.rich, rewards[i][0]);
       pod(f.d0 + L * 0.62, f.rich, rewards[i][1]);
       for (const k of [0.3, 0.45, 0.6, 0.75]) gate(f.d0 + L * k, -f.rich);
+      // Neither side's free: a barrier across the rich one, turrets along the clean one.
+      haz.barrier(f.d0 + L * 0.52, f.rich, 4.5, 70, 0.5);
+      for (const k of [0.35, 0.55, 0.7]) haz.turret(f.d0 + L * k, -f.rich, anyTh());
     });
 
     this.transit = tr;
@@ -2179,6 +2202,7 @@ export class Game {
     }
 
     if (inp.fire) this.fireTransit(fr.tan, this.up, tmp3.crossVectors(fr.tan, this.up).normalize(), railSpeed);
+    if (tr.haz && tr.wall && tr.haz.update(dt, tr.dist, this.pos, tr.wall.th, tr.wall.h, fr.tan, railSpeed, tr.dist / len) && this.invuln <= 0) this.hurt();
     this.transitThings(tr, dt);
   }
 
@@ -2427,8 +2451,14 @@ export class Game {
           hit = true;
         }
       } else if (this.transit) {
+        const pts = this.transit.haz?.hitTest(p) ?? 0;
+        if (pts) {
+          if (pts > 0) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); this.audio.kill(0.45, 0, this.at(p)); }
+          this.splash(null, p, b.blast);
+          if (b.pierce > 0) b.pierce--; else hit = true;
+        }
         const rocks = this.transit.rocks;
-        for (let j = rocks.length - 1; j >= 0; j--) {
+        for (let j = rocks.length - 1; j >= 0 && !hit; j--) {
           if (b.pos.distanceTo(rocks[j].pos) < rocks[j].radius + 0.5) {
             this.score += 50;
             this.hud.callout('+50', rocks[j].pos, { small: true });
@@ -2823,6 +2853,7 @@ export class Game {
       }
     } else if (this.transit) {
       for (const r of this.transit.rocks) consider(r.pos);
+      for (const t of this.transit.haz?.targets() ?? []) consider(t);
     }
     return found;
   }
@@ -2834,6 +2865,8 @@ export class Game {
       this.field.splash(p, r, skip);
       this.structs.splash(body, p, r);
     } else if (this.transit) {
+      const pts = this.transit.haz?.splash(p, r) ?? 0;
+      if (pts) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); }
       const rocks = this.transit.rocks;
       for (let j = rocks.length - 1; j >= 0; j--) {
         if (rocks[j].pos.distanceTo(p) < r + rocks[j].radius) { this.score += 50; this.hud.callout('+50', rocks[j].pos, { small: true }); this.destroyRock(j); }
