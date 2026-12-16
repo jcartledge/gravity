@@ -92,14 +92,14 @@ export function createWorld() {
   const fight = buildFight(by.Kettle, bodies);
 
   // Mire is hollow. A hatch on the surface (see populate) seals a hole through the shell; under
-  // it, the inside face of the shell is a world of its own: wardens carrying powerups, and bombs to restock.
+  // it, the inside face of the shell is a world of its own: a swarm of enemies, a few carrying powerups, and bombs to restock.
   const mire = by.Mire;
   const hatch = mire.structures.find((s) => s.kind === 'hatch');
   if (!hatch) return { bodies, start, startU, fight };
   const hollow = new Body({ name: 'Hollow', center: mire.center, radius: 128, gravity: 1.1, color: 0xff7ae0, detail: 9,
     tier: 2, inverted: true,
-    roster: { count: 5, weights: { leech: 2, drone: 2, spinner: 1 } },
-    features: { pylonClusters: 3, turrets: 7, depots: 3, wardens: 6, bombSpots: 3 } });
+    roster: { count: 11, weights: { dasher: 3, leech: 3, lancer: 2, drone: 2, spinner: 2, splitter: 1 } },
+    features: { pylonClusters: 3, turrets: 7, depots: 3, prizes: 6, bombSpots: 3 } });
   mire.interior = hollow;
   hollow.shell = mire;
   // The way back out is right under the hatch, so you surface where you went in.

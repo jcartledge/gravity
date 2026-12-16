@@ -513,10 +513,10 @@ export interface Features {
   pylonClusters: number;
   turrets: number;
   depots: number;
-  /** Crystal caches (unused now: hollows have wardens). */
+  /** Crystal caches (unused now). */
   caches?: number;
-  /** Warden posts (hollows): flying crystals that each carry a powerup. */
-  wardens?: number;
+  /** Powerups a hollow's enemies carry between them (each carrier killed uses one up). */
+  prizes?: number;
   /** Bomb drops (hollows), restocked each time you come in. */
   bombSpots?: number;
   /** A sealed hatch down into the hollow, beside the first pylon cluster. */
@@ -656,7 +656,7 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     if (u) make('cache', u, SPECS.cache.height, body.color);
   }
 
-  // Wardens hold posts spread over the hollow like the old caches; bomb drops sit in clear ground.
+  // Bomb drops sit in clear ground, well apart.
   const spaced = (list: THREE.Vector3[], n: number, gap: number) => {
     for (let tries = 0; list.length < n && tries < n * 20; tries++) {
       const u = tryPlace(() => randUnit(r), 8);
@@ -664,7 +664,7 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
     }
     return list;
   };
-  body.wardens = spaced([], features.wardens ?? 0, 30).map((u) => ({ u, mod: null, alive: true, id: 0 }));
+  body.prizes = features.prizes ?? 0;
   body.bombSpots = spaced([], features.bombSpots ?? 0, 40);
 
   body.structures = out;

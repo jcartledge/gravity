@@ -12,7 +12,7 @@ import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } fr
 // player's altitude *at the moment of firing* and stay there. Patterns read as 2D on your layer,
 // and changing altitude after a volley is a legitimate dodge.
 
-export type KindName = 'warden' | 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3';
+export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3';
 
 export interface PlayerView {
   u: THREE.Vector3;
@@ -56,8 +56,6 @@ interface Enemy {
   base: THREE.Color;
   /** The weapon this one will drop, rolled at spawn; the pickup rides overhead until then. */
   carry: Mod | null;
-  /** A warden's post: it drifts round this spot on the surface and never strays far. */
-  home?: THREE.Vector3;
   /** Rolled at spawn: while you're hurt, this carrier holds a repair instead of its weapon. */
   repair: boolean;
   /** What its badge shows right now (and what it will drop). */
@@ -103,49 +101,6 @@ const leadU = new THREE.Vector3();
 // ------------------------------------------------------------------ kinds
 
 export const KINDS: Record<KindName, Kind> = {
-  /**
-   * A hollow's warden: a crystal that guards its post, and goes for you when you come near: it leaves the
-   * post to chase (never further than its leash, then it turns back) and fires quick aimed bursts. Each
-   * carries a powerup (set when it's placed, not from the roster).
-   */
-  warden: {
-    name: 'warden', color: 0xe8f4ff, hp: 5, score: 300, radius: 2.0, tumble: true, cost: 0,
-    geo: () => new THREE.OctahedronGeometry(1.1, 0).scale(1, 1.5, 1),
-    init(e) { e.phase = 'hold'; e.t = 0.6 + Math.random() * 1.2; e.spin = Math.random() < 0.5 ? 1 : -1; },
-    update(e, F, dt) {
-      const home = e.home!;
-      const toHome = tangentToward(e.u, home, v2);
-      const away = F.arcTo(e, home);
-      const d = F.arc(e);
-      const aim = F.aim(e, v1);
-      if (d < 70 && away < 50) {
-        // You're close: after you, fast, holding off a little so it isn't just a ram.
-        if (d > 10) F.steer(e, aim, 2.6, dt);
-        else F.steer(e, v1.crossVectors(e.u, aim).multiplyScalar(e.spin), 2.6, dt);
-        F.move(e, 22, dt);
-      } else if (away > 9) {
-        F.steer(e, toHome, 2, dt);
-        F.move(e, away > 50 ? 18 : 8, dt);
-      } else {
-        F.steer(e, v1.crossVectors(e.u, toHome).multiplyScalar(e.spin), 1, dt);
-        F.move(e, 5, dt);
-      }
-      const near = d < 80;
-      if (e.phase === 'hold') {
-        e.t -= dt;
-        e.tele = e.t < 0.4 && near && F.canFire;
-        if (e.t <= 0 && near && F.canFire) { e.phase = 'fire'; e.n = 5; e.cd = 0; e.tele = false; }
-      } else {
-        e.cd -= dt;
-        if (e.cd <= 0) {
-          F.fire(e, F.leadAim(e, 28, v1), { speed: 28 });
-          e.cd = 0.14;
-          if (--e.n <= 0) { e.phase = 'hold'; e.t = 1.3 + Math.random() * 0.8; }
-        }
-      }
-    },
-  },
-
   /** Slow homer. Occasional single aimed shot. */
   drone: {
     name: 'drone', color: 0xff3cc8, hp: 1, score: 100, radius: 1.6, tumble: true,
@@ -548,7 +503,11 @@ export class EnemyField {
     return true;
   }
 
-  enter(body: Body, roster: Roster, player: PlayerView) {
+  /** Powerups this field still holds (a hollow's stock): it keeps that many of its enemies carrying. */
+  prizes = 0;
+
+  enter(body: Body, roster: Roster, player: PlayerView, prizes = 0) {
+    this.prizes = prizes;
     this.slots = CFG.enemies.shooters + body.tier;
     this.shooters.clear();
     this.body = body;
@@ -734,18 +693,6 @@ export class EnemyField {
     return Math.acos(THREE.MathUtils.clamp(e.u.dot(u), -1, 1)) * this.body!.orbit(e.alt);
   }
 
-  /** Place a hollow's warden at its post, carrying `mod`. Returns its id. */
-  spawnWarden(u: THREE.Vector3, mod: Mod) {
-    const body = this.body!;
-    const f = tangentToward(u, randomUnit(v1), new THREE.Vector3());
-    this.spawnAt(KINDS.warden, u.clone(), f, (body.altMin + body.altMax) * 0.5);
-    const e = this.enemies[this.enemies.length - 1];
-    e.home = u.clone();
-    e.carry = mod;
-    e.repair = Math.random() < CFG.power.hullChance;
-    return e.id;
-  }
-
   inRange(e: Enemy) {
     return this.canFire && this.arc(e) < CFG.enemies.fireRange;
   }
@@ -911,7 +858,9 @@ export class EnemyField {
     this.scene.add(mesh);
     // Carriers roll for their drop now, so the ones that will pay out can show it.
     const m = CARRIES[kind.name];
-    const carry = m && Math.random() < (CFG.power.drop[kind.name] ?? 0) ? m : null;
+    // A field with prizes (a hollow) keeps that many carriers about: any kind that can carry, while short.
+    const short = this.prizes > this.enemies.filter((x) => x.carry).length;
+    const carry = m && (short || Math.random() < (CFG.power.drop[kind.name] ?? 0)) ? m : null;
     const repair = !!carry && Math.random() < CFG.power.hullChance;
     const shown: PickupKind | null = carry && (repair && this.player.hurt ? 'hull' : carry);
     const badge = shown ? pickupToken(shown) : null;

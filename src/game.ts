@@ -152,7 +152,7 @@ function autoGoal(intent: string): string {
   if (intent === 'bombing master key') return 'master key';
   if (intent === 'final gate') return 'final gate';
   if (intent === 'raiding depot') return 'depot';
-  if (intent === 'hunting warden') return 'wardens';
+  if (intent === 'hunting carrier') return 'powerups';
   if (intent === 'waiting on bombs') return 'bombs';
   return '';
 }
@@ -334,8 +334,8 @@ export class Game {
       hurt: () => this.hurt(),
       killed: (kind, at, carry) => {
         this.drop(kind, at, carry);
-        // A warden down stays down: its post is empty for good.
-        if (kind === 'warden') for (const w of this.current.wardens) if (w.alive && !this.field.enemies.some((e) => e.id === w.id)) w.alive = false;
+        // A hollow's powerups are a stock: each carrier killed uses one up for good.
+        if (carry && this.current.prizes > 0) this.field.prizes = --this.current.prizes;
         const now = performance.now();
         this.combo = now - this.comboAt < 700 ? this.combo + 1 : 0;
         this.comboAt = now;
@@ -811,7 +811,7 @@ export class Game {
 
   /**
    * Horizon pointers to goal-level targets on this world: keys, open gates, holes, Crown's master
-   * key and final gate, Kettle's anchors and vents, a hollow's wardens, bombs and the way out, a bomb supply.
+   * key and final gate, Kettle's anchors and vents, a hollow's powerup carriers, bombs and the way out, a bomb supply.
    * No enemies, depots or repairs. A hidden hatch only gets a small one once you're near it.
    */
   private updatePointers() {
@@ -826,14 +826,14 @@ export class Game {
     const ring = b.ring;
     const sup = this.pickups.list.find((p) => p.kind === 'bomb');
     const keys = b.links.filter((l) => !l.open && l.key?.alive).map((l) => l.key!);
-    const wardens = this.field.enemies.filter((e) => e.kind.name === 'warden');
+    const carriers = this.field.enemies.filter((e) => e.shown);
     const gates = b.links.filter((l) => l.open).map((l) => ({ l, u: windowAxis(b, l.to, new THREE.Vector3()) }));
 
     if (F && (b === F.chamber || b === F.core)) {
       const live = (b === F.chamber ? F.anchors : F.vents).filter((s) => s.alive);
       for (const s of live) marks.push({ u: s.u, color: s.base, label: s.kind });
     } else if (b.inverted) {
-      for (const w of wardens) marks.push({ u: w.u, color: w.shown ? new THREE.Color(PICKUP_INFO[w.shown].color) : w.base, label: 'warden' });
+      for (const w of carriers) marks.push({ u: w.u, color: new THREE.Color(PICKUP_INFO[w.shown!].color), label: w.shown! });
       for (const p of this.pickups.list) if (p.kind === 'bomb' && p.body === b) marks.push({ u: p.u, color: '#ffe066', label: 'bombs', minor: true });
       const exit = b.holes.find((h) => h.open);
       if (exit) marks.push({ u: exit.u, color: exit.to.color, label: `↑ ${exit.to.name}` });
@@ -1971,14 +1971,9 @@ export class Game {
     }
   }
 
-  /** Start a world's enemies; a hollow's wardens take their posts and its bomb drops are laid out. */
+  /** Start a world's enemies (a hollow's carrying what's left of its powerups); a hollow's bomb drops are laid out. */
   private enterField(b: Body, roster: Body['roster']) {
-    this.field.enter(b, roster, this.playerView);
-    for (const w of b.wardens) {
-      if (!w.alive) continue;
-      w.mod ??= MODS[Math.floor(Math.random() * MODS.length)];
-      w.id = this.field.spawnWarden(w.u, w.mod as Mod);
-    }
+    this.field.enter(b, roster, this.playerView, b.prizes);
     // Bomb drops: restocked every time you come in.
     for (const u of b.bombSpots) this.pickups.spawn(b, b.worldPos(u, (b.altMin + b.altMax) * 0.5, new THREE.Vector3()), 'bomb', true, HOLLOW_BOMBS);
   }

@@ -77,7 +77,7 @@ const STALL = 120;
 const CARRIER_RANGE = 70;
 /** It only goes hunting with fewer powerups than this. */
 const HUNT_BELOW = 2;
-/** How long it hunts a hollow's wardens before heading back out. */
+/** How long it fights in a hollow (after its powerups) before heading back out. */
 const HOLLOW_TIME = 45;
 /** Chasing one carrier or pickup longer than this means circling it: give it up for a while. */
 const CHASE_GIVE_UP = 4;
@@ -204,8 +204,8 @@ export class Autopilot implements Controls {
     const hollow = b.inverted ? undefined : b.holes.find((h) => !h.to.visited);
     // Crown's master key, once its dome is down.
     const ringTarget = b.ring?.armed && b.ring.master.alive && !b.ring.master.shield ? b.ring.master : null;
-    // In a hollow: its wardens, each with a powerup (nearest first).
-    const warden = b.inverted ? this.nearest(v, v.enemies.filter((e) => e.kind.name === 'warden'), Infinity) : null;
+    // In a hollow: whatever's carrying its powerups (nearest first).
+    const prize = b.inverted ? this.nearest(v, v.enemies.filter((e) => e.carry), Infinity) : null;
     // Inside Kettle: the anchors on the chamber wall, then the vents on the core.
     const fort = this.nearestOf(v, 'anchor') ?? this.nearestOf(v, 'vent');
     if (fort) {
@@ -216,18 +216,18 @@ export class Autopilot implements Controls {
       b.locate(v.bombImpact, ground);
       this.bomb = v.bombs > 0 && ground.angleTo(fort.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = `attacking ${fort.kind}`;
-    } else if (exit && (!warden || this.time > HOLLOW_TIME)) {
-      // In a hollow with the wardens down (or time's up): back to the hole, skimming the floor to drop in.
+    } else if (exit && (!prize || this.time > HOLLOW_TIME)) {
+      // In a hollow with its powerups taken (or time's up): back to the hole, skimming the floor to drop in.
       steer = this.steerToward(v, this.dirTo(v, exit.u));
       target = exit.u;
       if (v.u.angleTo(exit.u) * b.radius < 35) this.altTarget = b.altMin;
       this.intent = `out → ${exit.to.name}`;
-    } else if (warden) {
-      b.locate(warden.pos, n);
+    } else if (prize) {
+      b.locate(prize.pos, n);
       steer = this.attack(v, n);
       target = n;
-      this.altTarget = THREE.MathUtils.clamp(warden.alt, b.altMin + 0.6, b.altMax - 0.5);
-      this.intent = 'hunting warden';
+      this.altTarget = THREE.MathUtils.clamp(prize.alt, b.altMin + 0.6, b.altMax - 0.5);
+      this.intent = 'hunting carrier';
     } else if (b.ring?.cleared) {
       // Crown's ring is down: up into the final gate on the pole.
       steer = this.steerToward(v, this.dirTo(v, b.ring.axis));
