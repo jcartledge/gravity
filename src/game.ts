@@ -626,7 +626,7 @@ export class Game {
     for (const p of this.pickups.list) {
       if (p.kind !== 'hull' || this.seenRepairs.has(p)) continue;
       this.seenRepairs.add(p);
-      if (this.hull < CFG.ship.hull) this.hud.callout('REPAIR', p.body.worldPos(p.u, p.alt, new THREE.Vector3()), { icon: 'hull', color: '#ffffff' });
+      if (this.hull < CFG.ship.hull) this.shout('REPAIR');
     }
     this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
     this.particles.update(dt);
@@ -811,7 +811,7 @@ export class Game {
     this.pickups.spawn(b, at, 'bomb', true);
     this.blasts.ring(b.worldPos(u, 0.2, new THREE.Vector3()), u, 0xffe066, 14, 0.8);
     this.particles.burst(at, COL.bomb, 60, 12);
-    this.hud.callout('SUPPLY', at, { icon: 'bomb', color: '#ffe066' });
+    this.shout('SUPPLY');
   }
   private supplyAmount = 0;
 
@@ -1151,13 +1151,13 @@ export class Game {
     const crown = this.current;
     if (!crown.ring) return;
     const step = SPECS.master.hp - m.hp;
-    this.hud.callout(`MASTER KEY ${step}/${SPECS.master.hp}`, crown.worldPos(m.u, m.height, new THREE.Vector3()), { icon: 'key', color: '#fff0c8' });
+    this.shout(`MASTER KEY ${step}/${SPECS.master.hp}`);
     this.addRumble(0.6);
     this.beats.push({ t: 1.6, fn: () => {
       if (!m.alive || m.shield || crown !== this.current) return;
       const now = SPECS.master.hp - m.hp;
       this.raiseMasterGuard(crown, m, Game.MASTER_GUARDS[Math.min(now, Game.MASTER_GUARDS.length - 1)]);
-      this.hud.callout('SHIELD BACK UP', crown.worldPos(m.u, m.height, new THREE.Vector3()), { icon: 'shield', color: '#ff8aa0' });
+      this.shout('SHIELD BACK UP');
       this.radio.say('Master key shielded.');
       this.audio.swell(110, 1.2);
     } });
@@ -1413,7 +1413,7 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     const left = F.anchors.filter((a) => a.alive).length;
     if (left > 0) {
-      this.hud.callout(`${F.anchors.length - left}/${F.anchors.length}`, g, { color: `#${c.getHexString()}` });
+      this.shout(`ANCHOR ${F.anchors.length - left}/${F.anchors.length}`);
       return;
     }
     // Last one: the shield goes, and the core starts to swell.
@@ -1511,7 +1511,7 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.5);
     const left = F.vents.filter((v) => v.alive).length;
     if (left > 0) {
-      this.hud.callout(`${F.vents.length - left}/${F.vents.length}`, g, { color: `#${c.getHexString()}` });
+      this.shout(`VENT ${F.vents.length - left}/${F.vents.length}`);
       return;
     }
     // The last vent: the core comes apart under you, then the stage is clear.
@@ -1696,10 +1696,10 @@ export class Game {
     this.bloomBoost = Math.max(this.bloomBoost, 0.3);
     if (key.kind === 'key') {
       const to = key.link ? `${key.link.to.name} ` : '';
-      this.hud.callout(`${to.toUpperCase()}SHIELD DOWN · bomb it`, at, { icon: 'shield', color: `#${c.getHexString()}` });
+      this.shout(`${to}SHIELD DOWN · BOMB IT`);
       this.radio.say(`${to}shield down.`);
     } else if (key.kind === 'master') {
-      this.hud.callout('MASTER KEY EXPOSED · bomb it', at, { icon: 'shield', color: '#fff0c8' });
+      this.shout('MASTER KEY EXPOSED · BOMB IT');
       this.radio.say('Master key exposed.');
     }
   }
@@ -1718,7 +1718,7 @@ export class Game {
     if (s.kind === 'depot') {
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + CFG.bomb.perDepot);
-      this.bombsGained(this.bombs - before, tmp.copy(at).addScaledVector(this.up, 2).clone(), false);
+      this.bombsGained(this.bombs - before);
     }
     if (s.kind === 'hatch') {
       const hole = this.current.holes.find((h) => h.hatch === s);
@@ -2589,7 +2589,7 @@ export class Game {
       this.blasts.shell(this.pos, c, 4, 0.3);
       this.hud.hit(`#${c.getHexString()}`, 0.45);
       this.addShake(0.6);
-      this.announce(`${MOD_NAME[lost]} lost.`, this.pos, { mod: lost, color: `#${c.getHexString()}`, follow: true });
+      this.announce(`${MOD_NAME[lost]} lost.`);
       this.audio.hurt(false);
       // That was the last cover over a critical hull: say so, once the loss has been called.
       if (this.hull === 1 && !this.loadout.stack.length) {
@@ -2790,7 +2790,7 @@ export class Game {
       const n = amount ?? Math.max(1, this.supplyAmount);
       const before = this.bombs;
       this.bombs = Math.min(CFG.bomb.max, this.bombs + n);
-      this.bombsGained(this.bombs - before, this.pos, true);
+      this.bombsGained(this.bombs - before);
       return;
     }
     if (kind === 'hull') {
@@ -2802,20 +2802,23 @@ export class Game {
       return;
     }
     this.loadout.add(kind);
-    this.announce(`${MOD_NAME[kind]} plus one.`, this.pos, { mod: kind, color: `#${new THREE.Color(PICKUP_INFO[kind].color).getHexString()}`, follow: true });
+    this.announce(`${MOD_NAME[kind]} plus one.`);
   }
 
-  /** "Bombs plus two.", on screen at `at` and over the radio. */
-  private bombsGained(n: number, at: THREE.Vector3, follow: boolean) {
+  /** "Bombs plus two." over the radio, BOMBS +2 on screen. */
+  private bombsGained(n: number) {
     if (n <= 0) return;
-    this.announce(`Bombs plus ${NUMBER[n] ?? n}.`, at, { icon: 'bomb', color: '#ffe066', follow });
+    this.announce(`Bombs plus ${NUMBER[n] ?? n}.`);
   }
 
-  /** One line, said and shown the same: "Spread plus one." over the radio is SPREAD PLUS ONE on screen. */
-  private announce(line: string, at: THREE.Vector3, opts: Parameters<Hud['callout']>[2]) {
-    const text = line.replace(/\.$/, '').toUpperCase();
-    if (opts?.follow) this.shout(text);
-    else this.hud.callout(text, at, opts);
+  /** One line, said and shown: "Spread plus one." over the radio is SPREAD +1 up over the sky. */
+  private announce(line: string) {
+    // On screen, counts are figures: "Spread plus one." is said, SPREAD +1 is shown.
+    const text = line.replace(/\.$/, '').replace(/ plus (\w+)/i, (_, w: string) => {
+      const n = NUMBER.indexOf(w.toLowerCase());
+      return ` +${n >= 0 ? n : w}`;
+    });
+    this.shout(text);
     this.radio.say(line);
   }
 
