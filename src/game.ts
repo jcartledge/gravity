@@ -1971,7 +1971,7 @@ export class Game {
   }
 
   /**
-   * Through Crown's final gate: the slide home. A long chute back to Kettle by way of Vane and Halo,
+   * Through Crown's final gate: the slide home. A long chute back to Kettle by way of Vane, Halo and Mire,
    * coiling and forking; the rich branch of each fork has powerups in among the rocks.
    */
   private startSlide() {
@@ -1992,7 +1992,7 @@ export class Game {
     this.addRumble(1);
     this.bloomBoost = 0.7;
 
-    const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo')], into);
+    const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo'), by('Mire')], into);
     const T = CFG.transfer;
     const tr: Transit = { kind: 'slide', rail: sl.rail, from: crown, target: into, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed,
       endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [], events: [],
@@ -2212,18 +2212,12 @@ export class Game {
       br.tube.fade(br.k);
     }
     const n = wallDir(fr, w.th, tmp);
-    this.tubeCentre.copy(fr.pos).addScaledVector(right, lane);
-    this.tubeUp.copy(fr.up);
-    this.pos.copy(this.tubeCentre).addScaledVector(n, Math.max(0, R - w.h));
+    this.pos.copy(fr.pos).addScaledVector(right, lane).addScaledVector(n, Math.max(0, R - w.h));
     this.fwd.copy(fr.tan);
     // Near the necks the wall closes in on the line: ease "up" from the wall's to the rail's.
     const wallK = THREE.MathUtils.smoothstep(R, 4, 12);
     this.up.copy(fr.up).lerp(n.negate(), wallK).normalize();
   }
-
-  /** The slide's centre line where you are, and the tube's fixed "up" for the camera. */
-  private tubeCentre = new THREE.Vector3();
-  private tubeUp = new THREE.Vector3(0, 1, 0);
 
   /** Star-Fox-style strafing inside a circular corridor around the rail (warps). */
   private strafeRide(tr: Transit, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number, inK: number, outK: number) {
@@ -2992,7 +2986,7 @@ export class Game {
     const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
     // Looking down, the screen's up is the way you're heading.
     if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
-    this.tubeView(look);
+    this.tubeLean(look);
     this.outOfBody(look);
     const sw = this.sysWeight();
     this.systemView(look, sw);
@@ -3007,25 +3001,19 @@ export class Game {
   }
 
   /**
-   * On the slide, the camera sits back on the tube's centre line with the tube's own steady up, looking
-   * down it; the ship runs round the rim (Tempest-style) instead of the world turning round the ship.
-   * It eases in as the tube opens out of its neck and back out as it closes on arrival.
+   * On the slide, the follow camera lags your sweep round the tube: steering swings it the other way,
+   * so the ship slides off centre toward where it's going and the motion reads.
    */
-  private tubeView(look: THREE.Vector3) {
-    const tr = this.transit;
-    if (!tr?.wall || !tr.slide) return;
-    const R = radiusAt(tr.slide, tr.dist);
-    const k = THREE.MathUtils.smoothstep(R, 6, 22);
-    if (k <= 0) return;
-    const fwd = this.fwd;
-    // A little toward the ship, so it isn't lost at the edge of the view.
-    const off = tmp.subVectors(this.pos, this.tubeCentre);
-    const cam = tmp3.copy(this.tubeCentre).addScaledVector(fwd, -22).addScaledVector(off, 0.62);
-    const at = tmpA.copy(this.tubeCentre).addScaledVector(fwd, 40).addScaledVector(off, 0.4);
-    this.camera.position.lerp(cam, k);
-    look.lerp(at, k);
-    this.camera.up.lerp(this.tubeUp, k).normalize();
+  private tubeLean(look: THREE.Vector3) {
+    const w = this.transit?.wall;
+    if (!w || !this.transit?.slide) return;
+    const k = THREE.MathUtils.smoothstep(radiusAt(this.transit.slide, this.transit.dist), 6, 22);
+    const right = tmp.crossVectors(this.fwd, this.up).normalize();
+    const s = -(w.vth / CFG.transfer.slideWallSpeed) * Game.TUBE_LEAN * k;
+    this.camera.position.addScaledVector(right, s);
+    look.addScaledVector(right, s * 0.6);
   }
+  private static readonly TUBE_LEAN = 3.2;
 
   /**
    * Blend the camera (already posed) out to the system view: high above the middle of the worlds, looking

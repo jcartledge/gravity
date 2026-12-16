@@ -7,7 +7,7 @@ import { WarpTunnel } from './warptunnel';
 
 /**
  * The slide: Crown's final gate throws you down a long, needlessly twisty chute back to Kettle (and into it),
- * swinging round Vane and Halo on the way. Coiling stretches corkscrew round the line; between them
+ * swinging wide round Vane, Halo and Mire on the way. Coiling stretches corkscrew round the line; between them
  * the chute forks in two and rejoins, and the side you're strafed to as it splits is the one you take.
  * One branch of each fork is rich (powerups, rocks), the other clean (score gates).
  */
@@ -113,7 +113,7 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   const outR = crown.radius * 2.15 + 60;
   pts.push(crown.center.clone().addScaledVector(axis, crown.radius + 260));
   around(crown, pts[pts.length - 1], via[0].center, outR, [0.25, 0.55, 0.85], 0);
-  for (const b of via) around(b, pts[pts.length - 1], via[via.indexOf(b) + 1]?.center ?? kettle.center, b.radius + 90, [0.15, 0.5, 0.85]);
+  for (const b of via) around(b, pts[pts.length - 1], via[via.indexOf(b) + 1]?.center ?? kettle.center, b.radius + 220, [0.1, 0.35, 0.65, 0.9], 2.4);
   // Arrival: dive at Kettle's near side and punch through the shell, levelling out on the chamber wall inside.
   const near = pts[pts.length - 1].clone().sub(kettle.center).normalize();
   const side = tangentToward(near, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
@@ -179,7 +179,10 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // Tubes: the trunk between the forks, and both branches of each.
   // Wide and dim: from inside, the wall is the floor, and it has to sit back like a planet's surface does.
   // A nearly solid dark wall, so inside reads as inside; lines fade with distance for depth.
-  const tube = { radius: R, sides: 24, hoops: 4, near: [-12, 6] as [number, number], shade: 0.97, lines: 0.3, skin: 0.02, far: [60, 330] as [number, number] };
+  // Lines run right round under and behind the ship (the follow camera sits a little back), blaze
+  // close by and fade into the distance.
+  const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], shade: 0.97, lines: 0.32, skin: 0.02,
+    far: [40, 300] as [number, number], nearBoost: [2.2, 90] as [number, number] };
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const tunnels: WarpTunnel[] = [];
   const branches: Slide['branches'] = [];
