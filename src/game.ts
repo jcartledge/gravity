@@ -2204,13 +2204,26 @@ export class Game {
       if (!f.side && off > 4) f.side = Math.cos(w.th) >= 0 ? 1 : -1;
       if (f.side) lane = f.side * off;
     }
+    // The branch you didn't take fades away, so the one you're in reads as the tube.
+    for (const br of sl.branches) {
+      const want = br.fork.side && br.fork.side !== br.side ? 0 : 1;
+      if (br.k === want) continue;
+      br.k = want ? 1 : Math.max(0, br.k - dt * 2.5);
+      br.tube.fade(br.k);
+    }
     const n = wallDir(fr, w.th, tmp);
-    this.pos.copy(fr.pos).addScaledVector(right, lane).addScaledVector(n, Math.max(0, R - w.h));
+    this.tubeCentre.copy(fr.pos).addScaledVector(right, lane);
+    this.tubeUp.copy(fr.up);
+    this.pos.copy(this.tubeCentre).addScaledVector(n, Math.max(0, R - w.h));
     this.fwd.copy(fr.tan);
     // Near the necks the wall closes in on the line: ease "up" from the wall's to the rail's.
     const wallK = THREE.MathUtils.smoothstep(R, 4, 12);
     this.up.copy(fr.up).lerp(n.negate(), wallK).normalize();
   }
+
+  /** The slide's centre line where you are, and the tube's fixed "up" for the camera. */
+  private tubeCentre = new THREE.Vector3();
+  private tubeUp = new THREE.Vector3(0, 1, 0);
 
   /** Star-Fox-style strafing inside a circular corridor around the rail (warps). */
   private strafeRide(tr: Transit, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number, inK: number, outK: number) {
@@ -2979,6 +2992,7 @@ export class Game {
     const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
     // Looking down, the screen's up is the way you're heading.
     if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
+    this.tubeView(look);
     this.outOfBody(look);
     const sw = this.sysWeight();
     this.systemView(look, sw);
@@ -2990,6 +3004,27 @@ export class Game {
     this.fovBase += (fov - this.fovBase) * damp(3, dt);
     this.camera.fov = lerp(this.fovBase, Game.SYS_FOV, sw);
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * On the slide, the camera sits back on the tube's centre line with the tube's own steady up, looking
+   * down it; the ship runs round the rim (Tempest-style) instead of the world turning round the ship.
+   * It eases in as the tube opens out of its neck and back out as it closes on arrival.
+   */
+  private tubeView(look: THREE.Vector3) {
+    const tr = this.transit;
+    if (!tr?.wall || !tr.slide) return;
+    const R = radiusAt(tr.slide, tr.dist);
+    const k = THREE.MathUtils.smoothstep(R, 6, 22);
+    if (k <= 0) return;
+    const fwd = this.fwd;
+    // A little toward the ship, so it isn't lost at the edge of the view.
+    const off = tmp.subVectors(this.pos, this.tubeCentre);
+    const cam = tmp3.copy(this.tubeCentre).addScaledVector(fwd, -22).addScaledVector(off, 0.62);
+    const at = tmpA.copy(this.tubeCentre).addScaledVector(fwd, 40).addScaledVector(off, 0.4);
+    this.camera.position.lerp(cam, k);
+    look.lerp(at, k);
+    this.camera.up.lerp(this.tubeUp, k).normalize();
   }
 
   /**

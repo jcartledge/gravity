@@ -29,6 +29,8 @@ export interface Slide {
   radius: number;
   forks: Fork[];
   tunnels: WarpTunnel[];
+  /** Each fork's two branch tubes, by side (+1 right, -1 left). */
+  branches: { fork: Fork; side: number; tube: WarpTunnel; k: number }[];
   /** Stretches (master distance) that coil: good for gates and rocks. */
   coils: [number, number][];
   /** Where it comes out, on the chamber wall inside Kettle. */
@@ -83,13 +85,14 @@ type Section = { kind: 'calm' | 'coil' | 'fork'; to: number; amp?: number; perio
 
 const PLAN: Section[] = [
   { kind: 'calm', to: 0.07 },
-  { kind: 'coil', to: 0.21, amp: 30, period: 260 },
+  // Gentle corkscrews: the tube is wide, and tight coils make it hard to tell which way is which.
+  { kind: 'coil', to: 0.21, amp: 14, period: 420 },
   { kind: 'fork', to: 0.31 },
-  { kind: 'coil', to: 0.46, amp: 44, period: 210 },
+  { kind: 'coil', to: 0.46, amp: 20, period: 380 },
   { kind: 'fork', to: 0.56 },
-  { kind: 'coil', to: 0.71, amp: 26, period: 150 },
+  { kind: 'coil', to: 0.71, amp: 12, period: 320 },
   { kind: 'fork', to: 0.81 },
-  { kind: 'coil', to: 0.9, amp: 18, period: 190 },
+  { kind: 'coil', to: 0.9, amp: 10, period: 360 },
   { kind: 'calm', to: 1 },
 ];
 
@@ -175,18 +178,22 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
 
   // Tubes: the trunk between the forks, and both branches of each.
   // Wide and dim: from inside, the wall is the floor, and it has to sit back like a planet's surface does.
-  const tube = { radius: R, sides: 24, hoops: 4, near: [-12, 6] as [number, number], shade: 0.85, lines: 0.3, skin: 0.02 };
+  // A nearly solid dark wall, so inside reads as inside; lines fade with distance for depth.
+  const tube = { radius: R, sides: 24, hoops: 4, near: [-12, 6] as [number, number], shade: 0.97, lines: 0.3, skin: 0.02, far: [60, 330] as [number, number] };
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const tunnels: WarpTunnel[] = [];
+  const branches: Slide['branches'] = [];
   let d = 0;
   for (const f of forks) {
     tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, f.d0 + 20], fade: [25, 1] }));
     for (const s of [1, -1]) {
       const c = s === f.rich ? new THREE.Color(0xffc040) : kettle.color;
-      tunnels.push(new WarpTunnel(rail, c, { ...tube, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] }));
+      const t = new WarpTunnel(rail, c, { ...tube, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] });
+      tunnels.push(t);
+      branches.push({ fork: f, side: s, tube: t, k: 1 });
     }
     d = f.d1 - 20;
   }
   tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, rail.length], fade: [1, 60] }));
-  return { rail, radius: R, forks, tunnels, coils, arrivalU };
+  return { rail, radius: R, forks, tunnels, branches, coils, arrivalU };
 }

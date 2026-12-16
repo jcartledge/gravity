@@ -27,12 +27,13 @@ const frag = /* glsl */ `
   uniform float uSpeed;
   uniform vec2 uFade;
   uniform vec2 uNear;
+  uniform vec2 uFar;
   varying float vDist;
   void main() {
     float rel = vDist - uShip;
     // Hidden just around and behind the ship, full a little way ahead, thinning into the distance.
     float near = smoothstep(uNear.x, uNear.y, rel);
-    float far = 1.0 - smoothstep(260.0, 520.0, rel);
+    float far = 1.0 - smoothstep(uFar.x, uFar.y, rel);
     // Pulses travelling toward the destination.
     float p = fract((vDist - uTime * uSpeed) / uGap);
     float pulse = 0.45 + 0.9 * pow(1.0 - p, 6.0);
@@ -55,7 +56,9 @@ export class WarpTunnel {
     /** Sides round the tube, and where (distance ahead of the ship) the glow fades in: [hidden, full]. */
     sides?: number; near?: [number, number];
     /** Brightness of the lines and the faint skin. */
-    lines?: number; skin?: number; }) {
+    lines?: number; skin?: number;
+    /** Distance ahead over which the glow fades out (depth). */
+    far?: [number, number]; }) {
     const len = rail.length;
     const fr = newFrame();
     const right = new THREE.Vector3();
@@ -97,6 +100,7 @@ export class WarpTunnel {
           uSpeed: { value: opts.speed ?? 160 },
           uFade: { value: new THREE.Vector2(...(opts.fade ?? [25, 60])) },
           // The dark wall carries on right round the ship (it can't hide anything bright); the glow clears.
+          uFar: { value: new THREE.Vector2(...(shade ? [600, 900] : opts.far ?? [260, 520])) },
           uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(...(opts.near ?? [-6, 14])) },
         },
         transparent: true,
@@ -158,6 +162,15 @@ export class WarpTunnel {
     shade.renderOrder = -1;
 
     this.group.add(shade, skin, lines);
+  }
+
+  /** Fade the whole tube (1 as built .. 0 gone), e.g. the branch of a fork you didn't take. */
+  fade(k: number) {
+    for (const m of this.mats) {
+      m.userData.base ??= m.uniforms.uOpacity.value;
+      m.uniforms.uOpacity.value = m.userData.base * k;
+    }
+    this.group.visible = k > 0.001;
   }
 
   update(shipDist: number, time: number) {
