@@ -3005,8 +3005,10 @@ export class Game {
 
   /** Each world's name over it in the system view, fading in once the camera is most of the way out. */
   private sysLabels = new Map<Body, HTMLDivElement>();
+  private sysLit: Body | null = null;
   private sysNames(k: number) {
     if (k <= 0.001) {
+      if (this.sysLit) { this.sysLit.glowCeiling(0); this.sysLit = null; }
       for (const el of this.sysLabels.values()) el.style.display = 'none';
       return;
     }
@@ -3017,6 +3019,10 @@ export class Game {
     // The world you're on (or the one it's nested inside) stands out; the rest are quiet.
     const cur = this.current;
     const here = this.sysWorlds.find((b) => b === cur || b.center.distanceTo(cur.center) + cur.radius <= b.radius + 1);
+    // The world you're on lights its ceiling dots up into a glowing shell.
+    if (this.sysLit && this.sysLit !== here) this.sysLit.glowCeiling(0);
+    this.sysLit = here ?? null;
+    here?.glowCeiling(k);
     for (const b of this.sysWorlds) {
       let el = this.sysLabels.get(b);
       if (!el) {
