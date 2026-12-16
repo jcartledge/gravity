@@ -3,7 +3,7 @@ import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
-import { CARRIES, type Mod, PICKUP_INFO, pickupToken, poseToken, tokenAxis } from './powerups';
+import { CARRIES, type Mod, PICKUP_INFO, type PickupKind, pickupToken, poseToken, tokenAxis } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
@@ -18,13 +18,15 @@ export interface PlayerView {
   u: THREE.Vector3;
   alt: number;
   pos: THREE.Vector3;
+  /** Hull below full: carriers that would patch you up show (and drop) a repair instead. */
+  hurt: boolean;
 }
 
 export interface EnemyEvents {
   score(points: number, at: THREE.Vector3): void;
   hurt(): void;
-  /** `carry`: the weapon it was carrying (decided at spawn), if any. */
-  killed(kind: KindName, at: THREE.Vector3, carry: Mod | null): void;
+  /** `carry`: the pickup it was showing (and so drops), if any. */
+  killed(kind: KindName, at: THREE.Vector3, carry: PickupKind | null): void;
   /** Something fired at you (for sound): where from, and whether it's a bursting orb. */
   fired?(at: THREE.Vector3, orb: boolean): void;
   /** An orb burst into its ring. */
@@ -54,6 +56,10 @@ interface Enemy {
   base: THREE.Color;
   /** The weapon this one will drop, rolled at spawn; the pickup rides overhead until then. */
   carry: Mod | null;
+  /** Rolled at spawn: while you're hurt, this carrier holds a repair instead of its weapon. */
+  repair: boolean;
+  /** What its badge shows right now (and what it will drop). */
+  shown: PickupKind | null;
   badge: THREE.Group | null;
 }
 
@@ -543,12 +549,22 @@ export class EnemyField {
         orient(e.mesh, body.upAt(e.u, v1), e.f);
       }
       e.mesh.scale.setScalar(Math.min(1, e.age * 2));
+      if (e.carry) {
+        // What it holds follows your hull: a repair while you're hurt (if it rolled one), else its weapon.
+        const want: PickupKind = e.repair && p.hurt ? 'hull' : e.carry;
+        if (want !== e.shown) {
+          if (e.badge) { this.scene.remove(e.badge); disposeWire(e.badge); }
+          e.badge = pickupToken(want);
+          e.shown = want;
+          this.scene.add(e.badge);
+        }
+      }
       if (e.badge) {
         // The pickup itself rides above, along local up (so the enemy's body never hides it), moving as
         // it will once dropped: turning flat, breathing and bobbing. Only the loot frame waits for the drop.
         const up = body.upAt(e.u, v1);
         e.badge.position.copy(e.pos).addScaledVector(up, e.kind.radius + 1.6 + Math.sin(e.age * 3) * 0.3);
-        e.badge.scale.setScalar(PICKUP_INFO[e.carry!].size * (1 + 0.08 * Math.sin(e.age * 4)) * Math.min(1, e.age * 2));
+        e.badge.scale.setScalar(PICKUP_INFO[e.shown!].size * (1 + 0.08 * Math.sin(e.age * 4)) * Math.min(1, e.age * 2));
         poseToken(e.badge, e.age, tokenAxis(up, e.badge.position, this.camera));
       }
 
@@ -733,7 +749,7 @@ export class EnemyField {
     this.enemies.splice(i, 1);
     if (!scored) return;
     this.events.score(e.kind.score, e.pos);
-    this.events.killed(e.kind.name, e.pos, e.carry);
+    this.events.killed(e.kind.name, e.pos, e.shown);
     this.cancelBullets(e.id, e.pos);
     e.kind.onDeath?.(e, this);
   }
@@ -817,7 +833,9 @@ export class EnemyField {
     // Carriers roll for their drop now, so the ones that will pay out can show it.
     const m = CARRIES[kind.name];
     const carry = m && Math.random() < (CFG.power.drop[kind.name] ?? 0) ? m : null;
-    const badge = carry ? pickupToken(carry) : null;
+    const repair = !!carry && Math.random() < CFG.power.hullChance;
+    const shown: PickupKind | null = carry && (repair && this.player.hurt ? 'hull' : carry);
+    const badge = shown ? pickupToken(shown) : null;
     if (badge) {
       badge.scale.setScalar(0.01);
       this.scene.add(badge);
@@ -827,7 +845,7 @@ export class EnemyField {
       age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
       base: new THREE.Color(col),
-      carry, badge,
+      carry, repair, shown, badge,
     };
     kind.init(e);
     this.enemies.push(e);

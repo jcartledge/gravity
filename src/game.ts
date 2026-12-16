@@ -435,7 +435,7 @@ export class Game {
   private playerView = (() => {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const g = this;
-    return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; } };
+    return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; } };
   })();
 
   /** Read-only snapshot of the world for the autopilot (getters, so it's always live). */
@@ -2745,7 +2745,7 @@ export class Game {
    * A kill's drop: the weapon an enemy carried (rolled at its spawn), or a repair in its place if you're
    * hurt; turrets and flak sometimes a repair.
    */
-  private drop(kind: string, at: THREE.Vector3, carry: Mod | null = null) {
+  private drop(kind: string, at: THREE.Vector3, carry: PickupKind | null = null) {
     if (this.mode !== 'surface') return;
     const b = this.current;
     const P = CFG.power;
@@ -2755,7 +2755,8 @@ export class Game {
       this.pickups.spawn(b, at, hurt && Math.random() < 0.25 ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
       return;
     }
-    if (carry) this.pickups.spawn(b, at, hurt && Math.random() < P.hullChance ? 'hull' : carry);
+    // A carrier drops what it was showing (a repair or its weapon: see the enemy's badge).
+    if (carry) this.pickups.spawn(b, at, carry);
     else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
   }
 
