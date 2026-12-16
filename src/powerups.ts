@@ -48,11 +48,12 @@ function circle(r: number, n: number): Poly {
 
 /**
  * Each kind's outlines, y up, about a unit in radius. Plain, bold forms that stay apart by silhouette
- * even while they turn (so no square-and-diamond pairs): triangle, ring, square, bar, cross, disc.
+ * even while they turn (so no square-and-diamond pairs): triangle, ball, square, bar, cross, disc.
  */
 const GLYPHS: Record<PickupKind, Part[]> = {
   spread: [{ o: [[0, 1.05], [-0.91, -0.53], [0.91, -0.53]] }],
-  seek: [{ o: circle(0.95, 16), holes: [circle(0.5, 16)] }],
+  // A ball in the world (see tokenGeo); flat, a disc.
+  seek: [{ o: circle(0.95, 16) }],
   blast: [{ o: [[-0.75, 0.75], [-0.75, -0.75], [0.75, -0.75], [0.75, 0.75]] }],
   pierce: [{ o: [[0, 1.15], [-0.38, 0], [0, -1.15], [0.38, 0]] }],
   hull: [{ o: [[-0.3, 0.9], [-0.3, 0.3], [-0.9, 0.3], [-0.9, -0.3], [-0.3, -0.3], [-0.3, -0.9], [0.3, -0.9], [0.3, -0.3], [0.9, -0.3], [0.9, 0.3], [0.3, 0.3], [0.3, 0.9]] }],
@@ -61,8 +62,10 @@ const GLYPHS: Record<PickupKind, Part[]> = {
 
 const TOKEN_DEPTH = 0.45;
 
-/** The glyph as a token: extruded, lying flat in XZ, spun about Y. */
-function tokenGeo(kind: PickupKind) {
+/** The glyph as a token: extruded, lying flat in XZ, spun about Y. Seek's is a ball instead. */
+function tokenGeo(kind: PickupKind): THREE.BufferGeometry {
+  // Facets coarse enough (36°) that every seam clears the 30° edge threshold: it reads as a wire globe.
+  if (kind === 'seek') return new THREE.SphereGeometry(0.95, 10, 5);
   const v = (poly: Poly) => poly.map(([x, y]) => new THREE.Vector2(x, y));
   const shapes = GLYPHS[kind].map((part) => {
     const sh = new THREE.Shape(v(part.o));

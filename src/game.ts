@@ -147,17 +147,14 @@ function autoGoal(intent: string): string {
   return '';
 }
 
-/**
- * Pods trail in a V: the first pair `depth` behind and `side` out, each later pair further back and
- * wider. `follow` is how fast they ease after their slots as you turn.
- */
 // Pods sit on a ring round the ship: spread across the front half (one dead ahead, two at the
-// sides, more filling between), seek across the back (one dead astern, two at the rear quarters).
+// sides, more filling between), seek across the back (one dead astern, two at the rear quarters),
+// blast off the left beam and pierce off the right. `follow` is how fast they ease after their slots.
 /** Radio words: weapon names, and numbers for levels and bomb counts. */
 const MOD_NAME: Record<Mod, string> = { spread: 'Spread', seek: 'Seek', blast: 'Blast', pierce: 'Pierce' };
 const NUMBER = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
-const POD = { size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, follow: 5 };
+const POD = { size: 0.4, front: 1.9, back: 1.7, side: 1.8, frontArc: 90, backArc: 45, sideArc: 22, follow: 5 };
 /** Bearings (degrees off the nose) for n pods spread evenly across ±arc, centred on `centre`. */
 function podBearings(n: number, centre: number, arc: number): number[] {
   if (n === 1) return [centre];
@@ -2882,13 +2879,14 @@ export class Game {
   }
 
   /**
-   * Pods: each spread or seek level flies with you as a small copy of its pickup, on a ring round the
-   * ship (spread in front, seek behind), easing after its slot so it swings a little through turns. New ones
+   * Pods: every level you carry flies with you as a small copy of its pickup, on a ring round the
+   * ship (spread in front, seek behind, blast and pierce at the sides), easing after its slot so it swings a little through turns. New ones
    * fly out from the ship; one lost breaks up where it is.
    */
   private updatePods(dt: number) {
-    // Spread and seek are guns, so they fly as pods; blast and pierce change every shot instead.
-    const stack = this.loadout.stack.filter((m) => m === 'spread' || m === 'seek');
+    // Every level flies as a pod. Spread and seek pods are guns; blast and pierce pods just ride along
+    // (their effect is on every shot), so the build always reads at a glance.
+    const stack = this.loadout.stack;
     if (stack.length !== this.pods.length || stack.some((m, i) => this.pods[i].kind !== m)) {
       // Keep the pods that are still carried (in order), make new ones, break the rest.
       const old = [...this.pods];
@@ -2908,15 +2906,17 @@ export class Game {
     }
     const right = tmp3.crossVectors(this.fwd, this.up).normalize();
     const k = damp(POD.follow, dt);
-    const slot = (kind: Mod) => {
-      const n = this.pods.filter((q) => q.kind === kind).length;
-      return kind === 'spread' ? podBearings(n, 0, POD.frontArc) : podBearings(n, 180, POD.backArc);
+    // Spread across the front, seek across the back, blast off the left side, pierce off the right.
+    const place: Record<Mod, [number, number, number]> = {
+      spread: [0, POD.frontArc, POD.front], seek: [180, POD.backArc, POD.back],
+      blast: [-90, POD.sideArc, POD.side], pierce: [90, POD.sideArc, POD.side],
     };
-    const bearings = { spread: slot('spread'), seek: slot('seek') } as Record<Mod, number[]>;
-    const used = { spread: 0, seek: 0 } as Record<Mod, number>;
+    const slot = (kind: Mod) => podBearings(this.pods.filter((q) => q.kind === kind).length, place[kind][0], place[kind][1]);
+    const bearings = { spread: slot('spread'), seek: slot('seek'), blast: slot('blast'), pierce: slot('pierce') } as Record<Mod, number[]>;
+    const used = { spread: 0, seek: 0, blast: 0, pierce: 0 } as Record<Mod, number>;
     this.pods.forEach((p) => {
       const a = THREE.MathUtils.degToRad(bearings[p.kind][used[p.kind]++]);
-      const r = p.kind === 'spread' ? POD.front : POD.back;
+      const r = place[p.kind][2];
       // The slot, relative to the ship; the pod's offset eases after it (so it swings out through a
       // turn, and slides round when the formation changes), riding along with the ship at any speed.
       tmp.set(0, 0, 0).addScaledVector(this.fwd, Math.cos(a) * r).addScaledVector(right, Math.sin(a) * r);
