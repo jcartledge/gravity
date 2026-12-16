@@ -718,6 +718,7 @@ export class StructureSystem {
         if (!field.canFire) continue;
         s.cd -= dt;
         if (s.cd > 0) continue;
+        if (!field.mayFire(-s.id)) { s.cd = 0.3 + Math.random() * 0.4; continue; }
         s.cd = 3 + Math.random() * 1.5;
         // Lob an orb that slows and bursts roughly where you are now.
         const fuse = THREE.MathUtils.clamp(arc / 26, 0.6, 2.2);
@@ -736,7 +737,11 @@ export class StructureSystem {
       if (!field.canFire) continue;
       s.cd -= dt;
       if (s.cd > 0) continue;
-      if (s.burst <= 0) s.burst = 3;
+      // A new burst needs a firing slot; without one, look again shortly.
+      if (s.burst <= 0) {
+        if (!field.mayFire(-s.id)) { s.cd = 0.3 + Math.random() * 0.4; continue; }
+        s.burst = 3;
+      }
       field.fireFrom(-s.id, s.u, aim, 1.5, { speed: 24 });
       s.burst -= 1;
       s.cd = s.burst > 0 ? 0.14 : 2.4 + Math.random() * 1.2;

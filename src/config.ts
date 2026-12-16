@@ -50,10 +50,16 @@ export const CFG = {
     respawnRate: 0.5, // chance/s to top up the roster
     grace: 2.5, // seconds after arrival before anything fires
     fireRange: 110, // arc distance; nothing fires at you from over the horizon
-    bulletLife: 6,
+    bulletLife: 4,
+    burstLife: 2.2, // ring fragments from bursting orbs and mines: a short-range threat, gone soon after
     bulletHitRadius: 0.85,
     mercyRadius: 16, // bullets cleared around you when you're hit
     maxBullets: 1500,
+    // Firing slots: this many shooters (plus the world's tier) may be firing at once; a shooter holds
+    // its slot while it keeps firing and frees it after this many seconds quiet.
+    shooters: 3,
+    shooterHold: 1.0,
+    shotCancelRadius: 1.5, // your shots knock out enemy bullets this close
   },
   bomb: {
     // Bombs are thrown forward faster than you fly, so they land (and explode) ahead of you.
