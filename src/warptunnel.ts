@@ -27,18 +27,32 @@ const frag = /* glsl */ `
   uniform float uSpeed;
   uniform vec2 uFade;
   uniform vec2 uNear;
+  uniform vec2 uFar;
+  uniform vec2 uBoost;
+  uniform float uReveal;
+  uniform float uGain;
   varying float vDist;
   void main() {
     float rel = vDist - uShip;
     // Hidden just around and behind the ship, full a little way ahead, thinning into the distance.
     float near = smoothstep(uNear.x, uNear.y, rel);
-    float far = 1.0 - smoothstep(260.0, 520.0, rel);
+    float far = 1.0 - smoothstep(uFar.x, uFar.y, rel);
+    // Revealed (the pause map): the whole length shows, glow brighter, the dark wall gone.
+    near = mix(near, 1.0, uReveal);
+    // (The wall and skin go quickly, or the whole length of them piles up into a blur on the way out.)
+    far = mix(far, 1.0, uReveal) * (uGain > 0.0 ? mix(1.0, uGain, uReveal) : 1.0 - smoothstep(0.0, 0.15, uReveal));
     // Pulses travelling toward the destination.
     float p = fract((vDist - uTime * uSpeed) / uGap);
     float pulse = 0.45 + 0.9 * pow(1.0 - p, 6.0);
     // Ends fade into the beam / the arrival.
     float ends = smoothstep(0.0, uFade.x, vDist) * (1.0 - smoothstep(uLen - uFade.y, uLen, vDist));
-    gl_FragColor = vec4(uColor * pulse, uOpacity * near * far * ends);
+    // Bright close by, dimming with distance: the depth cue.
+    float boost = 1.0 + uBoost.x * (1.0 - smoothstep(0.0, uBoost.y, max(rel, 0.0))) * (1.0 - uReveal);
+    gl_FragColor = vec4(uColor * pulse * boost, min(1.0, uOpacity * near * far * ends * boost));
+    #ifdef SHADE
+    // The dark wall writes depth where it's solid, so wireframes outside the tube don't draw over it.
+    if (gl_FragColor.a < 0.4) discard;
+    #endif
   }
 `;
 
@@ -51,11 +65,21 @@ export class WarpTunnel {
     /** Only this stretch of the rail, and pushed off it sideways by `offset(d)` (a branch of a fork). */
     range?: [number, number]; offset?: (d: number) => number;
     /** How much the tube's wall blocks the view out (0 clear .. 1 solid). */
-    shade?: number; }) {
+    shade?: number;
+    /** Sides round the tube, and where (distance ahead of the ship) the glow fades in: [hidden, full]. */
+    sides?: number; near?: [number, number];
+    /** The dark wall hides what's outside the tube (depth-writing) instead of only dimming it. */
+    solid?: boolean;
+    /** Brightness of the lines and the faint skin. */
+    lines?: number; skin?: number;
+    /** Distance ahead over which the glow fades out (depth). */
+    far?: [number, number];
+    /** Extra brightness right by the ship, falling off over `nearBoost[1]` units ahead: [gain, distance]. */
+    nearBoost?: [number, number]; }) {
     const len = rail.length;
     const fr = newFrame();
     const right = new THREE.Vector3();
-    const SIDES = 12;
+    const SIDES = opts.sides ?? 12;
     const STEP = 4; // distance between cross-sections
     const [d0, d1] = opts.range ?? [0, len];
     const n = Math.max(2, Math.ceil((d1 - d0) / STEP));
@@ -79,7 +103,7 @@ export class WarpTunnel {
       dists.push(d);
     }
 
-    const make = (opacity: number, shade = false) => {
+    const make = (opacity: number, shade = false, boost = false) => {
       const m = new THREE.ShaderMaterial({
         vertexShader: vert,
         fragmentShader: frag,
@@ -93,11 +117,18 @@ export class WarpTunnel {
           uSpeed: { value: opts.speed ?? 160 },
           uFade: { value: new THREE.Vector2(...(opts.fade ?? [25, 60])) },
           // The dark wall carries on right round the ship (it can't hide anything bright); the glow clears.
-          uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(-6, 14) },
+          uBoost: { value: new THREE.Vector2(...(boost ? opts.nearBoost ?? [0, 1] : [0, 1])) },
+          uFar: { value: new THREE.Vector2(...(shade ? [600, 900] : opts.far ?? [260, 520])) },
+          uReveal: { value: 0 },
+          uGain: { value: 0 },
+          uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(...(opts.near ?? [-6, 14])) },
         },
         transparent: true,
         blending: shade ? THREE.NormalBlending : THREE.AdditiveBlending,
-        depthWrite: false,
+        defines: shade && opts.solid ? { SHADE: '' } : {},
+        depthWrite: !!(shade && opts.solid),
+        // Pushed back a touch so the glow lines on the same surface still draw.
+        polygonOffset: !!(shade && opts.solid), polygonOffsetFactor: 2, polygonOffsetUnits: 4,
         side: THREE.DoubleSide,
       });
       this.mats.push(m);
@@ -118,7 +149,9 @@ export class WarpTunnel {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
-    const lines = new THREE.LineSegments(lg, make(0.9));
+    const lines = new THREE.LineSegments(lg, make(opts.lines ?? 0.9, false, true));
+    // Revealed on the pause map, only the lines show (the skin and wall would pile up into a blur).
+    (lines.material as THREE.ShaderMaterial).uniforms.uGain.value = 0.5;
     lines.frustumCulled = false;
 
     // Skin: a faint triangle tube.
@@ -145,7 +178,7 @@ export class WarpTunnel {
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     sg.setAttribute('aDist', new THREE.Float32BufferAttribute(sd, 1));
     sg.setIndex(idx);
-    const skin = new THREE.Mesh(sg, make(0.07));
+    const skin = new THREE.Mesh(sg, make(opts.skin ?? 0.07));
     skin.frustumCulled = false;
     // Shade: a dark wall behind the glow, so the inside of the tube reads as a tube and the starfield
     // and worlds outside are only half seen through it. Drawn first, under the glow.
@@ -154,6 +187,24 @@ export class WarpTunnel {
     shade.renderOrder = -1;
 
     this.group.add(shade, skin, lines);
+  }
+
+  /** Fade the whole tube (1 as built .. 0 gone), e.g. the branch of a fork you didn't take. */
+  fade(k: number) {
+    for (const m of this.mats) {
+      m.userData.base ??= m.uniforms.uOpacity.value;
+      m.uniforms.uOpacity.value = m.userData.base * k;
+    }
+    this.group.visible = k > 0.001;
+  }
+
+  /** Show the whole tube, brighter (0 as flown .. 1 all of it), for the pause map. */
+  reveal(k: number) {
+    for (const m of this.mats) m.uniforms.uReveal.value = k;
+    // The solid wall stops writing depth while revealed (from far off it would blot out the map).
+    const shade = (this.group.children[0] as THREE.Mesh).material as THREE.ShaderMaterial;
+    const solid = 'SHADE' in shade.defines && k < 0.01;
+    shade.depthWrite = shade.polygonOffset = solid;
   }
 
   update(shipDist: number, time: number) {

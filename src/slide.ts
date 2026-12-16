@@ -7,7 +7,7 @@ import { WarpTunnel } from './warptunnel';
 
 /**
  * The slide: Crown's final gate throws you down a long, needlessly twisty chute back to Kettle (and into it),
- * swinging round Vane and Halo on the way. Coiling stretches corkscrew round the line; between them
+ * swinging wide round Vane, Halo and Mire on the way. Coiling stretches corkscrew round the line; between them
  * the chute forks in two and rejoins, and the side you're strafed to as it splits is the one you take.
  * One branch of each fork is rich (powerups, rocks), the other clean (score gates).
  */
@@ -25,8 +25,12 @@ export interface Fork {
 
 export interface Slide {
   rail: Rail;
+  /** The tube's full radius (it narrows to a neck at each end: see radiusAt). */
+  radius: number;
   forks: Fork[];
   tunnels: WarpTunnel[];
+  /** Each fork's two branch tubes, by side (+1 right, -1 left). */
+  branches: { fork: Fork; side: number; tube: WarpTunnel; k: number }[];
   /** Stretches (master distance) that coil: good for gates and rocks. */
   coils: [number, number][];
   /** Where it comes out, on the chamber wall inside Kettle. */
@@ -46,6 +50,28 @@ export function laneAt(forks: Fork[], d: number) {
   return 0;
 }
 
+/** The tube's radius at d: a neck at the pole and at the arrival, full width between. */
+export function radiusAt(slide: Slide, d: number) {
+  const ramp = CFG.transfer.rampDist, len = slide.rail.length;
+  const open = Math.min(THREE.MathUtils.smoothstep(d, 0, ramp), 1 - THREE.MathUtils.smoothstep(d, len - ramp, len));
+  return THREE.MathUtils.lerp(1.5, slide.radius, open);
+}
+
+/** Out from the centre line toward the wall at angle th (0 right, PI/2 the frame's up). */
+export function wallDir(fr: { tan: THREE.Vector3; up: THREE.Vector3 }, th: number, out: THREE.Vector3) {
+  const right = tmpR.crossVectors(fr.tan, fr.up).normalize();
+  return out.copy(right).multiplyScalar(Math.cos(th)).addScaledVector(fr.up, Math.sin(th));
+}
+const tmpR = new THREE.Vector3();
+
+/** A point `h` up off the wall at angle th, at master distance d, on branch `side` of a fork there. */
+export function wallPoint(slide: Slide, d: number, side: number, th: number, h: number, out = new THREE.Vector3()) {
+  pointOn(slide, d, side, out);
+  const fr = slide.rail.frameAt(d, newFrame());
+  return out.addScaledVector(wallDir(fr, th, tmpW), Math.max(0, radiusAt(slide, d) - h));
+}
+const tmpW = new THREE.Vector3();
+
 /** A point at master distance d on branch `side` of whatever fork is there (0: the centre line). */
 export function pointOn(slide: Slide, d: number, side: number, out = new THREE.Vector3()) {
   const fr = slide.rail.frameAt(d, newFrame());
@@ -59,13 +85,14 @@ type Section = { kind: 'calm' | 'coil' | 'fork'; to: number; amp?: number; perio
 
 const PLAN: Section[] = [
   { kind: 'calm', to: 0.07 },
-  { kind: 'coil', to: 0.21, amp: 30, period: 260 },
+  // Gentle corkscrews: the tube is wide, and tight coils make it hard to tell which way is which.
+  { kind: 'coil', to: 0.21, amp: 14, period: 420 },
   { kind: 'fork', to: 0.31 },
-  { kind: 'coil', to: 0.46, amp: 44, period: 210 },
+  { kind: 'coil', to: 0.46, amp: 20, period: 380 },
   { kind: 'fork', to: 0.56 },
-  { kind: 'coil', to: 0.71, amp: 26, period: 150 },
+  { kind: 'coil', to: 0.71, amp: 12, period: 320 },
   { kind: 'fork', to: 0.81 },
-  { kind: 'coil', to: 0.9, amp: 18, period: 190 },
+  // A straight run out: the ship levels off before it comes out over Kettle.
   { kind: 'calm', to: 1 },
 ];
 
@@ -86,10 +113,25 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   const outR = crown.radius * 2.15 + 60;
   pts.push(crown.center.clone().addScaledVector(axis, crown.radius + 260));
   around(crown, pts[pts.length - 1], via[0].center, outR, [0.25, 0.55, 0.85], 0);
-  for (const b of via) around(b, pts[pts.length - 1], via[via.indexOf(b) + 1]?.center ?? kettle.center, b.radius + 90, [0.15, 0.5, 0.85]);
+  // Past each world on the way: an arc round its near side, between the way in and the way out, so the
+  // line only ever bends one way there (swinging out past and back doubles it over into a knot).
+  for (const b of via) {
+    const A = pts[pts.length - 1];
+    const C = via[via.indexOf(b) + 1]?.center ?? kettle.center;
+    const a = A.clone().sub(b.center).normalize();
+    const c = C.clone().sub(b.center).normalize();
+    let n = new THREE.Vector3().crossVectors(a, c);
+    if (n.lengthSq() < 1e-4) n = tangentToward(a, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+    n.normalize();
+    const sweep = a.angleTo(c);
+    const r = b.radius + 420;
+    for (const k of [0.2, 0.5, 0.8]) pts.push(b.center.clone().addScaledVector(a.clone().applyAxisAngle(n, sweep * k), r));
+  }
   // Arrival: dive at Kettle's near side and punch through the shell, levelling out on the chamber wall inside.
   const near = pts[pts.length - 1].clone().sub(kettle.center).normalize();
-  const side = tangentToward(near, new THREE.Vector3(0, 1, 0), new THREE.Vector3());
+  // Swing in along the way you're already heading, not doubling back to some fixed side.
+  const travel = pts[pts.length - 1].clone().sub(pts[pts.length - 2]);
+  const side = tangentToward(near, travel, new THREE.Vector3());
   const ax = new THREE.Vector3().crossVectors(near, side).normalize();
   const at = (th: number, r: number) => near.clone().applyAxisAngle(ax, th).multiplyScalar(r).add(kettle.center);
   const RK = kettle.radius;
@@ -103,7 +145,17 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // Coil it: a corkscrew round the base line, its radius swelling and fading section by section.
   const Lb = base.getLength();
   const M = Math.ceil(Lb / 8);
-  const spaced = base.getSpacedPoints(M);
+  let spaced = base.getSpacedPoints(M);
+  // Iron out kinks where the swings round each world hand over to the next: relax every point toward
+  // its neighbours, many times over (about a 70-unit smoothing reach), leaving both ends exactly where
+  // they are so the launch and the punch into Kettle still line up.
+  const keepHead = 12, keepTail = Math.ceil(90 / (Lb / M));
+  for (let pass = 0; pass < 80; pass++) {
+    const prev = spaced.map((v) => v.clone());
+    for (let i = keepHead; i < M - keepTail; i++) spaced[i].copy(prev[i]).multiplyScalar(0.5).addScaledVector(prev[i - 1], 0.25).addScaledVector(prev[i + 1], 0.25);
+  }
+  // Smoothing bunches points up on the bends; space them evenly again so the coil turns at an even rate.
+  spaced = new THREE.CatmullRomCurve3(spaced, false, 'centripetal').getSpacedPoints(M);
   const mod: THREE.Vector3[] = [];
   let n1 = upStart.clone();
   let phase = 0;
@@ -117,7 +169,7 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   }
   for (let i = 0; i <= M; i++) {
     const t = i / M;
-    const tan = base.getTangentAt(t).normalize();
+    const tan = new THREE.Vector3().subVectors(spaced[Math.min(M, i + 1)], spaced[Math.max(0, i - 1)]).normalize();
     n1 = n1.addScaledVector(tan, -n1.dot(tan)).normalize();
     const n2 = new THREE.Vector3().crossVectors(tan, n1);
     let lo = 0;
@@ -143,23 +195,33 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   const rail = new Rail(new THREE.CatmullRomCurve3(mod, false, 'centripetal'), upStart, into.center, { arrivalSign: into.sign, roll: [0.95, 0.995], samples: M * 3 });
 
   const near2 = (frac: number) => rail.distNearest(base.getPointAt(frac));
-  const forks: Fork[] = forkFrac.map(([a, b]) => ({ d0: near2(a), d1: near2(b), w: 26, rich: Math.random() < 0.5 ? 1 : -1, side: 0 }));
+  const T = CFG.transfer;
+  const R = T.slideRadius;
+  // The branches part far enough for two whole tubes side by side.
+  const forks: Fork[] = forkFrac.map(([a, b]) => ({ d0: near2(a), d1: near2(b), w: R * 1.25, rich: Math.random() < 0.5 ? 1 : -1, side: 0 }));
   const coils = coilFrac.map(([a, b]) => [near2(a), near2(b)] as [number, number]);
 
   // Tubes: the trunk between the forks, and both branches of each.
-  const T = CFG.transfer;
-  const R = T.strafeRadius + 3;
+  // Wide and dim: from inside, the wall is the floor, and it has to sit back like a planet's surface does.
+  // A nearly solid dark wall, so inside reads as inside; lines fade with distance for depth.
+  // Lines run right round under and behind the ship (the follow camera sits a little back), blaze
+  // close by and fade into the distance.
+  const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], solid: true, shade: 0.9, lines: 0.32, skin: 0.02,
+    far: [40, 300] as [number, number], nearBoost: [2.2, 90] as [number, number] };
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const tunnels: WarpTunnel[] = [];
+  const branches: Slide['branches'] = [];
   let d = 0;
   for (const f of forks) {
-    tunnels.push(new WarpTunnel(rail, trunk, { radius: R, neck: 1.5, ramp: T.rampDist, range: [d, f.d0 + 20], fade: [25, 1] }));
+    tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, f.d0 + 20], fade: [25, 1] }));
     for (const s of [1, -1]) {
       const c = s === f.rich ? new THREE.Color(0xffc040) : kettle.color;
-      tunnels.push(new WarpTunnel(rail, c, { radius: R, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] }));
+      const t = new WarpTunnel(rail, c, { ...tube, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] });
+      tunnels.push(t);
+      branches.push({ fork: f, side: s, tube: t, k: 1 });
     }
     d = f.d1 - 20;
   }
-  tunnels.push(new WarpTunnel(rail, trunk, { radius: R, neck: 1.5, ramp: T.rampDist, range: [d, rail.length], fade: [1, 60] }));
-  return { rail, forks, tunnels, coils, arrivalU };
+  tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, rail.length], fade: [1, 60] }));
+  return { rail, radius: R, forks, tunnels, branches, coils, arrivalU };
 }

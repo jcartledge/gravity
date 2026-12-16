@@ -21,12 +21,14 @@ export interface DemoView {
   alt: number;
   pos: V3;
   /** tele: winding up an attack (a dasher about to lunge down its heading). */
-  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number } }[];
+  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number }; carry?: unknown }[];
   /** altTarget: the layer a bullet settles on (your altitude when it was fired). */
   enemyBullets: readonly { pos: V3; f: V3; speed: number; altTarget: number }[];
   speed: number;
   pickups: readonly { pos: V3 }[];
   bombs: number;
+  /** Powerup levels carried (out of CFG.power.cap). */
+  mods: number;
   bombImpact: V3;
   /** Strikes coming down: ground spots (surface directions) and their radius. */
   hazards: readonly { u: V3; r: number }[];
@@ -38,6 +40,8 @@ export interface DemoView {
     right: V3;
     rocks: readonly { pos: V3; radius: number }[];
     rings: readonly { pos: V3; passed: boolean }[];
+    /** On the slide: angle round the tube, height off the wall, and the next barrier (gap where it'll be on arrival). */
+    wall: null | { th: number; h: number; barrier: null | { ahead: number; gap: number; gapHalf: number; height: number } };
   };
 }
 
@@ -48,6 +52,10 @@ function progress(l: Link) {
 
 /** Backstop: leave a world after this long even with work left (it may be beyond the autopilot). */
 const STALL = 120;
+/** How far off the autopilot will turn aside to hunt an enemy carrying a powerup. */
+const CARRIER_RANGE = 70;
+/** It only goes hunting with fewer powerups than this. */
+const HUNT_BELOW = 2;
 /** How long it raids a hollow's caches before heading back out. */
 const HOLLOW_TIME = 45;
 
@@ -264,6 +272,20 @@ export class Autopilot implements Controls {
       const e = this.nearest(v, v.enemies, 90);
       if (e) { b.locate(e.pos, n); steer = this.attack(v, n); }
       this.intent = e ? 'engaging' : 'patrol';
+    }
+
+    // Opportunistic: running (nearly) empty, an enemy carrying a powerup close by is worth a detour, while
+    // nothing more pressing (a bomb run, the way out) is under way. Once armed, more come naturally.
+    const busy = this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
+    if (!busy && v.mods < HUNT_BELOW) {
+      const c = this.nearest(v, v.enemies.filter((e) => e.carry), CARRIER_RANGE);
+      if (c) {
+        b.locate(c.pos, n);
+        steer = this.attack(v, n);
+        target = n;
+        this.altTarget = THREE.MathUtils.clamp(b.locate(c.pos, ground), b.altMin + 0.6, b.altMax - 0.5);
+        this.intent = 'hunting powerup';
+      }
     }
 
     // Pickups nearby beat everything except burning.
@@ -606,6 +628,21 @@ export class Autopilot implements Controls {
       ty = -y * k * 6;
       this.intent = 'evading';
       break;
+    }
+
+    // Slide barriers come first: hop a low band, else swing round to where its gap will be.
+    const bar = t.wall?.barrier;
+    if (t.wall && bar && bar.ahead < 420) {
+      const hop = bar.height < CFG.transfer.slideHMax - 0.5;
+      const miss = Math.atan2(Math.sin(bar.gap - t.wall.th), Math.cos(bar.gap - t.wall.th));
+      if (hop) {
+        ty = (bar.height + 1.5 - t.wall.h) * 2;
+        if (this.intent !== 'evading') tx = 0;
+      } else {
+        tx = THREE.MathUtils.clamp(miss * 6, -2, 2) * 2;
+        ty = (2 - t.wall.h) * 0.5;
+      }
+      this.intent = 'gate';
     }
 
     this.steer = THREE.MathUtils.clamp(tx * 0.5, -1, 1);

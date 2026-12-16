@@ -21,7 +21,7 @@ export function createWorld() {
       tier: 1,
       // the minefield: mines, bursting orbs, things that split
       roster: { count: 8, weights: { minelayer: 3, splitter: 3, drone: 2, lancer: 1 } },
-      features: { pylonClusters: 6, turrets: 8, depots: 7, hatch: true } }),
+      features: { pylonClusters: 6, turrets: 4, depots: 7, hatch: true } }),
     new Body({ name: 'Vane', center: new THREE.Vector3(260, -40, -1190), radius: 100, gravity: 1.5, color: 0x5ad0ff, detail: 10,
       tier: 2,
       // spinners (seek turns up here), with the Mire's mines and splitters carried over; no dashers yet

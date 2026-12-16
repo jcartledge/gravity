@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Body, CoreFight, Hole, SocketRing } from './body';
 import { Satellites } from './satellites';
 import { Routes } from './routes';
+import { TubeHazards } from './tubehazards';
 import { Strikes, type Strike } from './strikes';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
@@ -19,13 +20,13 @@ import { setupMouse } from './mouse';
 import { setupGamepad } from './gamepad';
 import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
-import type { Marker, StatusPart } from './hud';
+import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
-import { buildSlide, bump, pointOn, type Slide } from './slide';
+import { buildSlide, bump, radiusAt, wallDir, wallPoint, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis, keyShielded, HOLE_R, guardMaster, SPECS } from './structures';
@@ -58,6 +59,8 @@ interface FreeBullet extends ShotMods {
   vel: THREE.Vector3;
   life: number;
   mesh: THREE.Mesh;
+  /** In the slide, shots ride the tube (distance, angle round it, height off the wall) so they follow its bends. */
+  tube?: { d: number; th: number; h: number; vd: number; vth: number };
 }
 type Bullet = SurfaceBullet | FreeBullet;
 
@@ -97,6 +100,10 @@ interface Transit {
   oy: number;
   vx: number;
   vy: number;
+  /** On the slide's wall: angle round the tube, height off the wall, and their rates. */
+  wall?: { th: number; h: number; vth: number; vh: number };
+  /** The slide's turrets and barriers. */
+  haz?: TubeHazards;
   rocks: Rock[];
   rings: Ring[];
   tunnels: WarpTunnel[];
@@ -152,7 +159,7 @@ function autoGoal(intent: string): string {
 const MOD_NAME: Record<Mod, string> = { spread: 'Spread', seek: 'Seek', blast: 'Blast', pierce: 'Pierce' };
 const NUMBER = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
-const POD = { size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, v: 1.5, vArc: 40, vBack: 0.4, follow: 5 };
+const POD = { bright: 0.6, size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, v: 1.5, vArc: 40, vBack: 0.4, follow: 5 };
 /** Bearings (degrees off the nose) for n pods spread evenly across ±arc, centred on `centre`. */
 function podBearings(n: number, centre: number, arc: number): number[] {
   if (n === 1) return [centre];
@@ -428,7 +435,7 @@ export class Game {
   private playerView = (() => {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const g = this;
-    return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; } };
+    return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; } };
   })();
 
   /** Read-only snapshot of the world for the autopilot (getters, so it's always live). */
@@ -447,13 +454,17 @@ export class Game {
       get enemyBullets() { return g.field.bullets.list; },
       get pickups() { return g.pickups.list; },
       get bombs() { return g.bombs; },
+      get mods() { return g.loadout.stack.length; },
       get bombImpact() { return g.bombSys.impact; },
       get hazards() { return g.strikes.list.filter((x) => x.body === g.current); },
       get launch() { return g.launchState(); },
       get transit() {
         const tr = g.transit;
         if (!tr) return null;
-        return { pos: g.pos, tan: g.frame.tan, up: g.frame.up, right: g.railRight, rocks: tr.rocks, rings: tr.rings };
+        const wall = tr.wall && tr.haz ? { th: tr.wall.th, h: tr.wall.h, barrier: tr.haz.nextBarrier(tr.dist, tr.speed) } : null;
+        // On the slide, sideways and up are the ship's own (it rides round the wall).
+        if (wall) return { pos: g.pos, tan: g.frame.tan, up: g.up, right: g.dvRight.crossVectors(g.frame.tan, g.up).normalize(), rocks: tr.rocks, rings: tr.rings, wall };
+        return { pos: g.pos, tan: g.frame.tan, up: g.frame.up, right: g.railRight, rocks: tr.rocks, rings: tr.rings, wall };
       },
     };
   })();
@@ -1958,7 +1969,17 @@ export class Game {
     }
   }
 
+  /** Tunnels flown, kept to show on the pause map. */
+  private trail: WarpTunnel[] = [];
+  /** 0..1 how far the slide has taken the controls to level you off at its end. */
+  private levelOut = 0;
+  private clearTrail() {
+    for (const t of this.trail) { this.scene.remove(t.group); t.dispose(); }
+    this.trail = [];
+  }
+
   private disposeTransit(tr: Transit) {
+    tr.haz?.dispose();
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
     for (const p of tr.pods ?? []) this.scene.remove(p.mesh);
@@ -1969,7 +1990,7 @@ export class Game {
   }
 
   /**
-   * Through Crown's final gate: the slide home. A long chute back to Kettle by way of Vane and Halo,
+   * Through Crown's final gate: the slide home. A long chute back to Kettle by way of Vane, Halo and Mire,
    * coiling and forking; the rich branch of each fork has powerups in among the rocks.
    */
   private startSlide() {
@@ -1990,10 +2011,11 @@ export class Game {
     this.addRumble(1);
     this.bloomBoost = 0.7;
 
-    const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo')], into);
+    const sl = buildSlide(crown, crown.ring!.axis, this.pos.clone(), this.f.clone(), crown.upAt(this.u, new THREE.Vector3()), kettle, [by('Vane'), by('Halo'), by('Mire')], into);
     const T = CFG.transfer;
     const tr: Transit = { kind: 'slide', rail: sl.rail, from: crown, target: into, ramp: T.rampDist, strafe: T.strafeRadius, dist: 0, speed: this.speed, startSpeed: this.speed,
-      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [], events: [] };
+      endSpeed: CFG.ship.speed, ox: 0, oy: 0, vx: 0, vy: 0, rocks: [], rings: [], tunnels: sl.tunnels, slide: sl, pods: [], events: [],
+      wall: { th: -Math.PI / 2, h: T.slideHMin + 1, vth: 0, vh: 0 } };
     // Nothing standing where you come out on the chamber wall.
     for (const st of into.structures) {
       if (!st.alive || st.kind === 'anchor' || st.u.angleTo(sl.arrivalU) * into.radius > 22) continue;
@@ -2009,16 +2031,11 @@ export class Game {
     for (const t of tr.tunnels) this.scene.add(t.group);
 
     const fr = newFrame();
-    const right = new THREE.Vector3();
-    const jitter = (p: THREE.Vector3, d: number, spread: number) => {
-      sl.rail.frameAt(d, fr);
-      right.crossVectors(fr.tan, fr.up).normalize();
-      const a = Math.random() * Math.PI * 2;
-      const rr = Math.sqrt(Math.random()) * spread;
-      return p.addScaledVector(right, Math.cos(a) * rr).addScaledVector(fr.up, Math.sin(a) * rr);
-    };
+    // Everything sits round the wall: anywhere round the tube, at a height you can reach.
+    const anyTh = () => Math.random() * Math.PI * 2;
+    const H = (lo: number, hi: number) => THREE.MathUtils.lerp(T.slideHMin + lo, T.slideHMin + hi, Math.random());
     const gate = (d: number, side: number) => {
-      const pos = jitter(pointOn(sl, d, side), d, T.strafeRadius * 0.6);
+      const pos = wallPoint(sl, d, side, anyTh(), H(2.5, 6.5));
       const mesh = ringMesh(2.6);
       mesh.position.copy(pos);
       sl.rail.frameAt(d, fr);
@@ -2027,15 +2044,15 @@ export class Game {
       tr.rings.push({ dist: d, pos, radius: 2.6, passed: false, mesh });
     };
     const rock = (d: number, side: number) => {
-      const radius = 0.8 + Math.random() * 1.4;
-      const pos = jitter(pointOn(sl, d, side), d, T.strafeRadius * 1.1);
+      const radius = 1 + Math.random() * 1.8;
+      const pos = wallPoint(sl, d, side, anyTh(), H(-0.5, 4));
       const mesh = rockMesh(radius);
       mesh.position.copy(pos);
       this.scene.add(mesh);
       tr.rocks.push({ pos, radius, spin: randomUnit(new THREE.Vector3()).multiplyScalar(1 + Math.random() * 2), mesh });
     };
     const pod = (d: number, side: number, kind: PickupKind) => {
-      const pos = pointOn(sl, d, side);
+      const pos = wallPoint(sl, d, side, anyTh(), H(1, 3));
       const info = PICKUP_INFO[kind];
       const pm = pickupMesh(kind);
       const mesh = pm.root;
@@ -2050,17 +2067,37 @@ export class Game {
     // Coils: score gates, a scatter of rocks, and a mod at the end of each.
     for (const [a, b] of sl.coils) {
       for (let d = a + 60; d < b - 40; d += 110) gate(d, 0);
-      for (let d = a; d < b; d += 1 / 0.025) rock(d + Math.random() * 30, 0);
+      // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
+      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2; i++) rock(d + Math.random() * 30, 0);
       pod(b - 30, 0, mod());
+    }
+    // Hazards. Coils: turrets on the wall, thickening toward the end, and turning barrier rings.
+    const haz = new TubeHazards(this.scene, this.particles, sl);
+    tr.haz = haz;
+    const len = sl.rail.length;
+    for (const [a, b] of sl.coils) {
+      const k = a / len;
+      for (let d = a + 50; d < b - 30; d += THREE.MathUtils.lerp(150, 80, k)) {
+        haz.turret(d + Math.random() * 30, 0, anyTh());
+        if (Math.random() < k) haz.turret(d + Math.random() * 30, 0, anyTh());
+      }
+      for (let d = a + 160; d < b - 80; d += THREE.MathUtils.lerp(420, 260, k)) {
+        // Tall bands want threading; low ones can be hopped.
+        const tall = Math.random() < 0.5;
+        haz.barrier(d, 0, tall ? T.slideHMax + 2 : 4.5, THREE.MathUtils.lerp(80, 55, k), (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.lerp(0.3, 0.8, k));
+      }
     }
     // Forks: the rich side is crowded with rocks round its powerups; the clean side has gates.
     const rewards: PickupKind[][] = [[mod(), mod()], ['hull', 'bomb'], [mod(), 'hull']];
     sl.forks.forEach((f, i) => {
       const L = f.d1 - f.d0;
-      for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) rock(d, f.rich);
+      for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) for (let i = 0; i < 3; i++) rock(d, f.rich);
       pod(f.d0 + L * 0.42, f.rich, rewards[i][0]);
       pod(f.d0 + L * 0.62, f.rich, rewards[i][1]);
       for (const k of [0.3, 0.45, 0.6, 0.75]) gate(f.d0 + L * k, -f.rich);
+      // Neither side's free: a barrier across the rich one, turrets along the clean one.
+      haz.barrier(f.d0 + L * 0.52, f.rich, 4.5, 70, 0.5);
+      for (const k of [0.35, 0.55, 0.7]) haz.turret(f.d0 + L * k, -f.rich, anyTh());
     });
 
     this.transit = tr;
@@ -2166,7 +2203,77 @@ export class Game {
     for (const t of tr.tunnels) t.update(tr.dist, performance.now() / 1000);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
-    // Star-Fox-style strafing inside a circular corridor around the rail.
+    this.levelOut = 0;
+    if (tr.wall && tr.slide) {
+      this.wallRide(tr, tr.slide, tr.wall, fr, right, dt);
+    } else {
+      this.strafeRide(tr, fr, right, dt, inK, outK);
+    }
+    this.roll += (-inp.steer * (1 - this.levelOut) * CFG.ship.rollMax - this.roll) * damp(8, dt);
+
+    // speed streaks
+    for (let i = 0; i < 3; i++) {
+      tmp2.copy(randomUnit(new THREE.Vector3())).multiplyScalar(10 + Math.random() * 16).add(this.pos).addScaledVector(fr.tan, 60);
+      this.particles.emit(tmp2, fr.tan.clone().multiplyScalar(-railSpeed * 0.6), this.shipHue.clone().multiplyScalar(0.35), 0.5, 0);
+    }
+
+    if (inp.fire) this.fireTransit(fr.tan, this.up, tmp3.crossVectors(fr.tan, this.up).normalize(), railSpeed);
+    if (tr.haz && tr.wall && tr.haz.update(dt, tr.dist, this.pos, tr.wall.th, tr.wall.h, fr.tan, railSpeed, tr.dist / len) && this.invuln <= 0) this.hurt();
+    this.transitThings(tr, dt);
+  }
+
+  /**
+   * The slide: you ride the inside wall of a wide tube. Steer carries you round it (the view turns with
+   * you, so the wall is always the floor), climb lifts you off it toward the middle. At a fork, the
+   * side of the tube you're on as the branches part is the branch you take.
+   */
+  private wallRide(tr: Transit, sl: Slide, w: NonNullable<Transit['wall']>, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number) {
+    const T = CFG.transfer;
+    const inp = this.ctl;
+    const R = radiusAt(sl, tr.dist);
+    const k = damp(T.strafeAccel, dt);
+    // On the run out the ship is brought back level, onto the floor, whatever you do.
+    const len = sl.rail.length;
+    const lvl = THREE.MathUtils.smoothstep(tr.dist, len - T.rampDist - 700, len - T.rampDist - 100);
+    w.vth += (inp.steer * (1 - lvl) * T.slideWallSpeed - w.vth) * k;
+    w.vh += (inp.climb * (1 - lvl) * T.slideClimbSpeed - w.vh) * k;
+    w.th += (w.vth / Math.max(4, sl.radius - w.h)) * dt;
+    w.h = THREE.MathUtils.clamp(w.h + w.vh * dt, T.slideHMin, T.slideHMax);
+    if (lvl > 0) {
+      const floor = -Math.PI / 2 + Math.round((w.th + Math.PI / 2) / (Math.PI * 2)) * Math.PI * 2;
+      const kk = lvl * damp(2.5, dt);
+      w.th += (floor - w.th) * kk;
+      w.h += (T.slideHMin + 1 - w.h) * kk;
+    }
+    this.levelOut = lvl;
+    let lane = 0;
+    for (const f of sl.forks) {
+      if (tr.dist <= f.d0 || tr.dist >= f.d1) continue;
+      const off = f.w * bump(f, tr.dist);
+      // Committed once the branches part: the right half of the tube takes the right branch.
+      if (!f.side && off > 4) f.side = Math.cos(w.th) >= 0 ? 1 : -1;
+      if (f.side) lane = f.side * off;
+    }
+    // The branch you didn't take fades away, so the one you're in reads as the tube.
+    for (const br of sl.branches) {
+      const want = br.fork.side && br.fork.side !== br.side ? 0 : 1;
+      if (br.k === want) continue;
+      br.k = want ? 1 : Math.max(0, br.k - dt * 2.5);
+      br.tube.fade(br.k);
+    }
+    const n = wallDir(fr, w.th, tmp);
+    this.pos.copy(fr.pos).addScaledVector(right, lane).addScaledVector(n, Math.max(0, R - w.h));
+    this.fwd.copy(fr.tan);
+    // Near the necks the wall closes in on the line: ease "up" from the wall's to the rail's.
+    const wallK = THREE.MathUtils.smoothstep(R, 4, 12);
+    this.up.copy(fr.up).lerp(n.negate(), wallK).normalize();
+  }
+
+  /** Star-Fox-style strafing inside a circular corridor around the rail (warps). */
+  private strafeRide(tr: Transit, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number, inK: number, outK: number) {
+    const T = CFG.transfer;
+    const inp = this.ctl;
+    const len = tr.rail.length;
     const k = damp(T.strafeAccel, dt);
     tr.vx += (inp.steer * T.strafeSpeed - tr.vx) * k;
     tr.vy += (inp.climb * T.strafeSpeed - tr.vy) * k;
@@ -2197,16 +2304,10 @@ export class Game {
     this.pos.copy(fr.pos).addScaledVector(right, tr.ox + lane).addScaledVector(fr.up, tr.oy);
     this.fwd.copy(fr.tan);
     this.up.copy(fr.up);
-    this.roll += (-inp.steer * CFG.ship.rollMax - this.roll) * damp(8, dt);
+  }
 
-    // speed streaks
-    for (let i = 0; i < 3; i++) {
-      tmp2.copy(randomUnit(new THREE.Vector3())).multiplyScalar(10 + Math.random() * 16).add(this.pos).addScaledVector(fr.tan, 60);
-      this.particles.emit(tmp2, fr.tan.clone().multiplyScalar(-railSpeed * 0.6), this.shipHue.clone().multiplyScalar(0.35), 0.5, 0);
-    }
-
-    if (inp.fire) this.fireTransit(fr.tan, fr.up, right, railSpeed);
-
+  /** Gates, pods and rocks along a transit, and the arrival. */
+  private transitThings(tr: Transit, dt: number) {
     for (const ring of tr.rings) {
       ring.mesh.rotateZ(dt * 0.8);
       if (!ring.passed && tr.dist >= ring.dist) {
@@ -2290,6 +2391,13 @@ export class Game {
     const b = tr.target;
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
+    // The slide stays on the pause map once you're through: the way you came, branches you took.
+    if (tr.slide) {
+      this.clearTrail();
+      this.trail = tr.tunnels.filter((t) => t.group.visible);
+      tr.tunnels = tr.tunnels.filter((t) => !this.trail.includes(t));
+      for (const t of this.trail) t.group.visible = false;
+    }
     this.disposeTransit(tr);
     this.transit = null;
     this.clearBullets();
@@ -2358,6 +2466,17 @@ export class Game {
         moveAlong(b.u, b.f, b.speed * dt, b.body.orbit(b.alt));
         b.body.worldPos(b.u, b.alt, b.mesh.position);
         orient(b.mesh, b.body.upAt(b.u, tmp3), b.f);
+      } else if (b.tube && this.transit?.slide) {
+        const sl = this.transit.slide, t = b.tube;
+        t.d += t.vd * dt;
+        t.th += (t.vth / Math.max(4, sl.radius - t.h)) * dt;
+        let side = 0;
+        for (const f of sl.forks) if (t.d > f.d0 && t.d < f.d1) side = f.side;
+        const prev = tmp2.copy(b.pos);
+        wallPoint(sl, t.d, side, t.th, t.h, b.pos);
+        b.vel.copy(b.pos).sub(prev).divideScalar(Math.max(dt, 1e-4));
+        b.mesh.position.copy(b.pos);
+        orient(b.mesh, this.up, tmp2.copy(b.vel).normalize());
       } else {
         b.pos.addScaledVector(b.vel, dt);
         b.mesh.position.copy(b.pos);
@@ -2376,8 +2495,14 @@ export class Game {
           hit = true;
         }
       } else if (this.transit) {
+        const pts = this.transit.haz?.hitTest(p) ?? 0;
+        if (pts) {
+          if (pts > 0) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); this.audio.kill(0.45, 0, this.at(p)); }
+          this.splash(null, p, b.blast);
+          if (b.pierce > 0) b.pierce--; else hit = true;
+        }
         const rocks = this.transit.rocks;
-        for (let j = rocks.length - 1; j >= 0; j--) {
+        for (let j = rocks.length - 1; j >= 0 && !hit; j--) {
           if (b.pos.distanceTo(rocks[j].pos) < rocks[j].radius + 0.5) {
             this.score += 50;
             this.hud.callout('+50', rocks[j].pos, { small: true });
@@ -2398,6 +2523,8 @@ export class Game {
 
   /** A hit strips the most recent powerup level first; only an empty stack costs hull. */
   /** Steer a homing shot toward the nearest target. */
+  private seekFrame = newFrame();
+  private dvRight = new THREE.Vector3();
   private home(b: Bullet, dt: number) {
     if (b.kind === 'surface') {
       if (!this.seekTarget(b.mesh.position, b.f, tmp2)) return;
@@ -2407,6 +2534,16 @@ export class Game {
       turn(b.u, b.f, sgn * Math.min(ang, b.seek * dt));
       const tAlt = b.body.locate(tmp2);
       b.alt = THREE.MathUtils.clamp(b.alt + (tAlt - b.alt) * damp(5, dt), b.body.altMin * 0.5, b.body.altMax);
+    } else if (b.tube && this.transit?.slide) {
+      // Tube shots home by swinging round the tube toward the target.
+      const t = b.tube, dir = tmp.copy(b.vel).normalize();
+      if (!this.seekTarget(b.pos, dir, tmp2)) return;
+      const fr = this.transit.slide.rail.frameAt(t.d, this.seekFrame);
+      const right = tmp3.crossVectors(fr.tan, fr.up).normalize();
+      const lat = right.multiplyScalar(-Math.sin(t.th)).addScaledVector(fr.up, Math.cos(t.th));
+      const sp = Math.hypot(t.vd, t.vth);
+      const want = THREE.MathUtils.clamp(tmp2.sub(b.pos).dot(lat) * 4, -sp * 0.6, sp * 0.6);
+      t.vth += THREE.MathUtils.clamp(want - t.vth, -b.seek * sp * dt, b.seek * sp * dt);
     } else {
       const dir = tmp.copy(b.vel).normalize();
       if (!this.seekTarget(b.pos, dir, tmp2)) return;
@@ -2558,6 +2695,7 @@ export class Game {
     this.beats = [];
     this.phase = 'off';
     this.strikes.clear();
+    this.clearTrail();
     if (this.transit) {
       const tr = this.transit;
       for (const r of tr.rocks) this.scene.remove(r.mesh);
@@ -2607,7 +2745,7 @@ export class Game {
    * A kill's drop: the weapon an enemy carried (rolled at its spawn), or a repair in its place if you're
    * hurt; turrets and flak sometimes a repair.
    */
-  private drop(kind: string, at: THREE.Vector3, carry: Mod | null = null) {
+  private drop(kind: string, at: THREE.Vector3, carry: PickupKind | null = null) {
     if (this.mode !== 'surface') return;
     const b = this.current;
     const P = CFG.power;
@@ -2617,7 +2755,8 @@ export class Game {
       this.pickups.spawn(b, at, hurt && Math.random() < 0.25 ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
       return;
     }
-    if (carry) this.pickups.spawn(b, at, hurt && Math.random() < P.hullChance ? 'hull' : carry);
+    // A carrier drops what it was showing (a repair or its weapon: see the enemy's badge).
+    if (carry) this.pickups.spawn(b, at, carry);
     else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
   }
 
@@ -2750,7 +2889,17 @@ export class Game {
       const v = tan.clone().applyAxisAngle(up, yaw).multiplyScalar(railSpeed + (missile ? P.seekSpeed : S.bulletSpeed));
       const mods = this.mods();
       if (missile) mods.seek = P.seekTurn;
-      this.addBullet({ kind: 'free', pos: p, vel: v, life: (missile ? P.seekLife : S.bulletLife) * 1.5, mesh: this.shotMesh(missile), ...mods });
+      const tr = this.transit;
+      let tube: FreeBullet['tube'];
+      if (tr?.slide && tr.wall) {
+        // Pods sit a little off the ship: carry that offset as angle and height round the tube.
+        const w = tr.wall, R = Math.max(4, tr.slide.radius - w.h);
+        const off = tmp2.copy(p).sub(this.pos);
+        const sp = v.length();
+        tube = { d: tr.dist + 1, th: w.th + off.dot(right) / R, h: THREE.MathUtils.clamp(w.h + off.dot(up), 0.3, CFG.transfer.slideHMax + 2),
+          vd: sp * Math.cos(yaw), vth: -sp * Math.sin(yaw) };
+      }
+      this.addBullet({ kind: 'free', pos: p, vel: v, life: (missile ? P.seekLife : S.bulletLife) * 1.5, mesh: this.shotMesh(missile), tube, ...mods });
     }, 0.5);
   }
 
@@ -2772,6 +2921,7 @@ export class Game {
       }
     } else if (this.transit) {
       for (const r of this.transit.rocks) consider(r.pos);
+      for (const t of this.transit.haz?.targets() ?? []) consider(t);
     }
     return found;
   }
@@ -2783,6 +2933,8 @@ export class Game {
       this.field.splash(p, r, skip);
       this.structs.splash(body, p, r);
     } else if (this.transit) {
+      const pts = this.transit.haz?.splash(p, r) ?? 0;
+      if (pts) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); }
       const rocks = this.transit.rocks;
       for (let j = rocks.length - 1; j >= 0; j--) {
         if (rocks[j].pos.distanceTo(p) < r + rocks[j].radius) { this.score += 50; this.hud.callout('+50', rocks[j].pos, { small: true }); this.destroyRock(j); }
@@ -2849,7 +3001,10 @@ export class Game {
       this.pods = stack.map((m) => {
         const i = old.findIndex((p) => p.kind === m);
         if (i >= 0) return old.splice(i, 1)[0];
-        const mesh = pickupToken(m, 0.25);
+        // Outline only, a touch dimmer than the pickup: the build reads without crowding the ship.
+        const mesh = pickupToken(m, 0);
+        mesh.children[0].visible = false;
+        ((mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial).color.multiplyScalar(POD.bright);
         mesh.scale.setScalar(POD.size);
         this.scene.add(mesh);
         return { kind: m, mesh, pos: this.pos.clone(), off: new THREE.Vector3(), cd: Math.random() * CFG.power.seekInterval, age: Math.random() * 5 };
@@ -2935,6 +3090,7 @@ export class Game {
     const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
     // Looking down, the screen's up is the way you're heading.
     if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
+    this.tubeLean(look);
     this.outOfBody(look);
     const sw = this.sysWeight();
     this.systemView(look, sw);
@@ -2947,6 +3103,21 @@ export class Game {
     this.camera.fov = lerp(this.fovBase, Game.SYS_FOV, sw);
     this.camera.updateProjectionMatrix();
   }
+
+  /**
+   * On the slide, the follow camera lags your sweep round the tube: steering swings it the other way,
+   * so the ship slides off centre toward where it's going and the motion reads.
+   */
+  private tubeLean(look: THREE.Vector3) {
+    const w = this.transit?.wall;
+    if (!w || !this.transit?.slide) return;
+    const k = THREE.MathUtils.smoothstep(radiusAt(this.transit.slide, this.transit.dist), 6, 22);
+    const right = tmp.crossVectors(this.fwd, this.up).normalize();
+    const s = -(w.vth / CFG.transfer.slideWallSpeed) * Game.TUBE_LEAN * k;
+    this.camera.position.addScaledVector(right, s);
+    look.addScaledVector(right, s * 0.6);
+  }
+  private static readonly TUBE_LEAN = 1.5;
 
   /**
    * Blend the camera (already posed) out to the system view: high above the middle of the worlds, looking
@@ -3000,6 +3171,10 @@ export class Game {
     this.shipMesh.scale.setScalar(1 + e * 24);
     this.satellites.magnify(1 + e * 4);
     this.routes.view(w);
+    // Paused in a tunnel: all of it lights up, so you can see where it goes.
+    const rk = THREE.MathUtils.smoothstep(w, 0.2, 0.8);
+    if (this.transit) for (const t of this.transit.tunnels) t.reveal(rk);
+    for (const t of this.trail) { t.reveal(rk); t.group.visible = rk > 0.01; }
     this.sysNames(THREE.MathUtils.smoothstep(w, 0.6, 1));
   }
 
@@ -3110,13 +3285,29 @@ export class Game {
       bombsMax: CFG.bomb.max,
       routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
         .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open, fresh: l.open && !l.to.visited })),
+      progress: this.progress(),
     };
   }
 
-  /**
-   * The status line as an icon sentence: over a hole, its world and the way; in a gate's window, the gate
-   * and where it goes; at a locked one, the key and what it still needs (its guards, then a bomb).
-   */
+  /** The progress rows: every world with routes, in tier order (Kettle first, Crown last). */
+  private progressWorlds: Body[] = [];
+  private progress(): ProgressRow[] {
+    if (!this.progressWorlds.length || !this.bodies.includes(this.progressWorlds[0])) {
+      this.progressWorlds = this.bodies.filter((b) => b.links.length && !b.inverted).sort((a, b) => a.tier - b.tier);
+    }
+    // You're "on" the world you're at, or the one it's nested in (its hollow, the fight inside Kettle).
+    const cur = this.current;
+    const here = this.mode === 'surface' ? this.progressWorlds.find((b) => b === cur || b.center.distanceTo(cur.center) + cur.radius <= b.radius + 1) : null;
+    const hex = (b: Body) => `#${b.color.getHexString()}`;
+    return this.progressWorlds.map((b) => ({
+      color: hex(b),
+      visited: b.visited,
+      here: b === here,
+      keys: b.links.map((l) => ({ color: hex(l.to), open: l.open })),
+      master: b.ring ? (!b.ring.master.alive ? 'down' : b.ring.armed ? 'armed' : 'sealed') : undefined,
+    }));
+  }
+
   /** What to do here, under the world's name on arrival. Nothing in a hollow or the last fight. */
   private worldLine(b: Body): string | undefined {
     if (b.inverted) return undefined;
@@ -3141,32 +3332,14 @@ export class Game {
     return b.links.some((l) => !l.open && l.key?.alive);
   }
 
-  private statusLine(hole: { to: Body } | null, ls: ReturnType<Game['launchState']>, to: string): StatusPart[] {
-    if (hole) return [{ text: `${hole.to.inverted ? '↓' : '↑'} ${hole.to.name}`, color: `#${hole.to.color.getHexString()}` }];
-    if (!ls.link || ls.state === 'none') return [];
-    const c = `#${ls.link.to.color.getHexString()}`;
-    if (ls.state === 'ready') return [{ icon: 'gate', text: to, color: c }];
-    const key = ls.link.key;
-    if (key && keyShielded(key)) {
-      const guards = key.guards?.filter((g) => g.alive).length ?? 0;
-      return [{ text: to, color: c }, { icon: 'key', color: c }, { icon: 'shield', text: `×${guards}`, color: '#ff8aa0' }];
-    }
-    return [{ text: to, color: c }, { icon: 'key', color: c }, { text: '←' }, { icon: 'bomb' }];
-  }
-
   private updateHud(dt: number) {
     if (this.mode === 'surface') {
       const b = this.current;
-      const ls = this.launchState();
-      const to = ls.link?.to.name ?? '';
-      const hole = this.nearestHole(b);
-      const atHole = hole && this.u.angleTo(hole.u) * b.radius < 25;
       this.hud.update(dt, {
         bodyName: b.name,
         bodyInfo: '',
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
-        status: this.statusLine(atHole ? hole : null, ls, to),
         ...this.hudCommon(),
       });
     } else {
@@ -3176,7 +3349,6 @@ export class Game {
         bodyInfo: '',
         alt: 0, altMin: 0, altMax: 1,
         score: this.score, hull: this.hull, hullMax: CFG.ship.hull,
-        status: [],
         ...this.hudCommon(),
       });
     }

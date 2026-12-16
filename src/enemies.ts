@@ -3,7 +3,7 @@ import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
-import { CARRIES, type Mod, PICKUP_INFO, pickupToken, poseToken, tokenAxis } from './powerups';
+import { CARRIES, type Mod, PICKUP_INFO, type PickupKind, pickupToken, poseToken, tokenAxis } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
@@ -18,13 +18,15 @@ export interface PlayerView {
   u: THREE.Vector3;
   alt: number;
   pos: THREE.Vector3;
+  /** Hull below full: carriers that would patch you up show (and drop) a repair instead. */
+  hurt: boolean;
 }
 
 export interface EnemyEvents {
   score(points: number, at: THREE.Vector3): void;
   hurt(): void;
-  /** `carry`: the weapon it was carrying (decided at spawn), if any. */
-  killed(kind: KindName, at: THREE.Vector3, carry: Mod | null): void;
+  /** `carry`: the pickup it was showing (and so drops), if any. */
+  killed(kind: KindName, at: THREE.Vector3, carry: PickupKind | null): void;
   /** Something fired at you (for sound): where from, and whether it's a bursting orb. */
   fired?(at: THREE.Vector3, orb: boolean): void;
   /** An orb burst into its ring. */
@@ -54,6 +56,10 @@ interface Enemy {
   base: THREE.Color;
   /** The weapon this one will drop, rolled at spawn; the pickup rides overhead until then. */
   carry: Mod | null;
+  /** Rolled at spawn: while you're hurt, this carrier holds a repair instead of its weapon. */
+  repair: boolean;
+  /** What its badge shows right now (and what it will drop). */
+  shown: PickupKind | null;
   badge: THREE.Group | null;
 }
 
@@ -65,6 +71,8 @@ export interface FireOpts {
   burst?: { n: number; speed: number; curve?: number };
   fuse?: number;
   prox?: number;
+  /** Seconds in flight (default CFG.enemies.bulletLife). */
+  life?: number;
 }
 
 interface Kind {
@@ -109,7 +117,7 @@ export const KINDS: Record<KindName, Kind> = {
     },
   },
 
-  /** Keeps a standoff distance, telegraphs, then fires three 5-way fans. */
+  /** Keeps a standoff distance, telegraphs, then fires two 5-way fans. */
   lancer: {
     name: 'lancer', color: 0xff5040, hp: 3, score: 250, radius: 1.8,
     geo: () => new THREE.OctahedronGeometry(1).scale(0.7, 0.5, 2.2),
@@ -126,7 +134,7 @@ export const KINDS: Record<KindName, Kind> = {
       } else if (e.phase === 'aim') {
         F.steer(e, aim, 8, dt);
         e.t -= dt;
-        if (e.t <= 0) { e.phase = 'fire'; e.tele = false; e.n = 3; e.cd = 0; }
+        if (e.t <= 0) { e.phase = 'fire'; e.tele = false; e.n = 2; e.cd = 0; }
       } else {
         F.steer(e, aim, 3, dt);
         e.cd -= dt;
@@ -354,7 +362,7 @@ class EnemyBullets {
     b.speed = o.speed;
     b.accel = o.accel ?? 0;
     b.curve = o.curve ?? 0;
-    b.life = CFG.enemies.bulletLife;
+    b.life = o.life ?? CFG.enemies.bulletLife;
     b.burst = o.burst ?? null;
     b.orb = b.burst ? this.nextOrb++ : 0;
     b.fuse = o.fuse ?? 0;
@@ -406,7 +414,7 @@ class EnemyBullets {
       const a0 = Math.random() * TAU;
       for (let k = 0; k < n; k++) {
         v1.copy(b.f).applyAxisAngle(b.u, a0 + (k * TAU) / n);
-        this.spawn(b.owner, b.u, v1, b.alt, player.alt, { speed: b.burst!.speed, curve: b.burst!.curve });
+        this.spawn(b.owner, b.u, v1, b.alt, player.alt, { speed: b.burst!.speed, curve: b.burst!.curve, life: CFG.enemies.burstLife });
       }
       this.pool.push(b);
     }
@@ -457,6 +465,7 @@ export class EnemyField {
   private player!: PlayerView;
   private grace = 0;
   private nextId = 1;
+  private nextCancel = 1;
 
   constructor(private scene: THREE.Scene, private particles: Particles, private events: EnemyEvents, private camera: THREE.Camera) {
     scene.add(this.bullets.mesh, this.bullets.orbMesh);
@@ -471,7 +480,31 @@ export class EnemyField {
     return n;
   }
 
+  /**
+   * Firing slots: only so many shooters (enemies, turrets, flak) can be firing at once; the rest hold
+   * until one goes quiet. The world still looks hostile, but what can reach you at once is capped.
+   * A shooter keeps its slot while it keeps firing (a burst, a fan) and gives it up after a pause.
+   */
+  private shooters = new Map<number, number>();
+  private clock = 0;
+  private slots = 4;
+  mayFire(owner: number): boolean {
+    const W = CFG.enemies.shooterHold;
+    const last = this.shooters.get(owner);
+    if (last !== undefined && this.clock - last < W) { this.shooters.set(owner, this.clock); return true; }
+    let active = 0;
+    for (const [o, t] of this.shooters) {
+      if (this.clock - t < W) active++;
+      else this.shooters.delete(o);
+    }
+    if (active >= this.slots) return false;
+    this.shooters.set(owner, this.clock);
+    return true;
+  }
+
   enter(body: Body, roster: Roster, player: PlayerView) {
+    this.slots = CFG.enemies.shooters + body.tier;
+    this.shooters.clear();
     this.body = body;
     this.roster = roster;
     this.player = player;
@@ -496,6 +529,7 @@ export class EnemyField {
     const p = this.player;
     this.grace -= dt;
     this.canFire = this.grace <= 0;
+    this.clock += dt;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -515,12 +549,22 @@ export class EnemyField {
         orient(e.mesh, body.upAt(e.u, v1), e.f);
       }
       e.mesh.scale.setScalar(Math.min(1, e.age * 2));
+      if (e.carry) {
+        // What it holds follows your hull: a repair while you're hurt (if it rolled one), else its weapon.
+        const want: PickupKind = e.repair && p.hurt ? 'hull' : e.carry;
+        if (want !== e.shown) {
+          if (e.badge) { this.scene.remove(e.badge); disposeWire(e.badge); }
+          e.badge = pickupToken(want);
+          e.shown = want;
+          this.scene.add(e.badge);
+        }
+      }
       if (e.badge) {
         // The pickup itself rides above, along local up (so the enemy's body never hides it), moving as
         // it will once dropped: turning flat, breathing and bobbing. Only the loot frame waits for the drop.
         const up = body.upAt(e.u, v1);
         e.badge.position.copy(e.pos).addScaledVector(up, e.kind.radius + 1.6 + Math.sin(e.age * 3) * 0.3);
-        e.badge.scale.setScalar(PICKUP_INFO[e.carry!].size * (1 + 0.08 * Math.sin(e.age * 4)) * Math.min(1, e.age * 2));
+        e.badge.scale.setScalar(PICKUP_INFO[e.shown!].size * (1 + 0.08 * Math.sin(e.age * 4)) * Math.min(1, e.age * 2));
         poseToken(e.badge, e.age, tokenAxis(up, e.badge.position, this.camera));
       }
 
@@ -561,9 +605,16 @@ export class EnemyField {
       }
     }
     // Orbs and mines can be shot out before they go off. Their ids are negative to keep them apart.
+    // Plain bullets too: a shot that meets one knocks it out (and is spent), so firing ahead clears a way in.
     const list = this.bullets.list;
     for (let j = list.length - 1; j >= 0; j--) {
       const b = list[j];
+      if (!b.orb && pos.distanceTo(b.pos) < CFG.enemies.shotCancelRadius) {
+        this.particles.burst(b.pos, CANCEL_COLOR, 6, 5, 0.3);
+        this.events.score(10, b.pos);
+        this.bullets.removeAt(j);
+        return -1e6 - this.nextCancel++;
+      }
       if (b.orb && !ignore?.has(-b.orb) && pos.distanceTo(b.pos) < 1.4) {
         const id = -b.orb;
         this.particles.burst(b.pos, CANCEL_COLOR, 16, 8, 0.4);
@@ -646,12 +697,15 @@ export class EnemyField {
   }
 
   fire(e: Enemy, dir: THREE.Vector3, o: FireOpts) {
+    // Mines (dropped, not fired) don't need a slot.
+    if (o.speed > 0 && !this.mayFire(e.id)) return;
     this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, o);
     this.events.fired?.(e.pos, !!o.burst);
   }
 
   /** Fire on behalf of something that isn't an enemy (ground turrets). Owner ids < 0 by convention. */
   fireFrom(owner: number, u: THREE.Vector3, dir: THREE.Vector3, alt: number, o: FireOpts) {
+    if (!this.mayFire(owner)) return;
     this.bullets.spawn(owner, u, dir, alt, this.player.alt, o);
     if (this.body) this.events.fired?.(this.body.worldPos(u, alt, v1), !!o.burst);
   }
@@ -695,7 +749,7 @@ export class EnemyField {
     this.enemies.splice(i, 1);
     if (!scored) return;
     this.events.score(e.kind.score, e.pos);
-    this.events.killed(e.kind.name, e.pos, e.carry);
+    this.events.killed(e.kind.name, e.pos, e.shown);
     this.cancelBullets(e.id, e.pos);
     e.kind.onDeath?.(e, this);
   }
@@ -779,7 +833,9 @@ export class EnemyField {
     // Carriers roll for their drop now, so the ones that will pay out can show it.
     const m = CARRIES[kind.name];
     const carry = m && Math.random() < (CFG.power.drop[kind.name] ?? 0) ? m : null;
-    const badge = carry ? pickupToken(carry) : null;
+    const repair = !!carry && Math.random() < CFG.power.hullChance;
+    const shown: PickupKind | null = carry && (repair && this.player.hurt ? 'hull' : carry);
+    const badge = shown ? pickupToken(shown) : null;
     if (badge) {
       badge.scale.setScalar(0.01);
       this.scene.add(badge);
@@ -789,7 +845,7 @@ export class EnemyField {
       age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
       base: new THREE.Color(col),
-      carry, badge,
+      carry, repair, shown, badge,
     };
     kind.init(e);
     this.enemies.push(e);
