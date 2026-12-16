@@ -159,7 +159,7 @@ function autoGoal(intent: string): string {
 const MOD_NAME: Record<Mod, string> = { spread: 'Spread', seek: 'Seek', blast: 'Blast', pierce: 'Pierce' };
 const NUMBER = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
-const POD = { size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, v: 1.5, vArc: 40, vBack: 0.4, follow: 5 };
+const POD = { bright: 0.6, size: 0.4, front: 1.9, back: 1.7, frontArc: 90, backArc: 45, v: 1.5, vArc: 40, vBack: 0.4, follow: 5 };
 /** Bearings (degrees off the nose) for n pods spread evenly across ±arc, centred on `centre`. */
 function podBearings(n: number, centre: number, arc: number): number[] {
   if (n === 1) return [centre];
@@ -3001,7 +3001,10 @@ export class Game {
       this.pods = stack.map((m) => {
         const i = old.findIndex((p) => p.kind === m);
         if (i >= 0) return old.splice(i, 1)[0];
-        const mesh = pickupToken(m, 0.25);
+        // Outline only, a touch dimmer than the pickup: the build reads without crowding the ship.
+        const mesh = pickupToken(m, 0);
+        mesh.children[0].visible = false;
+        ((mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial).color.multiplyScalar(POD.bright);
         mesh.scale.setScalar(POD.size);
         this.scene.add(mesh);
         return { kind: m, mesh, pos: this.pos.clone(), off: new THREE.Vector3(), cd: Math.random() * CFG.power.seekInterval, age: Math.random() * 5 };
