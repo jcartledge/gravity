@@ -113,6 +113,7 @@ interface Transit {
   pods?: { pos: THREE.Vector3; kind: PickupKind; mesh: THREE.Object3D; pm: PickupMesh; age: number; taken: boolean }[];
 }
 
+const WHITE_TEXT = new THREE.Color(0xffffff);
 const COL = {
   ship: new THREE.Color(0x66ffff),
   hurt: new THREE.Color(0xff3050),
@@ -2596,7 +2597,9 @@ export class Game {
       this.shout('HULL CRITICAL');
       this.radio.say('Hull critical.', 'hull');
     } else {
-      this.shout('HULL BREACH');
+      // Held for the whole of what follows: the pull-away after a ship lost, or the game over.
+      // In red: the camera's pulling away over the world, and its own colour would vanish into it.
+      this.shouts.show('HULL BREACH', COL.hurt, 1, this.lives <= 1 ? CFG.ship.gameOverTime : Game.GHOST);
       this.radio.say('Hull breach.', 'hull');
     }
     this.music?.duck(0.7, 1);
@@ -2648,7 +2651,7 @@ export class Game {
         this.ghost = this.ghostLen = CFG.ship.gameOverTime;
         this.ghostFinal = true;
         this.slowmo = 0;
-        this.hud.ships(0, CFG.ship.lives, CFG.ship.gameOverTime, 0, true);
+        this.headline('Game over', WHITE_TEXT, 2, CFG.ship.gameOverTime);
         this.radio.say('Game over.');
       }
     }
@@ -2816,8 +2819,8 @@ export class Game {
   }
 
   /** News about you: wireframe letters up over the sky, in the colour of the world you're on. */
-  private shout(text: string) {
-    this.shouts.show(text, (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color);
+  private shout(text: string, life?: number) {
+    this.shouts.show(text, (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color, 1, life);
   }
 
   /** Every shot carries the build's blast and pierce, the ship's and the pods' alike. */
