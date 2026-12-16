@@ -609,10 +609,13 @@ export function populate(body: Body, neighbours: Body[], features: Features, kee
       make('pylon', ring(24, (i / posts) * Math.PI * 2), body.altMax * (0.35 + r() * 0.2), wallColor);
     }
     // Outer turrets at 32, flak at 28 between them.
-    const outer = 2 + body.tier;
+    // A world with more than two keys shares out its outer defences between them, so a crossroads
+    // world (Mire) isn't a step harder than the deeper worlds beyond it.
+    const share = Math.min(1, 2 / body.links.length);
+    const outer = Math.max(1, Math.round((2 + body.tier) * share));
     const ph = r() * Math.PI * 2;
     for (let i = 0; i < outer; i++) make('turret', ring(32, ph + (i / outer) * Math.PI * 2));
-    const flak = 1 + body.tier;
+    const flak = Math.max(1, Math.round((1 + body.tier) * share));
     for (let i = 0; i < flak; i++) make('flak', ring(28, ph + ((i + 0.5) / flak) * Math.PI * 2));
   }
 
