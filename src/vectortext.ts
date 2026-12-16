@@ -81,3 +81,67 @@ export function textMesh(text: string, size: number, color: THREE.ColorRepresent
   mesh.frustumCulled = false;
   return { mesh, width };
 }
+
+interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number }
+
+/**
+ * Announcements about you ("SPREAD PLUS ONE", "HULL DAMAGE"): wireframe letters held in front of the
+ * camera, high up over the sky. They fade in, hold, and fade out; a newer one takes the line under the
+ * ones still showing.
+ */
+export class Announcer {
+  private list: Shout[] = [];
+  private static readonly DEPTH = 14;
+  /** Height up the screen (fraction of the half-height above centre). */
+  private static readonly UP = 0.47;
+  private static readonly SIZE = 0.75;
+  private static readonly LIFE = 1.7;
+  private static readonly LINE = 1.5;
+
+  constructor(private scene: THREE.Scene) {}
+
+  show(text: string, color: THREE.Color) {
+    // The last word on a crowded screen: three at once is plenty.
+    while (this.list.length >= 3) this.drop(0);
+    const c = color.clone().multiplyScalar(2.2);
+    const { mesh, width } = textMesh(text, Announcer.SIZE, c);
+    (mesh.material as THREE.LineBasicMaterial).opacity = 0;
+    this.scene.add(mesh);
+    // Older lines step up; the new one takes the bottom line.
+    for (const s of this.list) s.slot++;
+    this.list.push({ mesh, width, age: 0, slot: 0 });
+  }
+
+  /** Pin to the camera. `dt` is game time (they hold while paused); `visible` hides them (the pause map). */
+  update(dt: number, camera: THREE.PerspectiveCamera, visible: boolean) {
+    const D = Announcer.DEPTH;
+    const halfH = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * D;
+    const halfW = halfH * camera.aspect;
+    camera.updateMatrixWorld();
+    for (let i = this.list.length - 1; i >= 0; i--) {
+      const s = this.list[i];
+      s.age += dt;
+      if (s.age >= Announcer.LIFE) { this.drop(i); continue; }
+      const k = s.age / Announcer.LIFE;
+      const fade = k < 0.07 ? k / 0.07 : 1 - THREE.MathUtils.smoothstep(k, 0.7, 1);
+      (s.mesh.material as THREE.LineBasicMaterial).opacity = fade;
+      s.mesh.visible = visible;
+      // Narrow screens: shrink to fit.
+      const fit = Math.min(1, (halfW * 1.8) / s.width);
+      s.mesh.scale.setScalar(fit);
+      s.mesh.position.set(0, halfH * Announcer.UP + s.slot * Announcer.LINE * fit + k * 0.3, -D).applyMatrix4(camera.matrixWorld);
+      s.mesh.quaternion.copy(camera.quaternion);
+    }
+  }
+
+  clear() {
+    while (this.list.length) this.drop(0);
+  }
+
+  private drop(i: number) {
+    const s = this.list.splice(i, 1)[0];
+    this.scene.remove(s.mesh);
+    s.mesh.geometry.dispose();
+    (s.mesh.material as THREE.Material).dispose();
+  }
+}

@@ -26,6 +26,7 @@ import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wir
 import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
+import { Announcer } from './vectortext';
 import { buildSlide, bump, radiusAt, wallDir, wallPoint, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
@@ -367,6 +368,7 @@ export class Game {
     });
     this.enterField(this.current, this.current.roster);
     this.pickups = new Pickups(this.scene, this.particles, this.camera);
+    this.shouts = new Announcer(this.scene);
     this.structs = new StructureSystem(this.particles, {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
       shieldDown: (key) => this.onShieldDown(key),
@@ -491,6 +493,7 @@ export class Game {
     if (scale > 0.001) this.update(dt * scale);
     // Fully paused: the world holds, but the camera still drifts out of body.
     else this.updateCamera(0);
+    this.shouts.update(dt * scale, this.camera, eased < 0.05);
   }
   /** Real seconds since the pause began (for the camera's drift). */
   private pauseT = 0;
@@ -735,7 +738,7 @@ export class Game {
       this.bombCd = CFG.bomb.cooldown;
       this.bombs -= 1;
       // Out, with something still to crack: say so once the last one's landed (it may have done the job).
-      if (this.bombs === 0) this.beats.push({ t: 1.6, fn: () => { if (this.bombs === 0 && this.needsBombs()) { this.hud.callout('NO BOMBS', this.pos, { icon: 'bomb', color: '#ffe066', follow: true }); this.radio.say('No bombs.'); } } });
+      if (this.bombs === 0) this.beats.push({ t: 1.6, fn: () => { if (this.bombs === 0 && this.needsBombs()) { this.shout('NO BOMBS'); this.radio.say('No bombs.'); } } });
       this.bombSys.drop(this.pos, bombVel);
       // The whistle lasts the fall: thrown up at throwUp, pulled down by this world's gravity from this height.
       const g = b.gravity * CFG.bomb.gravity;
@@ -1990,6 +1993,7 @@ export class Game {
 
   /** Tunnels flown, kept to show on the pause map. */
   private trail: WarpTunnel[] = [];
+  private shouts!: Announcer;
   /** 0..1 how far the slide has taken the controls to level you off at its end. */
   private levelOut = 0;
   private clearTrail() {
@@ -2591,7 +2595,7 @@ export class Game {
       if (this.hull === 1 && !this.loadout.stack.length) {
         this.beats.push({ t: 1.1, fn: () => {
           if (this.hull !== 1 || this.loadout.stack.length || this.gameOver > 0) return;
-          this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
+          this.shout('HULL CRITICAL');
           this.radio.say('Hull critical.', 'hull');
         } });
       }
@@ -2599,13 +2603,13 @@ export class Game {
     }
     this.hull -= 1;
     if (this.hull > 1) {
-      this.hud.callout('HULL DAMAGE', this.pos, { color: '#ff4060', follow: true });
+      this.shout('HULL DAMAGE');
       this.radio.say('Hull damage.', 'hull');
     } else if (this.hull === 1) {
-      this.hud.callout('HULL CRITICAL', this.pos, { color: '#ff4060', follow: true });
+      this.shout('HULL CRITICAL');
       this.radio.say('Hull critical.', 'hull');
     } else {
-      this.hud.callout('HULL BREACH', this.pos, { color: '#ff4060' });
+      this.shout('HULL BREACH');
       this.radio.say('Hull breach.', 'hull');
     }
     this.music?.duck(0.7, 1);
@@ -2715,6 +2719,7 @@ export class Game {
     this.phase = 'off';
     this.strikes.clear();
     this.clearTrail();
+    this.shouts.clear();
     if (this.transit) {
       const tr = this.transit;
       for (const r of tr.rocks) this.scene.remove(r.mesh);
@@ -2792,7 +2797,7 @@ export class Game {
       // Stealth tracks hull health: repairs restore it, up to the limit.
       const before = this.hull;
       this.hull = Math.min(CFG.ship.hull, this.hull + 1);
-      this.hud.callout(this.hull > before ? 'HULL REPAIRED' : 'HULL FULL', this.pos, { icon: 'hull', color: '#ffffff', follow: true });
+      this.shout(this.hull > before ? 'HULL REPAIRED' : 'HULL FULL');
       if (this.hull > before) this.radio.say('Hull repaired.', 'hull');
       return;
     }
@@ -2808,8 +2813,15 @@ export class Game {
 
   /** One line, said and shown the same: "Spread plus one." over the radio is SPREAD PLUS ONE on screen. */
   private announce(line: string, at: THREE.Vector3, opts: Parameters<Hud['callout']>[2]) {
-    this.hud.callout(line.replace(/\.$/, '').toUpperCase(), at, opts);
+    const text = line.replace(/\.$/, '').toUpperCase();
+    if (opts?.follow) this.shout(text);
+    else this.hud.callout(text, at, opts);
     this.radio.say(line);
+  }
+
+  /** News about you: wireframe letters up over the sky, in the colour of the world you're on. */
+  private shout(text: string) {
+    this.shouts.show(text, (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color);
   }
 
   /** Every shot carries the build's blast and pierce, the ship's and the pods' alike. */
