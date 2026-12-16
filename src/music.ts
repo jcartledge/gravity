@@ -148,7 +148,7 @@ export class Music {
     (this.song.tail ?? this.song.out).connect(this.mix);
     this.song.out.gain.setValueAtTime(0, t);
     // Level trims, measured so each track sits near the same loudness.
-    const trim: Record<TrackName, number> = { kettle: 1.5, crucible: 0.85, core: 0.8, warp: 0.6, halo: 1.1, mire: 1.8, hollow: 2.6, vane: 1.6, crown: 1.35, slide: 1.5 };
+    const trim: Record<TrackName, number> = { kettle: 1.5, crucible: 0.85, core: 0.65, warp: 0.6, halo: 1.1, mire: 1.8, hollow: 2.6, vane: 1.6, crown: 1.35, slide: 1.5 };
     // Into the warp the wash swells up; out of it the beat lands with the capture's boom.
     this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : 0.03));
     this.n = 0;
@@ -409,7 +409,7 @@ abstract class Base implements Song {
   }
 
   /** A chord of detuned saws through a lowpass that opens slowly: pads and stabs. */
-  protected chord(t: number, notes: number[], o: { a: number; hold: number; r: number; vol: number; cutoff: number; sweep?: number; dest: AudioNode; wave?: OscillatorType }) {
+  protected chord(t: number, notes: number[], o: { a: number; hold: number; r: number; vol: number; cutoff: number; sweep?: number; dest: AudioNode; wave?: OscillatorType; detunes?: number[] }) {
     const c = this.ctx;
     const f = c.createBiquadFilter();
     f.type = 'lowpass';
@@ -424,7 +424,7 @@ abstract class Base implements Song {
     f.connect(g).connect(o.dest);
     const end = t + o.a + o.hold + o.r + 0.05;
     for (const n of notes) {
-      for (const det of [-8, 8]) {
+      for (const det of o.detunes ?? [-8, 8]) {
         const osc = c.createOscillator();
         osc.type = o.wave ?? 'sawtooth';
         osc.frequency.value = midi(n);
@@ -531,12 +531,18 @@ class TB303 {
  * breathes over 32 bars, rim shots and a shaker in the groove, the line walking A–F–G in the peak with
  * stabs, and the breakdown: the wash under the line, a clap roll back into the drop.
  */
+/** The core's chords, two bars each over eight: Am, F, G, Em (as shifts from A). */
+const CORE_WALK = [0, 0, -4, -4, -2, -2, -5, -5];
+
 class Acid extends Base {
   bpm: number;
   private line: AcidStep[];
   private tb: TB303;
   private tb2: TB303 | null = null;
   private stabBus: GainNode;
+  /** The core's trance pad, and the gain the kick pumps it through. */
+  private padBus: GainNode | null = null;
+  private pump: GainNode | null = null;
   private rnd = rng(Math.floor(Math.random() * 1e9));
 
   /** The fight inside Kettle: faster, no let-up, the line dirtier, and a second line an octave up. */
@@ -554,6 +560,11 @@ class Acid extends Base {
       this.tb2.level.gain.value = 0.45;
     }
     this.stabBus = this.bus(0.35, 0.35);
+    if (hard) {
+      this.padBus = this.bus(0.5, 0.2);
+      this.pump = ctx.createGain();
+      this.pump.connect(this.padBus);
+    }
   }
 
   stop(t: number) {
@@ -580,7 +591,16 @@ class Acid extends Base {
     const breakdown = phrase === 3 && e < 0.7;
     const kickOn = !(breakdown && inBar < 6);
 
-    if (kickOn && s16 % 4 === 0) this.kick(t, this.hard ? 1.15 : 1);
+    if (kickOn && s16 % 4 === 0) {
+      this.kick(t, this.hard ? 1.15 : 1);
+      // The pad pumps: ducked on the kick, swelling back up through the beat.
+      if (this.pump) {
+        const g = this.pump.gain;
+        g.cancelScheduledValues(t);
+        g.setValueAtTime(0.15, t + 0.005);
+        g.linearRampToValueAtTime(1, t + this.beat * 0.85);
+      }
+    }
     // Hats: off-beat opens, swung sixteenths with accents.
     if (s16 % 4 === 2) this.hat(t + sw, phrase > 0 || e > 0.4, 0.16);
     else if (phrase > 0 || e > 0.3) this.hat(t + sw, false, s16 % 2 ? 0.045 : 0.08);
@@ -592,8 +612,8 @@ class Acid extends Base {
     // Building out of the breakdown: a roll that tightens into the drop.
     if (phrase === 3 && inBar >= 6 && s16 % (inBar === 7 && s16 >= 8 ? 1 : 2) === 0) this.clap(t, 0.08 + (s16 / 16) * 0.2);
 
-    // The line: in the peak it walks A, F, G.
-    const tr = phrase === 2 ? [0, 0, 0, 0, -4, -4, -2, -2][inBar] : 0;
+    // The line: in the peak it walks A, F, G. In the core it rides the pad's chords the whole way: Am, F, G, Em.
+    const tr = this.hard ? (phrase === 0 && inBar < 4 ? 0 : CORE_WALK[inBar]) : phrase === 2 ? [0, 0, 0, 0, -4, -4, -2, -2][inBar] : 0;
     const p = this.line[s16];
     const prev = this.line[(s16 + 15) % 16];
     const sweep = 0.5 + 0.5 * Math.sin((n / (16 * 32)) * Math.PI * 2 - Math.PI / 2); // breathes over 32 bars
@@ -610,8 +630,17 @@ class Acid extends Base {
     // Peak phrase (or busy moments): chord stabs on the off-beats, washed in echo, following the walk.
     if ((phrase === 2 || e > 0.75) && (s16 === 6 || s16 === 14) && bar % 2 === 1) {
       const r = 57 + tr;
-      const major = tr !== 0;
+      const major = tr === -4 || tr === -2;
       this.chord(t, [r, r + (major ? 4 : 3), r + 7, r + 10], { a: 0.004, hold: 0.04, r: 0.25, vol: 0.06, cutoff: 2400, sweep: 900, dest: this.stabBus });
+    }
+    // The core's pad: big detuned saws on the chord, two bars each, swelling, filter opening with the fight.
+    if (this.pump && s16 === 0 && inBar % 2 === 0) {
+      const root = 57 + tr;
+      const major = tr === -4 || tr === -2;
+      const r = root < 55 ? root + 12 : root;
+      const notes = [r - 12, r, r + (major ? 4 : 3), r + 7, r + 12, r + 12 + (major ? 4 : 3)];
+      const len = this.beat * 8;
+      this.chord(t, notes, { a: 0.25, hold: len - 0.35, r: 0.6, vol: 0.018, cutoff: 900 + e * 900, sweep: 2600 + e * 2400 + this.m.open * 2000, dest: this.pump, detunes: [-22, -9, 0, 9, 22] });
     }
     // The wash: the breakdown's bed, and a quieter one under the peak (on the walk's chords).
     if (breakdown && s16 === 0 && inBar % 4 === 0) this.wash(t, inBar % 8 < 4 ? 57 : 53, 4, { vol: 0.05 });
