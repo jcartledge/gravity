@@ -1100,7 +1100,7 @@ export class Game {
     if (ring.armed || !ring.beacons.every((x) => x.live)) return;
     ring.armed = true;
     crown.roster.count += 6;
-    this.hud.banner('Crown armed', 2.8, { color: `#${crown.color.getHexString()}`, sub: 'kill the guards, bomb the master key' });
+    this.headline('Crown armed', crown.color, 1.5, 2.8);
     this.radio.say('Crown armed. Bomb the master key.');
     const m = ring.master;
     // The dome stays, held up now by a ring of guards, and the key calls in its defence.
@@ -1166,7 +1166,7 @@ export class Game {
   /** The master key's gone: the ring burns out and the final gate rises on the pole. */
   private clearRing(ring: SocketRing) {
     ring.cleared = true;
-    this.hud.banner('Final gate', 2.4);
+    this.headline('Final gate');
     this.radio.say('Final gate.');
     const b = this.current;
     const g = b.worldPos(ring.axis, 0.2, new THREE.Vector3());
@@ -1233,7 +1233,7 @@ export class Game {
     this.particles.burst(this.pos, new THREE.Color(0xffffff), 260, 30, 1.6);
     this.hud.flash('#ffffff', 0.7, 1.2);
     this.bloomBoost = 0.8;
-    this.hud.banner('Stage clear', 9, { big: true, sub: String(this.score) });
+    this.headline('Stage clear', undefined, 2, 9);
     this.radio.say('Stage clear.');
     this.audio.bigBoom({}, [261.6, 329.6, 392, 493.9]);
   }
@@ -2821,9 +2821,9 @@ export class Game {
   }
 
   /** A big beat (a world reached, a route opened): its name in large letters over the sky. */
-  private headline(title: string, color?: THREE.Color) {
+  private headline(title: string, color?: THREE.Color, size = 1.5, life = 2.6) {
     const c = color ?? (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color;
-    this.shouts.show(title, c, 1.5, 2.6);
+    this.shouts.show(title, c, size, life);
   }
 
   /** News about you: wireframe letters up over the sky, in the colour of the world you're on. */
