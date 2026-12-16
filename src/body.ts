@@ -199,9 +199,21 @@ export class Body {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    return new THREE.Points(
+    this.ceiling = new THREE.Points(
       g,
       new THREE.PointsMaterial({ color: this.color.clone().multiplyScalar(0.35), size: 0.12 }),
     );
+    return this.ceiling;
+  }
+  /** The ceiling dots (the band's top), for the system view to light up the world you're on. */
+  ceiling: THREE.Points | null = null;
+
+  /** Brighten the ceiling dots: 0 as normal .. 1 lit right up (the system view's "you are here"). */
+  glowCeiling(k: number) {
+    const m = this.ceiling?.material as THREE.PointsMaterial | undefined;
+    if (!m) return;
+    const base = (m.userData.baseColor as THREE.Color | undefined) ?? this.color.clone().multiplyScalar(0.35);
+    m.color.copy(base).multiplyScalar((this._visited ? 1 : 0.32) * (1 + 4 * k));
+    m.size = 0.12 * (1 + 6 * k);
   }
 }
