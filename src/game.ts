@@ -315,7 +315,7 @@ export class Game {
   private seekCd = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
+    this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, Game.FAR);
 
     this.bodies = [];
     this.current = this.loadWorld();
@@ -526,6 +526,8 @@ export class Game {
    * system, every world at its size and place, and drifts slowly there.
    */
   private static readonly SYS_FOV = 50;
+  /** The camera's far plane, close in (the system view reaches further when it needs to). */
+  private static readonly FAR = 5000;
   /** The worlds to frame: the outer ones (worlds nested inside another are hidden in it anyway). */
   private sysWorlds: Body[] = [];
   private fovBase = -1;
@@ -3223,6 +3225,14 @@ export class Game {
       this.camera.position.lerp(at, e);
       look.lerp(c, e);
       this.camera.up.lerp(head, w).normalize();
+    }
+    // On a tall (portrait) screen the view has to stand much further back to fit the worlds across its
+    // width: reach the far plane out to the furthest of them, and back to normal once in close again.
+    let far = Game.FAR;
+    if (w > 0) for (const b of this.sysWorlds) far = Math.max(far, this.camera.position.distanceTo(b.center) + b.radius * 2);
+    if (far !== this.camera.far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
     }
     this.shipMesh.scale.setScalar(1 + e * 24);
     this.satellites.magnify(1 + e * 4);
