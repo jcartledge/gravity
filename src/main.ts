@@ -8,9 +8,17 @@ import { starfield } from './fx';
 import { MOBILE } from './config';
 import { Perf } from './perf';
 
-// Phones: the scene draws through the composer, which has no MSAA anyway, so the screen's own MSAA only
-// costs (it would cover the final copy and the radar). And 60 fps on high-refresh screens: see the loop.
-const RATIO = Math.min(devicePixelRatio, 2);
+// Phones render at 1x: about a quarter of the pixels of 2x, for the GPU to fill and for bloom to blur, and
+// an integer scale (fractional ones like 1.5x look worse than either). Without the screen's own MSAA,
+// which only ever covered the final copy and the radar (the scene draws through the composer, which has
+// none). And 60 fps on high-refresh screens: see the loop.
+const RATIO = MOBILE ? 1 : Math.min(devicePixelRatio, 2);
+/**
+ * The glow's reach is counted in its own pixels, so at 1x it spreads twice as far across the screen:
+ * phones get it gentler and tighter to look like the 2x glow.
+ */
+const GLOW = MOBILE ? 0.6 : 0.85;
+const GLOW_RADIUS = MOBILE ? 0.3 : 0.4;
 
 const renderer = new THREE.WebGLRenderer({ antialias: !MOBILE, powerPreference: 'high-performance' });
 renderer.setPixelRatio(RATIO);
@@ -24,7 +32,7 @@ game.scene.add(stars);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(game.scene, game.camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.85, 0.4, 0.05);
+const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), GLOW, GLOW_RADIUS, 0.05);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
@@ -51,7 +59,7 @@ renderer.setAnimationLoop((now: number) => {
   const dt = Math.min(clock.getDelta(), 1 / 30);
   game.tick(dt);
   stars.position.copy(game.camera.position); // stars at infinity
-  bloom.strength = 0.85 + game.bloomBoost;
+  bloom.strength = GLOW + game.bloomBoost;
   game.settleMatrices();
   composer.render();
   game.radar.render(renderer);
