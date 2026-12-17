@@ -1,4 +1,4 @@
-import type { Audio } from './audio';
+import { steer, type Audio } from './audio';
 
 /**
  * Music: a step sequencer running a little ahead of the audio clock, and songs made of synth voices.
@@ -113,9 +113,9 @@ export class Music {
     if (k === this.hushK) return;
     this.hushK = k;
     const t = this.ctx.currentTime;
-    this.hush.frequency.setTargetAtTime(20000 * Math.pow(120 / 20000, k), t, 0.012);
-    this.hush.Q.setTargetAtTime(0.7 + 1.3 * k, t, 0.012);
-    this.mix.gain.setTargetAtTime(1 - 0.25 * k, t, 0.012);
+    steer(this.hush.frequency, 20000 * Math.pow(120 / 20000, k), t, 0.012);
+    steer(this.hush.Q, 0.7 + 1.3 * k, t, 0.012);
+    steer(this.mix.gain, 1 - 0.25 * k, t, 0.012);
   }
 
   private swap(t: number) {
@@ -155,13 +155,25 @@ export class Music {
     this.next = t;
   }
 
+  /** For the #perf readout: steps that went in already late (cut short or lost), and the timer's longest wait (ms). */
+  late = 0;
+  timerGap = 0;
+  private lastTick = 0;
+
   private tick() {
+    const wall = performance.now();
+    if (this.lastTick) this.timerGap = Math.max(this.timerGap, wall - this.lastTick);
+    this.lastTick = wall;
     if (this.ctx.state !== 'running' || !this.song) return;
-    const ahead = this.ctx.currentTime + 0.15;
+    // Notes go in this far ahead. The timer runs on the page's thread, so a long frame or a pause for
+    // garbage collection holds it up; on a phone, especially one that has warmed up, those can run past
+    // 100 ms, and a note scheduled late is cut short or lost.
+    const ahead = this.ctx.currentTime + 0.3;
     if (this.next < this.ctx.currentTime - 0.5) this.next = this.ctx.currentTime + 0.02; // after a stall, don't machine-gun to catch up
     while (this.next < ahead) {
       // Changes land on the bar (into the warp wash: on the next beat, it has no bar to wait for).
       if (this.pending && this.n % (this.pending === 'warp' ? 4 : 16) === 0) this.swap(this.next);
+      if (this.next < this.ctx.currentTime) this.late++;
       try {
         this.song.step(this.n, this.next);
       } catch (err) {

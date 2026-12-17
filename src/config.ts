@@ -114,3 +114,6 @@ export const CFG = {
   autopilotIdle: 5, // seconds with no input before the autopilot takes over
   hatchSpot: 70, // a hidden hatch gets its (small) marker within this arc distance
 };
+
+/** A phone or tablet (touch is the main input): the render and audio budgets are set lower. */
+export const MOBILE = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;

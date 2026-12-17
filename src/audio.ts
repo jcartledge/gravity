@@ -1,3 +1,5 @@
+import { MOBILE } from './config';
+
 /**
  * Sound: everything is synthesised live (Web Audio), nothing is loaded. Two channels, effects and music,
  * each with its own level and on/off (kept between visits), into a shared reverb and a limiter.
@@ -30,7 +32,33 @@ interface Placed {
 /** How long a voice keeps following its point: longer than any one-shot effect rings. */
 const PLACED_LIFE = 4;
 
+/** Sounds steered from the frame loop (the engine, the gate's pull, placed voices) move at most this often (s): every other frame at 60 fps. */
+const STEER_GAP = 0.025;
+
 const airFreq = (far: number) => 600 + 16000 * (1 - far) ** 2.5;
+
+/** Where each steered param is headed, and from where, so its current value can be worked out. */
+const steering = new WeakMap<AudioParam, { from: number; to: number; t0: number; tc: number }>();
+
+/**
+ * Glide a long-lived param toward `to` (time constant `tc`), from code that runs every frame. Each call
+ * is an automation event handed to the audio thread, and the engine, the gate's pull and every placed
+ * voice add up to dozens a frame: real work on a phone's audio thread. So a change too small to hear is
+ * skipped, and the list is cleared each time (older engines never trimmed it), picking up from where the
+ * glide has got to, worked out here since a param's own value isn't reliable mid-automation everywhere.
+ * Only for params nothing else automates.
+ */
+export function steer(p: AudioParam, to: number, t: number, tc: number) {
+  let s = steering.get(p);
+  if (s && Math.abs(to - s.to) <= Math.max(1e-4, Math.abs(s.to) * 0.004)) return;
+  const from = s ? s.to + (s.from - s.to) * Math.exp(-Math.max(0, t - s.t0) / s.tc) : p.value;
+  p.cancelScheduledValues(0);
+  p.setValueAtTime(from, t);
+  p.setTargetAtTime(to, t, tc);
+  // One record per param, updated in place: nothing new for the collector each frame.
+  if (!s) steering.set(p, (s = { from, to, t0: t, tc }));
+  else { s.from = from; s.to = to; s.t0 = t; s.tc = tc; }
+}
 
 type Wave = OscillatorType;
 
@@ -157,7 +185,9 @@ export class Audio {
       if (this.ctx.state !== 'running' && !document.hidden) void this.ctx.resume();
       return;
     }
-    const ctx = (this.ctx = new AudioContext({ latencyHint: 'interactive' }));
+    // Phones get a bigger output buffer: a few ms more latency, but room to ride out a busy or hot CPU
+    // without the sound breaking up.
+    const ctx = (this.ctx = new AudioContext({ latencyHint: MOBILE ? 'balanced' : 'interactive' }));
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -6;
     limiter.knee.value = 4;
@@ -331,7 +361,9 @@ export class Audio {
 
   /** Push the settings to the mix, and save them. */
   apply() {
-    localStorage.setItem(KEY, JSON.stringify(this.settings));
+    try {
+      localStorage.setItem(KEY, JSON.stringify(this.settings));
+    } catch { /* private mode, or a sandboxed frame */ }
     if (!this.ctx) return;
     const s = this.settings;
     const t = this.ctx.currentTime;
@@ -392,20 +424,23 @@ export class Audio {
   /** Where a world point sits for the listener now (set by the game); placed voices follow it. */
   place: ((src: { x: number; y: number; z: number }, k: number) => Pos) | null = null;
   private placed: Placed[] = [];
+  private followed = 0;
 
   /** Every frame: re-aim the voices still ringing at the points they came from, as the ship moves. */
   follow() {
     const ctx = this.ctx;
     if (!ctx || !this.place || this.placed.length === 0) return;
     const now = ctx.currentTime;
+    if (now - this.followed < STEER_GAP) return;
+    this.followed = now;
     let j = 0;
     for (const v of this.placed) {
       if (now > v.until) continue;
       const p = this.place(v.src, v.k);
       // Smoothed a touch, so a frame hitch doesn't click.
-      v.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, p.pan ?? 0)), now, 0.03);
-      v.lvl.gain.setTargetAtTime(p.gain ?? 1, now, 0.03);
-      v.air?.frequency.setTargetAtTime(airFreq(p.far ?? 0), now, 0.05);
+      steer(v.pan.pan, Math.max(-1, Math.min(1, p.pan ?? 0)), now, 0.04);
+      steer(v.lvl.gain, p.gain ?? 1, now, 0.04);
+      if (v.air) steer(v.air.frequency, airFreq(p.far ?? 0), now, 0.05);
       this.placed[j++] = v;
     }
     this.placed.length = j;
@@ -554,6 +589,7 @@ export class Audio {
 
   // ---------------------------------------------------------------- engine
 
+  private engAt = 0;
   private eng: { gain: GainNode; oscs: OscillatorNode[]; filter: BiquadFilterNode; hiss: GainNode; hissF: BiquadFilterNode } | null = null;
 
   private buildEngine() {
@@ -603,14 +639,16 @@ export class Audio {
     if (!this.eng) this.buildEngine();
     const e = this.eng!;
     const t = this.ctx!.currentTime;
-    e.gain.gain.setTargetAtTime(level * 0.04, t, 0.12);
+    if (t - this.engAt < STEER_GAP) return;
+    this.engAt = t;
+    steer(e.gain.gain, level * 0.04, t, 0.12);
     const f = 110 + speed * 45;
-    e.oscs[0].frequency.setTargetAtTime(f, t, 0.2);
-    e.oscs[1].frequency.setTargetAtTime(f, t, 0.2);
-    e.oscs[2].frequency.setTargetAtTime(f * 2, t, 0.2);
-    e.filter.frequency.setTargetAtTime(500 + speed * 600 + Math.max(0, push) * 700, t, 0.1);
-    e.hissF.frequency.setTargetAtTime(500 + speed * 1500, t, 0.2);
-    e.hiss.gain.setTargetAtTime(0.1 + speed * 0.25, t, 0.2);
+    steer(e.oscs[0].frequency, f, t, 0.2);
+    steer(e.oscs[1].frequency, f, t, 0.2);
+    steer(e.oscs[2].frequency, f * 2, t, 0.2);
+    steer(e.filter.frequency, 500 + speed * 600 + Math.max(0, push) * 700, t, 0.1);
+    steer(e.hissF.frequency, 500 + speed * 1500, t, 0.2);
+    steer(e.hiss.gain, 0.1 + speed * 0.25, t, 0.2);
   }
 
   /** Homing missile away: a rising chirp. */
@@ -879,6 +917,7 @@ export class Audio {
     this.pullV = { gain, pan, band, oscs, lp, lfo, depth };
   }
 
+  private pullAt = 0;
   /** The warp gate's pull, every frame: `k` 0..1 is how close you are, `pan` where the gate is. Rises, brightens and throbs faster. */
   pull(k: number, pan = 0) {
     if (!this.running) return;
@@ -888,15 +927,19 @@ export class Audio {
     }
     const v = this.pullV!;
     const t = this.ctx!.currentTime;
+    if (t - this.pullAt < STEER_GAP) return;
+    this.pullAt = t;
     const on = this.settings.sfxOn ? 1 : 0;
-    v.gain.gain.setTargetAtTime(on * 0.09 * k ** 1.5, t, 0.08);
-    v.pan.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), t, 0.06);
-    v.band.frequency.setTargetAtTime(300 + 3500 * k * k, t, 0.08);
-    v.lp.frequency.setTargetAtTime(300 + 2600 * k, t, 0.08);
+    steer(v.gain.gain, on * 0.09 * k ** 1.5, t, 0.08);
+    // Out of earshot, leave the rest where it is.
+    if (k <= 0) return;
+    steer(v.pan.pan, Math.max(-1, Math.min(1, pan)), t, 0.06);
+    steer(v.band.frequency, 300 + 3500 * k * k, t, 0.08);
+    steer(v.lp.frequency, 300 + 2600 * k, t, 0.08);
     const f = 55 * Math.pow(2, k * 1.5);
-    v.oscs.forEach((o, i) => o.frequency.setTargetAtTime(f * [1, 1.5, 2, 2.01][i], t, 0.1));
-    v.lfo.frequency.setTargetAtTime(5 + 19 * k, t, 0.1);
-    v.depth.gain.setTargetAtTime(0.15 + 0.3 * k, t, 0.1);
+    v.oscs.forEach((o, i) => steer(o.frequency, f * [1, 1.5, 2, 2.01][i], t, 0.1));
+    steer(v.lfo.frequency, 5 + 19 * k, t, 0.1);
+    steer(v.depth.gain, 0.15 + 0.3 * k, t, 0.1);
   }
 
   /** Crossing into a gate's window: a rush that blooms out with the ripple on the ground. */

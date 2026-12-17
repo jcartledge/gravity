@@ -484,6 +484,29 @@ export class Game {
   private pauseK = 0;
   private static readonly PAUSE_EASE = 0.9;
 
+  private matFrame = 0;
+  private resting = new Set<THREE.Object3D>();
+  /**
+   * Before each render, in place of the renderer's own pass over the scene's matrices. Every world is in
+   * the scene all the time, thousands of objects, but only the world you're on (its shell or hollow, or one
+   * you're closing on) changes in ways you can see frame to frame. The rest update on every third frame, staggered so the work spreads
+   * out. Nothing in the game reads their matrices: it all works from positions.
+   */
+  settleMatrices() {
+    const f = this.matFrame++;
+    const cam = this.camera.position;
+    this.scene.matrixWorldAutoUpdate = false;
+    this.resting.clear();
+    const c = this.current;
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
+      const near = b === c || b === c.shell || b === c.interior || cam.distanceToSquared(b.center) < (b.radius * 2.5) ** 2;
+      if (!near && (f + i) % 3 !== 0) this.resting.add(b.group);
+    }
+    // The scene itself never moves, so each child can start from it as it stands.
+    for (const c of this.scene.children) if (!this.resting.has(c)) c.updateMatrixWorld();
+  }
+
   /** The frame step: game time slowed by the pause ease, and nothing at all once fully paused. */
   tick(dt: number) {
     this.pauseK = THREE.MathUtils.clamp(this.pauseK + (this.paused ? dt : -dt) / Game.PAUSE_EASE, 0, 1);
