@@ -155,7 +155,15 @@ export class Music {
     this.next = t;
   }
 
+  /** For the #perf readout: steps that went in already late (cut short or lost), and the timer's longest wait (ms). */
+  late = 0;
+  timerGap = 0;
+  private lastTick = 0;
+
   private tick() {
+    const wall = performance.now();
+    if (this.lastTick) this.timerGap = Math.max(this.timerGap, wall - this.lastTick);
+    this.lastTick = wall;
     if (this.ctx.state !== 'running' || !this.song) return;
     // Notes go in this far ahead. The timer runs on the page's thread, so a long frame or a pause for
     // garbage collection holds it up; on a phone, especially one that has warmed up, those can run past
@@ -165,6 +173,7 @@ export class Music {
     while (this.next < ahead) {
       // Changes land on the bar (into the warp wash: on the next beat, it has no bar to wait for).
       if (this.pending && this.n % (this.pending === 'warp' ? 4 : 16) === 0) this.swap(this.next);
+      if (this.next < this.ctx.currentTime) this.late++;
       try {
         this.song.step(this.n, this.next);
       } catch (err) {
