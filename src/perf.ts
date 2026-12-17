@@ -1,6 +1,9 @@
 import type { Game } from './game';
 
 const N = 150;
+/** Tap the readout to step through these: each takes a part of the drawing away (or the 60 fps cap). */
+const MODES = ['full', 'no bloom', 'scene only', 'draw nothing', 'no fps cap'] as const;
+export type PerfMode = (typeof MODES)[number];
 /** Frames longer than this (ms) count as a stutter: a missed vsync at 60 Hz, with a little slack. */
 const LONG = 25;
 
@@ -10,6 +13,8 @@ const LONG = 25;
  * The graph is the last few seconds of frames: each bar is the time since the frame before, the bright
  * part the JavaScript in it (game update and draw calls). A tall bar that's mostly dim is time spent
  * outside the script: the GPU, the browser, the compositor. The text keeps count since the page loaded.
+ * `raf` is how often the browser offers a frame at all: if it sits at 30 with nothing drawn, the cap is
+ * the browser's (Low Power Mode, or a throttled frame), not the game's.
  */
 export class Perf {
   private cv = document.createElement('canvas');
@@ -27,14 +32,41 @@ export class Perf {
   private frames = 0;
   private fps = 0;
   private fpsAt = 0;
+  private rafs = 0;
+  private rafHz = 0;
+  private rafAt = 0;
+  mode: PerfMode = 'full';
 
   constructor(private game: Game, private ratio: () => number) {
     const c = this.cv;
-    c.style.cssText = 'position:fixed;left:50%;bottom:6px;transform:translateX(-50%);width:240px;height:92px;z-index:20;pointer-events:none;background:rgba(0,8,12,0.72);border:1px solid rgba(136,255,255,0.3);border-radius:6px';
+    c.style.cssText = 'position:fixed;left:50%;bottom:6px;transform:translateX(-50%);width:240px;height:116px;z-index:20;touch-action:none;background:rgba(0,8,12,0.72);border:1px solid rgba(136,255,255,0.3);border-radius:6px';
     c.width = 240 * 2;
-    c.height = 92 * 2;
+    c.height = 116 * 2;
     this.g = c.getContext('2d')!;
     document.body.append(c);
+    // Taps here are for the readout, not the ship.
+    for (const ev of ['touchstart', 'touchmove', 'touchend', 'pointerdown', 'pointerup', 'mousedown', 'click'])
+      c.addEventListener(ev, (e) => e.stopPropagation());
+    c.addEventListener('pointerdown', () => {
+      this.mode = MODES[(MODES.indexOf(this.mode) + 1) % MODES.length];
+      this.reset();
+    });
+  }
+
+  /** Counts start over with each mode, so they describe it alone. */
+  private reset() {
+    this.long = this.longJs = this.worst = 0;
+    this.start = performance.now();
+  }
+
+  /** Every animation frame the browser offers, drawn or not. */
+  raf(now: number) {
+    this.rafs++;
+    if (now - this.rafAt >= 1000) {
+      this.rafHz = (this.rafs * 1000) / (now - this.rafAt);
+      this.rafs = 0;
+      this.rafAt = now;
+    }
   }
 
   /** Top of the frame, with the frame's rAF time. */
@@ -91,12 +123,15 @@ export class Perf {
     const secs = (performance.now() - this.start) / 1000;
     const clock = `${Math.floor(secs / 60)}:${String(Math.floor(secs % 60)).padStart(2, '0')}`;
     const lines = [
-      `${this.fps.toFixed(0)} fps  ${this.ratio()}x ${innerWidth}x${innerHeight}  ${clock}`,
+      `${this.fps.toFixed(0)} fps (raf ${this.rafHz.toFixed(0)})  ${this.ratio()}x  ${clock}`,
+      `tap: ${this.mode}`,
       `stutters ${this.long} (js ${this.longJs})  worst ${this.worst.toFixed(0)}ms`,
       `audio late ${m?.late ?? '-'}  timer gap ${m ? m.timerGap.toFixed(0) : '-'}ms  out ${a ? ((a.baseLatency + (a.outputLatency || 0)) * 1000).toFixed(0) : '-'}ms`,
     ];
     g.font = '20px ui-monospace, Menlo, monospace';
-    g.fillStyle = '#cff';
-    lines.forEach((l, j) => g.fillText(l, 8, 24 + j * 24));
+    lines.forEach((l, j) => {
+      g.fillStyle = j === 1 ? '#ffd84a' : '#cff';
+      g.fillText(l, 8, 24 + j * 24);
+    });
   }
 }

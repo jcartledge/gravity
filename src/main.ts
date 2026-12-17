@@ -50,7 +50,8 @@ const clock = new THREE.Clock();
 /** On phones, the next frame is due no sooner than this (ms): 60 fps, even on 90 and 120 Hz screens. */
 let due = 0;
 renderer.setAnimationLoop((now: number) => {
-  if (MOBILE) {
+  perf?.raf(now);
+  if (MOBILE && perf?.mode !== 'no fps cap') {
     if (now < due - 3) return;
     // Behind by more than a frame (a stall, or a slow phone): start counting again from now.
     due = now - due > 1000 / 60 ? now + 1000 / 60 : due + 1000 / 60;
@@ -61,8 +62,12 @@ renderer.setAnimationLoop((now: number) => {
   stars.position.copy(game.camera.position); // stars at infinity
   bloom.strength = GLOW + game.bloomBoost;
   game.settleMatrices();
-  composer.render();
-  game.radar.render(renderer);
+  // The readout's test modes take parts of the drawing away, to see which part the frame time goes to.
+  const mode = perf?.mode ?? 'full';
+  bloom.enabled = mode !== 'no bloom';
+  if (mode === 'scene only') renderer.render(game.scene, game.camera);
+  else if (mode !== 'draw nothing') composer.render();
+  if (mode !== 'draw nothing') game.radar.render(renderer);
   perf?.end();
 });
 
