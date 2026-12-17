@@ -359,7 +359,9 @@ export class Audio {
 
   /** Push the settings to the mix, and save them. */
   apply() {
-    localStorage.setItem(KEY, JSON.stringify(this.settings));
+    try {
+      localStorage.setItem(KEY, JSON.stringify(this.settings));
+    } catch { /* private mode, or a sandboxed frame */ }
     if (!this.ctx) return;
     const s = this.settings;
     const t = this.ctx.currentTime;
