@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { MOBILE } from './config';
 
 // A stroke font for announcements drawn as wireframe in the scene: each glyph is line segments on a
 // 4 × 6 grid (x right, y up), in the spirit of the old vector arcade machines.
@@ -84,7 +85,39 @@ export function textMesh(text: string, size: number, color: THREE.ColorRepresent
   return { mesh, width };
 }
 
-interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number; size: number; life: number }
+interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number; size: number; life: number; halo: Halo[] }
+
+interface Halo { mesh: THREE.LineSegments; k: number }
+
+/**
+ * Phones draw a light glow (see main.ts), too faint to lift the announcements off the scene. So they carry
+ * their own: rings of faint copies of their strokes, a few pixels out, added together, which the glow
+ * then softens. Each ring is (offset, as a fraction of the letter height; brightness against the letters).
+ */
+const HALO: [number, number][] = MOBILE ? [[0.08, 0.3], [0.18, 0.1]] : [];
+const HALO_COPIES = 8;
+
+function haloRing(geometry: THREE.BufferGeometry, r: number, color: THREE.Color, k: number): Halo {
+  const src = geometry.getAttribute('position').array as Float32Array;
+  const out = new Float32Array(src.length * HALO_COPIES);
+  for (let c = 0; c < HALO_COPIES; c++) {
+    const a = (c / HALO_COPIES) * Math.PI * 2;
+    const dx = Math.cos(a) * r, dy = Math.sin(a) * r;
+    for (let i = 0; i < src.length; i += 3) {
+      const o = c * src.length + i;
+      out[o] = src[i] + dx;
+      out[o + 1] = src[i + 1] + dy;
+      out[o + 2] = 0;
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(out, 3));
+  const mat = new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending });
+  const mesh = new THREE.LineSegments(g, mat);
+  mesh.renderOrder = 9;
+  mesh.frustumCulled = false;
+  return { mesh, k };
+}
 
 /**
  * Announcements about you ("SPREAD PLUS ONE", "HULL DAMAGE"): wireframe letters held in front of the
@@ -109,10 +142,12 @@ export class Announcer {
     const h = Announcer.SIZE * size;
     const { mesh, width } = textMesh(text, h, c);
     (mesh.material as THREE.LineBasicMaterial).opacity = 0;
+    const halo = HALO.map(([r, k]) => haloRing(mesh.geometry, r * h, c, k));
+    for (const o of halo) mesh.add(o.mesh);
     this.scene.add(mesh);
     // Older lines step up; the new one takes the bottom line.
     for (const s of this.list) s.slot++;
-    this.list.push({ mesh, width, age: 0, slot: 0, size: h, life });
+    this.list.push({ mesh, width, age: 0, slot: 0, size: h, life, halo });
   }
 
   /** Pin to the camera. `dt` is game time (they hold while paused); `visible` hides them (the pause map). */
@@ -132,6 +167,7 @@ export class Announcer {
       const outFrom = Math.max(0.7, 1 - 0.8 / s.life);
       const fade = k < 0.07 ? k / 0.07 : 1 - THREE.MathUtils.smoothstep(k, outFrom, 1);
       (s.mesh.material as THREE.LineBasicMaterial).opacity = fade;
+      for (const o of s.halo) (o.mesh.material as THREE.LineBasicMaterial).opacity = fade * o.k;
       s.mesh.visible = visible;
       // Narrow screens: shrink to fit.
       const fit = Math.min(1, (halfW * 1.8) / s.width);
@@ -151,7 +187,9 @@ export class Announcer {
   private drop(i: number) {
     const s = this.list.splice(i, 1)[0];
     this.scene.remove(s.mesh);
-    s.mesh.geometry.dispose();
-    (s.mesh.material as THREE.Material).dispose();
+    for (const m of [s.mesh, ...s.halo.map((o) => o.mesh)]) {
+      m.geometry.dispose();
+      (m.material as THREE.Material).dispose();
+    }
   }
 }

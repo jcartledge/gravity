@@ -389,7 +389,7 @@ export class Game {
       if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
     };
-    // Pause: P (or the Pause key), or start on a pad. No touch control for it.
+    // Pause: P (or the Pause key), start on a pad, or the pause button on a touch screen (soundpanel.ts).
     addEventListener('keydown', (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'KeyP' || e.code === 'Pause') this.togglePause();
@@ -541,7 +541,9 @@ export class Game {
     if (this.paused) this.idleAtPause = now - this.lastInput;
     else this.lastInput = now - this.idleAtPause;
     this.audio.hold(this.paused);
-    document.getElementById('paused')!.classList.toggle('on', this.paused);
+    const shade = document.getElementById('paused')!;
+    if (this.paused && document.body.classList.contains('touch')) shade.querySelector('.sub')!.textContent = 'tap ▶ to resume';
+    shade.classList.toggle('on', this.paused);
     document.getElementById('hud')!.classList.toggle('paused', this.paused);
   }
 
@@ -553,6 +555,7 @@ export class Game {
   private setDemo(on: boolean) {
     if (on === this.demo) return;
     this.demo = on;
+    this.input.autopilot = on;
     // A stick left deflected when you walked away shouldn't yank the ship when you come back.
     if (on) this.input.resetMouse();
     this.lastInput = performance.now();

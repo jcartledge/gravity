@@ -30,6 +30,8 @@ export class Input implements Controls {
   touchClimb = 0;
   /** A finger is on the screen. */
   touching = false;
+  /** The autopilot is flying (set by the game): the touch that takes over shouldn't also bomb. */
+  autopilot = false;
   /** Trackpad stick (pointer lock), -1..1 each (climb: +1 climbs), and when it last moved. */
   mouseSteer = 0;
   mouseClimb = 0;
@@ -46,7 +48,7 @@ export class Input implements Controls {
   get active() {
     return this.touching || this.padHeld || performance.now() - this.mouseMovedAt < 150 || FLY_KEYS.some((k) => this.down.has(k));
   }
-  /** Touch bomb button: queue a drop exactly like a key press. */
+  /** A touch bomb (tap): queue a drop exactly like a key press. */
   pressBomb() {
     this.bombAt = performance.now();
   }

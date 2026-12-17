@@ -4,28 +4,30 @@ import type { Input } from './input';
 const STICK_R = 56;
 /** Inside this fraction of full deflection the stick reads zero, so a resting thumb doesn't drift. */
 const DEAD = 0.12;
+/** A touch shorter than this (ms) that strays less than TAP_MOVE (px) is a tap: a bomb. */
+const TAP_MS = 300;
+const TAP_MOVE = 12;
 
 /**
  * Touch controls, shown the first time the screen is touched:
- *  - a floating stick: put a thumb down anywhere on the left of the screen and drag (x steers; pull back
- *    to climb, push forward to dive);
- *  - a bomb button on the right (any touch on the right edge strip also bombs).
- * (Fullscreen lives with the other buttons, in soundpanel.ts.)
+ *  - a floating stick: put a thumb down anywhere and drag (x steers; pull back to climb, push forward to
+ *    dive);
+ *  - tap to bomb: a quick tap anywhere, or a second finger while the first steers (that one drops at once).
+ * (Pause and fullscreen live with the other buttons, in soundpanel.ts.)
  * Fire is automatic, as on the keyboard. Writes into Input, so the game reads keys and touch the same way.
  */
 export function setupTouch(input: Input) {
   const layer = document.createElement('div');
   layer.id = 'touch';
-  layer.innerHTML = `
-    <div class="stick"><div class="knob"></div></div>
-    <div class="bomb">BOMB</div>`;
+  layer.innerHTML = `<div class="stick"><div class="knob"></div></div>`;
   document.body.appendChild(layer);
   const stick = layer.querySelector<HTMLDivElement>('.stick')!;
   const knob = layer.querySelector<HTMLDivElement>('.knob')!;
-  const bomb = layer.querySelector<HTMLDivElement>('.bomb')!;
 
   let stickId: number | null = null;
   let ox = 0, oy = 0;
+  /** The stick touch so far: when it landed, how far it has strayed, and whether it may still be a tap. */
+  let downAt = 0, stray = 0, tap = false;
 
   const enable = () => {
     if (document.body.classList.contains('touch')) return;
@@ -54,22 +56,23 @@ export function setupTouch(input: Input) {
     (e) => {
       enable();
       if ((e.target as Element).closest?.('#snd')) return; // the sound panel takes its own touches
+      // A touch that takes the controls back from the autopilot is just that, not a bomb.
+      const takingOver = input.autopilot;
       input.touching = true;
       for (const t of Array.from(e.changedTouches)) {
-        const el = t.target as HTMLElement;
         input.onPress?.('Touch');
-        if (el === bomb || t.clientX > innerWidth * 0.82) {
-          input.pressBomb();
-          bomb.classList.add('on');
-        } else if (stickId === null) {
+        if (stickId === null) {
           stickId = t.identifier;
           ox = t.clientX;
           oy = t.clientY;
+          downAt = e.timeStamp; // when the finger landed, not when a busy frame let us hear of it
+          stray = 0;
+          tap = !takingOver;
           stick.style.left = `${ox}px`;
           stick.style.top = `${oy}px`;
           stick.classList.add('on');
           setStick(0, 0);
-        }
+        } else if (!takingOver) input.pressBomb(); // a second finger while steering
       }
       e.preventDefault();
     },
@@ -80,7 +83,9 @@ export function setupTouch(input: Input) {
     (e) => {
       if ((e.target as Element).closest?.('#snd')) return;
       for (const t of Array.from(e.changedTouches)) {
-        if (t.identifier === stickId) setStick(t.clientX - ox, t.clientY - oy);
+        if (t.identifier !== stickId) continue;
+        stray = Math.max(stray, Math.hypot(t.clientX - ox, t.clientY - oy));
+        setStick(t.clientX - ox, t.clientY - oy);
       }
       e.preventDefault();
     },
@@ -88,12 +93,11 @@ export function setupTouch(input: Input) {
   );
   const end = (e: TouchEvent) => {
     for (const t of Array.from(e.changedTouches)) {
-      if (t.identifier === stickId) releaseStick();
+      if (t.identifier !== stickId) continue;
+      if (e.type === 'touchend' && tap && stray < TAP_MOVE && e.timeStamp - downAt < TAP_MS) input.pressBomb();
+      releaseStick();
     }
-    if (e.touches.length === 0) {
-      bomb.classList.remove('on');
-      input.touching = false;
-    }
+    if (e.touches.length === 0) input.touching = false;
   };
   addEventListener('touchend', end);
   addEventListener('touchcancel', end);

@@ -3,7 +3,7 @@ import { canFullscreen, toggleFullscreen } from './fullscreen';
 
 /**
  * The button row, top left: camera, sound (with its panel: effects and music, each with an on/off and a
- * level) and fullscreen. Touches here don't fly the ship (touch.ts and mouse.ts skip anything inside #snd).
+ * level), pause (touch screens only) and fullscreen. Touches here don't fly the ship (touch.ts and mouse.ts skip anything inside #snd).
  */
 export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; toggle: () => void }) {
   const el = document.createElement('div');
@@ -11,6 +11,7 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
   el.innerHTML = `
     <div class="btn cam" title="camera (V)"></div>
     <div class="btn snd" title="sound (M)">♪</div>
+    <div class="btn pause" title="pause (P)">❚❚</div>
     <div class="btn fs" title="fullscreen (F)">⛶</div>
     <div class="pane">
       <div class="row" data-k="sfx"><span class="tog">FX</span><input type="range" min="0" max="1" step="0.05"></div>
@@ -40,6 +41,11 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
     });
     camSync();
   } else cam.remove();
+  // Pause: the game shows its paused screen on #paused; the button follows it, however it was paused.
+  const pause = el.querySelector<HTMLDivElement>('.btn.pause')!;
+  pause.addEventListener('pointerup', () => dispatchEvent(new Event('gravity:pause')));
+  const shade = document.getElementById('paused');
+  if (shade) new MutationObserver(() => (pause.textContent = shade.classList.contains('on') ? '▶' : '❚❚')).observe(shade, { attributes: true, attributeFilter: ['class'] });
   const fs = el.querySelector<HTMLDivElement>('.btn.fs')!;
   if (canFullscreen()) fs.addEventListener('pointerup', () => toggleFullscreen());
   else fs.remove();
