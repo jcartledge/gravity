@@ -49,13 +49,15 @@ const steering = new WeakMap<AudioParam, { from: number; to: number; t0: number;
  * Only for params nothing else automates.
  */
 export function steer(p: AudioParam, to: number, t: number, tc: number) {
-  const s = steering.get(p);
+  let s = steering.get(p);
   if (s && Math.abs(to - s.to) <= Math.max(1e-4, Math.abs(s.to) * 0.004)) return;
   const from = s ? s.to + (s.from - s.to) * Math.exp(-Math.max(0, t - s.t0) / s.tc) : p.value;
   p.cancelScheduledValues(0);
   p.setValueAtTime(from, t);
   p.setTargetAtTime(to, t, tc);
-  steering.set(p, { from, to, t0: t, tc });
+  // One record per param, updated in place: nothing new for the collector each frame.
+  if (!s) steering.set(p, (s = { from, to, t0: t, tc }));
+  else { s.from = from; s.to = to; s.t0 = t; s.tc = tc; }
 }
 
 type Wave = OscillatorType;

@@ -497,11 +497,12 @@ export class Game {
     const cam = this.camera.position;
     this.scene.matrixWorldAutoUpdate = false;
     this.resting.clear();
-    this.bodies.forEach((b, i) => {
-      const c = this.current;
+    const c = this.current;
+    for (let i = 0; i < this.bodies.length; i++) {
+      const b = this.bodies[i];
       const near = b === c || b === c.shell || b === c.interior || cam.distanceToSquared(b.center) < (b.radius * 2.5) ** 2;
       if (!near && (f + i) % 3 !== 0) this.resting.add(b.group);
-    });
+    }
     // The scene itself never moves, so each child can start from it as it stands.
     for (const c of this.scene.children) if (!this.resting.has(c)) c.updateMatrixWorld();
   }
