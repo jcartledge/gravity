@@ -78,6 +78,9 @@ export const CFG = {
   },
   power: {
     cap: 6, // total mod levels; at the cap a new pickup pushes the oldest off
+    // Levels per weapon. Drops of a weapon thin out as you level it (chance × (1 - level / branchMax)),
+    // and stop once it's full.
+    branchMax: 3,
     life: 14,
     magnetRadius: 14,
     magnetSpeed: 40,

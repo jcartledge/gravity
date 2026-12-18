@@ -10,7 +10,7 @@ export function createWorld() {
   const bodies = [
     new Body({ name: 'Kettle', center: new THREE.Vector3(0, 0, 0), radius: 120, gravity: 1.0, color: 0x2affc0, detail: 18,
       tier: 0,
-      roster: { count: 6, weights: { drone: 4, lancer: 2 } },
+      roster: { count: 6, weights: { drone: 4, lancer: 2 }, waves: { first: 0, every: 9 } },
       features: { pylonClusters: 4, turrets: 6, depots: 6 } }),
     new Body({ name: 'Halo', center: new THREE.Vector3(950, 160, -770), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
       tier: 2,
