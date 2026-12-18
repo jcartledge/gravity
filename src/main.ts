@@ -8,13 +8,13 @@ import { starfield } from './fx';
 import { MOBILE } from './config';
 import { Perf } from './perf';
 
-// Full resolution for the lines, with a light glow drawn at 1x underneath (a quarter of the work of a
-// full-resolution one on a 2x screen; see the bloom below). Phones also go without the screen's own MSAA,
-// which only ever covered the final copy and the radar (the scene draws through the composer, which has
-// none), and run at 60 fps on high-refresh screens: see the loop.
+// Phones: full resolution for the lines, but a light glow drawn at 1x underneath (a quarter of the work of
+// a full-resolution one; see the bloom below). Without the screen's own MSAA, which only ever covered the
+// final copy and the radar (the scene draws through the composer, which has none). And 60 fps on
+// high-refresh screens: see the loop.
 const RATIO = Math.min(devicePixelRatio, 2);
-const GLOW = 0.4;
-const GLOW_RADIUS = 0.3;
+const GLOW = MOBILE ? 0.4 : 0.85;
+const GLOW_RADIUS = MOBILE ? 0.3 : 0.4;
 
 const renderer = new THREE.WebGLRenderer({ antialias: !MOBILE, powerPreference: 'high-performance' });
 renderer.setPixelRatio(RATIO);
@@ -29,10 +29,12 @@ game.scene.add(stars);
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(game.scene, game.camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), GLOW, GLOW_RADIUS, 0.05);
-// The glow's reach is counted in its own pixels, so it's drawn at 1x whatever the screen: the same soft
-// halo on every display, and on a 2x one a quarter of the blurring.
-const bloomSize = bloom.setSize.bind(bloom);
-bloom.setSize = () => bloomSize(innerWidth, innerHeight);
+if (MOBILE) {
+  // The glow's reach is counted in its own pixels: at 1x it spreads twice as far, so less strength buys
+  // the same soft halo for a quarter of the blurring.
+  const size = bloom.setSize.bind(bloom);
+  bloom.setSize = () => size(innerWidth, innerHeight);
+}
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 
