@@ -84,7 +84,6 @@ export interface Marker {
   minor?: boolean;
 }
 
-const SVG = 'http://www.w3.org/2000/svg';
 /** The ship's outline: lives, everywhere they're shown. */
 const SHIP = 'M0 -12 L10 9 L0 4 L-10 9 Z';
 /** Each mod drawn as its pickup's glyph (see powerups.ts). */
@@ -221,7 +220,6 @@ export class Hud {
   }
   private cardKey = '';
   private bombKey = '';
-  private bombRing: SVGSVGElement | null = null;
 
   /** Lives as ship outlines, lost from the right; the ship you're flying has its hull as segments under it. */
   private renderCard(s: HudState) {
@@ -234,32 +232,11 @@ export class Hud {
     this.els.card.innerHTML = h;
   }
 
-  /** Bombs held, as pips in threes: a ring round the bomb button on touch, a row in the ship card otherwise. */
+  /** Bombs held, as pips in threes, in the ship card. */
   private renderBombs(s: HudState) {
-    const touch = document.body.classList.contains('touch');
-    const key = `${s.bombs}/${s.bombsMax}/${touch}`;
+    const key = `${s.bombs}/${s.bombsMax}`;
     if (key === this.bombKey) return;
     this.bombKey = key;
-    if (touch) {
-      const btn = document.querySelector('#touch .bomb');
-      if (btn && !this.bombRing) {
-        this.bombRing = document.createElementNS(SVG, 'svg');
-        this.bombRing.setAttribute('viewBox', '-50 -50 100 100');
-        this.bombRing.classList.add('ring');
-        btn.appendChild(this.bombRing);
-      }
-      if (this.bombRing) {
-        let h = '';
-        for (let i = 0; i < s.bombs; i++) {
-          // Clockwise from the top, a small gap between each three.
-          const a = -Math.PI / 2 + (i + Math.floor(i / 3) * 0.6) * ((Math.PI * 2) / (s.bombsMax + 1.8));
-          h += `<circle cx="${(Math.cos(a) * 46).toFixed(1)}" cy="${(Math.sin(a) * 46).toFixed(1)}" r="4" class="on"/>`;
-        }
-        this.bombRing.innerHTML = h;
-      }
-      this.els.bombs.innerHTML = '';
-      return;
-    }
     let h = '';
     for (let i = 0; i < s.bombs; i++) h += `<i class="on${i % 3 === 2 ? ' gap' : ''}"></i>`;
     this.els.bombs.innerHTML = h;

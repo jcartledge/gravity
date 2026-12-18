@@ -315,7 +315,7 @@ export class Game {
   private seekCd = 0;
 
   constructor(aspect: number) {
-    this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, 5000);
+    this.camera = new THREE.PerspectiveCamera(CFG.camera.fov, aspect, 0.1, Game.FAR);
 
     this.bodies = [];
     this.current = this.loadWorld();
@@ -389,7 +389,7 @@ export class Game {
       if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
     };
-    // Pause: P (or the Pause key), or start on a pad. No touch control for it.
+    // Pause: P (or the Pause key), start on a pad, or the pause button on a touch screen (soundpanel.ts).
     addEventListener('keydown', (e) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code === 'KeyP' || e.code === 'Pause') this.togglePause();
@@ -526,6 +526,8 @@ export class Game {
    * system, every world at its size and place, and drifts slowly there.
    */
   private static readonly SYS_FOV = 50;
+  /** The camera's far plane, close in (the system view reaches further when it needs to). */
+  private static readonly FAR = 5000;
   /** The worlds to frame: the outer ones (worlds nested inside another are hidden in it anyway). */
   private sysWorlds: Body[] = [];
   private fovBase = -1;
@@ -541,7 +543,9 @@ export class Game {
     if (this.paused) this.idleAtPause = now - this.lastInput;
     else this.lastInput = now - this.idleAtPause;
     this.audio.hold(this.paused);
-    document.getElementById('paused')!.classList.toggle('on', this.paused);
+    const shade = document.getElementById('paused')!;
+    if (this.paused && document.body.classList.contains('touch')) shade.querySelector('.sub')!.textContent = 'tap ▶ to resume';
+    shade.classList.toggle('on', this.paused);
     document.getElementById('hud')!.classList.toggle('paused', this.paused);
   }
 
@@ -553,6 +557,7 @@ export class Game {
   private setDemo(on: boolean) {
     if (on === this.demo) return;
     this.demo = on;
+    this.input.autopilot = on;
     // A stick left deflected when you walked away shouldn't yank the ship when you come back.
     if (on) this.input.resetMouse();
     this.lastInput = performance.now();
@@ -3220,6 +3225,14 @@ export class Game {
       this.camera.position.lerp(at, e);
       look.lerp(c, e);
       this.camera.up.lerp(head, w).normalize();
+    }
+    // On a tall (portrait) screen the view has to stand much further back to fit the worlds across its
+    // width: reach the far plane out to the furthest of them, and back to normal once in close again.
+    let far = Game.FAR;
+    if (w > 0) for (const b of this.sysWorlds) far = Math.max(far, this.camera.position.distanceTo(b.center) + b.radius * 2);
+    if (far !== this.camera.far) {
+      this.camera.far = far;
+      this.camera.updateProjectionMatrix();
     }
     this.shipMesh.scale.setScalar(1 + e * 24);
     this.satellites.magnify(1 + e * 4);

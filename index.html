@@ -21,14 +21,15 @@
     #touch .stick { position: absolute; width: 112px; height: 112px; margin: -56px 0 0 -56px; border-radius: 50%; border: 2px solid rgba(136,255,255,0.6); background: rgba(0,20,30,0.25); box-shadow: 0 0 14px rgba(68,255,255,0.3) inset; opacity: 0; transition: opacity 0.15s; }
     #touch .stick.on { opacity: 1; }
     #touch .knob { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(136,255,255,0.3); border: 2px solid #8ff; box-shadow: 0 0 10px #4ff; }
-    #touch .bomb { position: absolute; right: 22px; bottom: calc(min(210px, 34vmin) + 40px); width: 78px; height: 78px; line-height: 78px; text-align: center; border-radius: 50%; border: 1.5px solid rgba(255,200,90,0.7); color: #ffc85a; background: rgba(255,200,90,0.08); box-shadow: 0 0 12px rgba(255,200,90,0.35); pointer-events: auto; }
-    #touch .bomb.on { background: rgba(255,200,90,0.35); }
     canvas { display: block; }
     /* Zones. Top strip: the button row (left), AUTO (centre), score (right). Under it, the world card (left)
        and the ship card (right). The centre stays clear but for the banner. Bottom: controls, status, radar. */
     #snd { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(10px, env(safe-area-inset-top)); z-index: 5; display: flex; gap: 8px; font: 12px ui-monospace, Menlo, monospace; letter-spacing: 0.15em; color: #8ff; }
     #snd .btn { width: 36px; height: 36px; line-height: 36px; text-align: center; font-size: 18px; border-radius: 8px; border: 1px solid rgba(136,255,255,0.3); opacity: 0.6; cursor: pointer; }
     #snd .btn.cam { font-size: 16px; }
+    /* Pause: touch screens only (keys and pads have their own). */
+    #snd .btn.pause { display: none; font-size: 14px; letter-spacing: 0; }
+    body.touch #snd .btn.pause { display: block; }
     #snd .btn.off { opacity: 0.3; text-decoration: line-through; }
     #snd .pane { display: none; position: absolute; top: 44px; left: 0; padding: 10px 12px; border: 1px solid rgba(136,255,255,0.3); border-radius: 8px; background: rgba(0,16,22,0.85); }
     #snd.open .pane { display: block; }
@@ -52,9 +53,6 @@
     #bombs i.on { background: #ffe066; border-color: #ffe066; box-shadow: 0 0 6px rgba(255,224,102,0.6); }
     #bombs i.gap { margin-right: 6px; }
     #bombs i.gap:last-child { margin-right: 0; }
-    #touch .bomb .ring { position: absolute; inset: -12px; width: calc(100% + 24px); height: calc(100% + 24px); overflow: visible; pointer-events: none; }
-    #touch .bomb .ring circle { fill: none; stroke: rgba(255,224,102,0.35); stroke-width: 1.5; }
-    #touch .bomb .ring circle.on { fill: #ffe066; stroke: #ffe066; }
     /* Mods: each as its pickup's shape, with its level. The one a hit takes next is outlined. */
     #routes span { margin-right: 10px; }
     /* Progress: a row per world (circle: visited / here), its keys (lit: route open), Crown's master key. */
