@@ -14,14 +14,18 @@ import { damp, moveAlong, tangentToward } from './sphere';
 // you are, but a lot of fire. Raiders peel off to ram-dive at you (in pairs, later on), and after
 // every whole-wave salvo the formation presses in close before falling back.
 //
-// Altitude: the squadron flies on a layer of its own, a little above or below yours, so lining up a
-// shot means climbing or diving to meet it. The layer shifts on a slow timer, and sometimes it's yours.
+// Altitude: by default the squadron follows your altitude (lazily, so a quick climb or dive gets you
+// clear of its line for a moment), which keeps it easy to hit. With `layers` on, it flies on a layer of
+// its own a little above or below yours, so lining up a shot means climbing or diving to meet it; the
+// layer shifts on a slow timer, and sometimes it's yours. Kept for harder worlds.
 
 export interface WaveDef {
   /** Seconds on the body before the first wave. */
   first: number;
   /** Seconds between a wave being cleared and the next one. */
   every: number;
+  /** Fly on an altitude layer of their own instead of following yours (harder to hit). */
+  layers?: boolean;
 }
 
 type Shape = 'vee' | 'line' | 'arc' | 'ring';
@@ -252,7 +256,7 @@ export class Waves {
 
     // Divers come down to your level; everyone else keeps to the squadron's layer.
     const spread = ((e.slot % 3) - 1) * W.layerSpread;
-    const tAlt = e.phase === 'dive' ? p.alt : this.layer + spread;
+    const tAlt = e.phase === 'dive' || !this.def?.layers ? p.alt + spread * 0.5 : this.layer + spread;
     e.alt = THREE.MathUtils.clamp(e.alt + (tAlt - e.alt) * damp(W.layerRate, dt), body.altMin, body.altMax);
 
     // Your velocity, as seen from where the raider is: the baseline it has to match to keep station.
