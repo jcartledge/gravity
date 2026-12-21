@@ -23,7 +23,7 @@ import { toggleFullscreen } from './fullscreen';
 import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
-import { Loadout, MODS, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
+import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { Announcer } from './vectortext';
@@ -344,6 +344,7 @@ export class Game {
       },
       fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 1)),
       struck: (at) => this.audio.tick(this.at(at)),
+      wave: (ev, n, at) => this.onWave(ev, n, at),
     }, this.camera);
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
     this.audio.place = (src, k) => this.placeOf(src, k);
@@ -443,7 +444,11 @@ export class Game {
   private playerView = (() => {
     // eslint-disable-next-line @typescript-eslint/no-this-alias
     const g = this;
-    return { get u() { return g.u; }, get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; } };
+    return {
+      get u() { return g.u; }, get f() { return g.f; }, get speed() { return g.speed; },
+      get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; },
+      need: (m: Mod) => g.loadout.need(m),
+    };
   })();
 
   /** Read-only snapshot of the world for the autopilot (getters, so it's always live). */
@@ -2102,13 +2107,14 @@ export class Game {
       this.scene.add(mesh);
       tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false });
     };
-    const mod = () => MODS[Math.floor(Math.random() * MODS.length)];
+    const mod = () => this.loadout.pick();
     // Coils: score gates, a scatter of rocks, and a mod at the end of each.
     for (const [a, b] of sl.coils) {
       for (let d = a + 60; d < b - 40; d += 110) gate(d, 0);
       // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
       for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2; i++) rock(d + Math.random() * 30, 0);
-      pod(b - 30, 0, mod());
+      const m = mod();
+      if (m) pod(b - 30, 0, m);
     }
     // Hazards. Coils: turrets on the wall, thickening toward the end, and turning barrier rings.
     const haz = new TubeHazards(this.scene, this.particles, sl);
@@ -2127,7 +2133,9 @@ export class Game {
       }
     }
     // Forks: the rich side is crowded with rocks round its powerups; the clean side has gates.
-    const rewards: PickupKind[][] = [[mod(), mod()], ['hull', 'bomb'], [mod(), 'hull']];
+    // With every weapon full, the rich side's weapons are bombs instead.
+    const rich = (): PickupKind => mod() ?? 'bomb';
+    const rewards: PickupKind[][] = [[rich(), rich()], ['hull', 'bomb'], [rich(), 'hull']];
     sl.forks.forEach((f, i) => {
       const L = f.d1 - f.d0;
       for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) for (let i = 0; i < 3; i++) rock(d, f.rich);
@@ -2787,6 +2795,26 @@ export class Game {
    * A kill's drop: the weapon an enemy carried (rolled at its spawn), or a repair in its place if you're
    * hurt; turrets and flak sometimes a repair.
    */
+  /** Waves: a squadron that holds station in front of you until it's wiped out. */
+  private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3) {
+    if (this.mode !== 'surface') return;
+    // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
+    if (ev !== 'clear') return;
+    const bonus = 500 * n;
+    this.score += bonus;
+    this.hud.callout(`+${bonus}`, at, { color: '#ffe066' });
+    this.hud.flash('#ffe040', 0.25, 0.8);
+    this.bloomBoost = Math.max(this.bloomBoost, 0.4);
+    const b = this.current;
+    b.locate(at, tmp);
+    this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, 0xffe040, 30, 0.9);
+    // A clear pays out: a weapon you're short of, or a patch-up if you're hurt (or have them all full).
+    const hurt = this.hull < CFG.ship.hull;
+    const mod = this.loadout.pick();
+    const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : mod;
+    if (kind) this.pickups.spawn(b, at, kind);
+  }
+
   private drop(kind: string, at: THREE.Vector3, carry: PickupKind | null = null) {
     if (this.mode !== 'surface') return;
     const b = this.current;
@@ -2794,7 +2822,9 @@ export class Game {
     const hurt = this.hull < CFG.ship.hull;
     if (kind === 'cache') {
       // Caches hold any weapon; a patch-up now and then if you're hurt.
-      this.pickups.spawn(b, at, hurt && Math.random() < 0.25 ? 'hull' : MODS[Math.floor(Math.random() * MODS.length)]);
+      const mod = this.loadout.pick();
+      const kind = hurt && (Math.random() < 0.25 || !mod) ? 'hull' : mod;
+      if (kind) this.pickups.spawn(b, at, kind);
       return;
     }
     // A carrier drops what it was showing (a repair or its weapon: see the enemy's badge).
@@ -2819,7 +2849,7 @@ export class Game {
       if (this.hull > before) this.radio.say('Hull repaired.', 'hull');
       return;
     }
-    this.loadout.add(kind);
+    if (!this.loadout.add(kind)) return; // already full
     this.announce(`${MOD_NAME[kind]} plus one.`);
   }
 

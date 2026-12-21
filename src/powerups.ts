@@ -154,10 +154,26 @@ export class Loadout {
     return n;
   }
 
-  /** Add a level. At the cap the oldest level drops off, so you can reshape a full build. */
+  /** How much you still want this weapon: 1 with none of it, 0 once it's full. */
+  need(m: Mod) {
+    return Math.max(0, 1 - this.level(m) / CFG.power.branchMax);
+  }
+
+  /** A weapon to drop, weighted toward the ones you have least of; null once every one is full. */
+  pick(): Mod | null {
+    const total = MODS.reduce((s, m) => s + this.need(m), 0);
+    if (total <= 0) return null;
+    let r = Math.random() * total;
+    for (const m of MODS) if ((r -= this.need(m)) <= 0 && this.need(m) > 0) return m;
+    return MODS.find((m) => this.need(m) > 0) ?? null;
+  }
+
+  /** Add a level (none past a full weapon). At the cap the oldest level drops off, so you can reshape a full build. */
   add(m: Mod) {
+    if (this.need(m) <= 0) return false;
     this.stack.push(m);
     if (this.stack.length > CFG.power.cap) this.stack.shift();
+    return true;
   }
 
   /** Lose the most recently gained level. */

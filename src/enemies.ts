@@ -5,6 +5,7 @@ import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
 import { CARRIES, type Mod, PICKUP_INFO, type PickupKind, pickupToken, poseToken, tokenAxis } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
+import { Waves, type WaveDef } from './waves';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
 //
@@ -12,14 +13,19 @@ import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } fr
 // player's altitude *at the moment of firing* and stay there. Patterns read as 2D on your layer,
 // and changing altitude after a volley is a legitimate dodge.
 
-export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3';
+export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3' | 'raider';
 
 export interface PlayerView {
   u: THREE.Vector3;
+  /** Heading: waves hold station relative to it. */
+  f: THREE.Vector3;
+  speed: number;
   alt: number;
   pos: THREE.Vector3;
   /** Hull below full: carriers that would patch you up show (and drop) a repair instead. */
   hurt: boolean;
+  /** How much you still want a weapon (1 none of it .. 0 full): carriers of a full one carry nothing. */
+  need(m: Mod): number;
 }
 
 export interface EnemyEvents {
@@ -33,9 +39,11 @@ export interface EnemyEvents {
   burst?(at: THREE.Vector3): void;
   /** A shot of yours landed without killing. */
   struck?(at: THREE.Vector3): void;
+  /** A wave is about to arrive (warn), has arrived (start) or has been wiped out (clear). */
+  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3): void;
 }
 
-interface Enemy {
+export interface Enemy {
   id: number;
   kind: Kind;
   u: THREE.Vector3;
@@ -61,6 +69,10 @@ interface Enemy {
   /** What its badge shows right now (and what it will drop). */
   shown: PickupKind | null;
   badge: THREE.Group | null;
+  /** Free velocity (a tangent), for enemies that fly by steering forces rather than heading. */
+  vel: THREE.Vector3;
+  /** Formation slot in a wave. */
+  slot: number;
 }
 
 export interface FireOpts {
@@ -73,6 +85,8 @@ export interface FireOpts {
   prox?: number;
   /** Seconds in flight (default CFG.enemies.bulletLife). */
   life?: number;
+  /** Skip the firing-slot queue (waves). */
+  free?: boolean;
 }
 
 interface Kind {
@@ -83,6 +97,8 @@ interface Kind {
   radius: number;
   geo: () => THREE.BufferGeometry;
   tumble?: boolean; // free-spinning mesh instead of facing heading
+  /** Keeps its own altitude rather than drifting toward yours. */
+  ownAlt?: boolean;
   /** Share of the roster's count this enemy takes up (default 1). Swarmers are cheap. */
   cost?: number;
   /** Spawn this many at once, as a pack. */
@@ -298,6 +314,14 @@ export const KINDS: Record<KindName, Kind> = {
       F.move(e, 26, dt);
     },
   },
+
+  /** Wave raider: flies in formation ahead of you. All its behaviour lives in waves.ts. */
+  raider: {
+    name: 'raider', color: 0xffe040, hp: 2, score: 150, radius: 1.8, cost: 0, ownAlt: true,
+    geo: () => new THREE.OctahedronGeometry(1).scale(1.6, 0.4, 1.1),
+    init() {},
+    update(e, F, dt) { F.waves.member(e, dt); },
+  },
 };
 
 // ------------------------------------------------------------------ bullets
@@ -453,6 +477,8 @@ class EnemyBullets {
 export interface Roster {
   count: number;
   weights: Partial<Record<KindName, number>>;
+  /** Squadrons that take station in front of you (see waves.ts). */
+  waves?: WaveDef;
 }
 
 /** All enemies and enemy bullets on the current body. */
@@ -460,6 +486,7 @@ export class EnemyField {
   enemies: Enemy[] = [];
   readonly bullets = new EnemyBullets(CFG.enemies.maxBullets);
   canFire = false;
+  readonly waves = new Waves(this);
 
   private body: Body | null = null;
   private roster: Roster | null = null;
@@ -473,6 +500,9 @@ export class EnemyField {
   }
 
   get count() { return this.enemies.length; }
+  get world() { return this.body; }
+  get view() { return this.player; }
+  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3) { this.events.wave?.(event, n, at); }
 
   /** Roster load: swarmers and fragments count for less than a full enemy. */
   private load() {
@@ -516,6 +546,7 @@ export class EnemyField {
     this.playerPrev = null;
     this.playerVel.set(0, 0, 0);
     this.grace = CFG.enemies.grace;
+    this.waves.reset(roster.waves);
     this.fill();
   }
 
@@ -526,6 +557,7 @@ export class EnemyField {
     }
     this.enemies = [];
     this.bullets.clear();
+    this.waves.reset(null);
     this.body = null;
   }
 
@@ -547,7 +579,7 @@ export class EnemyField {
       const e = this.enemies[i];
       e.age += dt;
       e.kind.update(e, this, dt);
-      e.alt += (p.alt - e.alt) * damp(0.4, dt);
+      if (!e.kind.ownAlt) e.alt += (p.alt - e.alt) * damp(0.4, dt);
       e.alt = THREE.MathUtils.clamp(e.alt, body.altMin, body.altMax);
       body.worldPos(e.u, e.alt, e.pos);
 
@@ -563,12 +595,13 @@ export class EnemyField {
       e.mesh.scale.setScalar(Math.min(1, e.age * 2));
       if (e.carry) {
         // What it holds follows your hull: a repair while you're hurt (if it rolled one), else its weapon.
-        const want: PickupKind = e.repair && p.hurt ? 'hull' : e.carry;
+        // A weapon you've since filled up is gone from it (it comes back if you lose a level).
+        const want: PickupKind | null = e.repair && p.hurt ? 'hull' : p.need(e.carry) > 0 ? e.carry : null;
         if (want !== e.shown) {
           if (e.badge) { this.scene.remove(e.badge); disposeWire(e.badge); }
-          e.badge = pickupToken(want);
+          e.badge = want ? pickupToken(want) : null;
           e.shown = want;
-          this.scene.add(e.badge);
+          if (e.badge) this.scene.add(e.badge);
         }
       }
       if (e.badge) {
@@ -591,6 +624,7 @@ export class EnemyField {
       }
     }
 
+    this.waves.update(dt);
     this.bullets.update(dt, body, p, this.particles);
     const hitR = E.bulletHitRadius;
     for (let i = this.bullets.list.length - 1; i >= 0; i--) {
@@ -724,7 +758,8 @@ export class EnemyField {
 
   fire(e: Enemy, dir: THREE.Vector3, o: FireOpts) {
     // Mines (dropped, not fired) don't need a slot.
-    if (o.speed > 0 && !this.mayFire(e.id)) return;
+    // Waves are the set-piece: they don't queue for a firing slot.
+    if (o.speed > 0 && !o.free && !this.mayFire(e.id)) return;
     this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, o);
     this.events.fired?.(e.pos, !!o.burst);
   }
@@ -850,6 +885,10 @@ export class EnemyField {
     }
   }
 
+  spawnKind(name: KindName, u: THREE.Vector3, f: THREE.Vector3, alt: number) {
+    return this.spawnAt(KINDS[name], u, f, alt);
+  }
+
   private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
     const body = this.body!;
     const col = kind.color;
@@ -860,7 +899,8 @@ export class EnemyField {
     const m = CARRIES[kind.name];
     // A field with prizes (a hollow) keeps that many carriers about: any kind that can carry, while short.
     const short = this.prizes > this.enemies.filter((x) => x.carry).length;
-    const carry = m && (short || Math.random() < (CFG.power.drop[kind.name] ?? 0)) ? m : null;
+    const need = m ? this.player.need(m) : 0;
+    const carry = m && Math.random() < (short ? need : (CFG.power.drop[kind.name] ?? 0) * need) ? m : null;
     const repair = !!carry && Math.random() < CFG.power.hullChance;
     const shown: PickupKind | null = carry && (repair && this.player.hurt ? 'hull' : carry);
     const badge = shown ? pickupToken(shown) : null;
@@ -873,10 +913,11 @@ export class EnemyField {
       age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
       base: new THREE.Color(col),
-      carry, repair, shown, badge,
+      carry, repair, shown, badge, vel: new THREE.Vector3(), slot: 0,
     };
     kind.init(e);
     this.enemies.push(e);
+    return e;
   }
 }
 
