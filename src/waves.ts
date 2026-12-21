@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { Body } from './body';
-import type { Enemy, EnemyField } from './enemies';
+import type { Enemy, EnemyField, KindName } from './enemies';
 import { damp, moveAlong, tangentToward } from './sphere';
 
 // Waves: the shoot-'em-up moment inside the open world. Every so often a squadron flies in from
@@ -32,7 +32,9 @@ export interface WaveDef {
   every: number;
 }
 
-export type WingName = 'raider';
+export type WingName = 'raider' | 'sower' | 'lattice' | 'strafer' | 'warden';
+
+type Shape = 'vee' | 'line' | 'arc' | 'ring' | 'cross';
 
 export interface Wing {
   name: WingName;
@@ -41,13 +43,75 @@ export interface Wing {
   /** What the radio calls it when it turns up somewhere new. */
   call: string;
   color: number;
+  /** The enemy kind its members fly as (their shape). */
+  kind: KindName;
   /** Fly on an altitude layer of their own instead of following yours (harder to hit). */
   layers: boolean;
+  /** Formations it cycles through. */
+  shapes: Shape[];
+  /** Members and hits on top of what the wave's level gives. */
+  size: number;
+  hp: number;
+  /** How far ahead of you it holds station. */
+  ahead: number;
+  /** The formation's side-to-side weave: how far, and how fast. */
+  sway: [number, number];
+  /** Most members sent diving at once (one more from level 2), and seconds between dives; 0: they never break formation. */
+  dives: number;
+  diveEvery: number;
+  /** Sidestep lazily when one finds itself in your sights. */
+  sidestep: boolean;
+  /** The whole-wave volley after a telegraph. */
+  salvo: 'fan' | 'wide' | 'orbs' | 'spiral' | 'none';
+  /** Seconds between each member's potshots (0: none), their speed, and how much they curve (alternating side by member). */
+  shot: number;
+  shotSpeed: number;
+  curve: number;
+  /** Seconds between mines dropped by each member while it holds station (0: none). */
+  mines: number;
 }
 
 export const WINGS: Record<WingName, Wing> = {
   /** Kettle's: the basics. Potshots, ram dives, the whole-wave salvo. */
-  raider: { name: 'raider', home: 'Kettle', call: 'Raiders', color: 0xffe040, layers: false },
+  raider: {
+    name: 'raider', home: 'Kettle', call: 'Raiders', color: 0xffe040, kind: 'raider', layers: false,
+    shapes: ['vee', 'arc', 'line', 'ring'], size: 0, hp: 0, ahead: 26, sway: [10, 0.45],
+    dives: 1, diveEvery: 2.4, sidestep: true, salvo: 'fan', shot: 1.2, shotSpeed: 22, curve: 0, mines: 0,
+  },
+  /**
+   * Mire's: they sow mines as they hold station. They keep pace ahead of you, so the mines they leave
+   * come back at you and you fly into the field they're laying, weaving wide to spread it across your
+   * path. No dives; the salvo is bursting orbs.
+   */
+  sower: {
+    name: 'sower', home: 'Mire', call: 'Sowers', color: 0xff9a30, kind: 'sower', layers: false,
+    shapes: ['line', 'arc'], size: -1, hp: 1, ahead: 34, sway: [16, 0.35],
+    dives: 0, diveEvery: 0, sidestep: true, salvo: 'orbs', shot: 2.4, shotSpeed: 20, curve: 0, mines: 2.6,
+  },
+  /**
+   * Vane's: a rigid pinwheel on an altitude layer of its own, turning as one and firing streams that
+   * curve. They don't dodge and don't dive: the work is meeting their layer and threading the curves.
+   */
+  lattice: {
+    name: 'lattice', home: 'Vane', call: 'Lattice', color: 0x60e0ff, kind: 'lattice', layers: true,
+    shapes: ['cross', 'ring'], size: 0, hp: 1, ahead: 28, sway: [6, 0.3],
+    dives: 0, diveEvery: 0, sidestep: false, salvo: 'spiral', shot: 1.6, shotSpeed: 18, curve: 0.8, mines: 0,
+  },
+  /**
+   * Halo's: a big, flimsy squadron that holds close and sweeps hard across your line, peeling off to
+   * dive in threes. Quick fast potshots, no salvo.
+   */
+  strafer: {
+    name: 'strafer', home: 'Halo', call: 'Strafers', color: 0xff4fa0, kind: 'strafer', layers: false,
+    shapes: ['line', 'vee'], size: 4, hp: -2, ahead: 21, sway: [22, 0.9],
+    dives: 3, diveEvery: 1.7, sidestep: false, salvo: 'none', shot: 1.1, shotSpeed: 28, curve: 0, mines: 0,
+  },
+  /** Crown's: few and heavy, on a layer of their own, with wide slow fans and paired dives. */
+  warden: {
+    name: 'warden', home: 'Crown', call: 'Wardens', color: 0xff5050, kind: 'warden', layers: true,
+    shapes: ['vee', 'arc', 'ring'], size: -2, hp: 2, ahead: 30, sway: [8, 0.4],
+    dives: 1, diveEvery: 2.8, sidestep: true, salvo: 'wide', shot: 1.5, shotSpeed: 18, curve: 0, mines: 0,
+  },
 };
 
 /** Each hop from its home multiplies a wing's weight in the deck by this. */
@@ -93,12 +157,8 @@ function drawWing(deck: DeckEntry[]): Wing | null {
   return deck[deck.length - 1]?.wing ?? null;
 }
 
-type Shape = 'vee' | 'line' | 'arc' | 'ring';
-const SHAPES: Shape[] = ['vee', 'arc', 'line', 'ring'];
-
 const W = {
   warn: 0.5, // beat between the wave being due and it arriving (unannounced)
-  ahead: 26, // how far in front of you the formation holds
   press: 12, // how much closer it comes while pressing in after a salvo
   pressTime: 2.5,
   spawnAhead: 125, // where they appear (over the horizon)
@@ -187,7 +247,7 @@ export class Waves {
   }
 
   get members(): Enemy[] {
-    return this.F.enemies.filter((e) => e.kind.name === 'raider' && e.phase !== 'leave');
+    return this.F.enemies.filter((e) => e.kind.wave && e.phase !== 'leave');
   }
 
   get rank() { return this.F.world ? this.ranks.get(this.F.world) ?? 0 : 0; }
@@ -266,7 +326,8 @@ export class Waves {
       this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color);
       return;
     }
-    this.shape = Math.floor(this.t / W.shapeTime) % SHAPES.length;
+    const wing = this.wing;
+    this.shape = Math.floor(this.t / W.shapeTime) % wing.shapes.length;
 
     // Altitude: a new layer every so often. They don't react to you finding theirs.
     this.layerCd -= dt;
@@ -276,10 +337,10 @@ export class Waves {
     const heat = this.heat();
     // Raiders keep breaking formation to dive at you: one at a time, then in pairs from wave 2.
     this.diveCd -= dt;
-    if (this.diveCd <= 0) {
-      this.diveCd = (2.4 - Math.min(1, this.lv * 0.2)) * (0.8 + Math.random() * 0.4);
+    if (wing.dives > 0 && this.diveCd <= 0) {
+      this.diveCd = (wing.diveEvery - Math.min(1, this.lv * 0.2)) * (0.8 + Math.random() * 0.4);
       const holding = list.filter((e) => e.phase === 'hold');
-      const n = Math.min(this.lv >= 2 ? 2 : 1, holding.length - 1);
+      const n = Math.min(wing.dives + (this.lv >= 2 ? 1 : 0), holding.length - 1);
       for (let k = 0; k < n && this.F.canFire; k++) {
         const e = holding.splice(Math.floor(Math.random() * holding.length), 1)[0];
         e.phase = 'tele';
@@ -295,17 +356,42 @@ export class Waves {
         for (const e of list) {
           if (e.phase !== 'hold') continue;
           e.tele = false;
-          if (!this.F.inRange(e)) continue;
-          const aim = this.F.aim(e, tA);
-          for (const s of [-1, 0, 1]) this.F.fire(e, this.F.rotate(e, aim, s * 0.24, tB), { speed: 19 + heat * 3, free: true });
+          if (this.F.inRange(e)) this.salvo(e, heat);
         }
         // ...and then they come at you.
         this.press = W.pressTime;
       }
-    } else if (this.salvoCd <= 0 && this.t > 3) {
+    } else if (wing.salvo !== 'none' && this.salvoCd <= 0 && this.t > 3) {
       this.salvoCd = 4.2 - Math.min(1.5, this.lv * 0.3);
       this.salvoTele = 0.5;
       for (const e of list) if (e.phase === 'hold') e.tele = true;
+    }
+  }
+
+  /** One member's part in the whole-wave volley. */
+  private salvo(e: Enemy, heat: number) {
+    const F = this.F;
+    const aim = F.aim(e, tA);
+    switch (this.wing.salvo) {
+      case 'fan':
+        for (let k = -1; k <= 1; k++) F.fire(e, F.rotate(e, aim, k * 0.24, tB), { speed: 19 + heat * 3, free: true });
+        break;
+      case 'wide':
+        // Heavier and slower: five abreast, a wall with gaps to slip through.
+        for (let k = -2; k <= 2; k++) F.fire(e, F.rotate(e, aim, k * 0.2, tB), { speed: 15 + heat * 2, free: true });
+        break;
+      case 'orbs':
+        // Every other member lobs an orb that bursts into a ring short of you.
+        if (e.slot % 2 === 0) F.fire(e, aim, { speed: 20, accel: -7, fuse: 1.5, burst: { n: 7 + Math.floor(heat * 2), speed: 14 }, free: true });
+        break;
+      case 'spiral': {
+        // Curving streams, half the wing swirling one way and half the other.
+        const side = e.slot % 2 ? 1 : -1;
+        for (let k = 0; k < 4; k++) F.fire(e, F.rotate(e, aim, (k - 1.5) * 0.35, tB), { speed: 14 + heat * 2, curve: side * 0.9, free: true });
+        break;
+      }
+      case 'none':
+        break;
     }
   }
 
@@ -352,20 +438,22 @@ export class Waves {
     this.salvoCd = 3;
     this.press = 0;
     this.salvoTele = 0;
-    this.size = Math.min(10, 5 + Math.round(this.lv));
-    const hp = Math.min(4, 2 + Math.floor((this.lv - 1) / 2));
+    const wing = this.wing;
+    this.size = THREE.MathUtils.clamp(5 + Math.round(this.lv) + wing.size, 3, 14);
+    const hp = Math.max(1, Math.min(4, 2 + Math.floor((this.lv - 1) / 2)) + wing.hp);
     const R = body.orbit(p.alt);
     for (let i = 0; i < this.size; i++) {
       // They come in over the horizon in a loose column and sort themselves into formation.
       const s = this.slot(i, 0, slotOut);
       const u = place(p.u, p.f, body, R, s.x * 1.6, W.spawnAhead + i * 7, new THREE.Vector3());
       const f = tangentToward(u, tA.copy(p.u).sub(u), new THREE.Vector3());
-      const e = F.spawnKind('raider', u, f, p.alt, this.wing.color);
+      const e = F.spawnKind(wing.kind, u, f, p.alt, wing.color);
       e.hp = hp;
       e.slot = i;
       e.phase = 'enter';
       e.vel.copy(f).multiplyScalar(-30); // already sweeping your way
       e.cd = 1 + Math.random() * 1.5;
+      e.t = 1 + Math.random() * wing.mines; // first mine
       e.alt = this.layer;
     }
     F.notifyWave('start', this.n, p.pos, this.wing.color);
@@ -374,7 +462,7 @@ export class Waves {
   /** Formation slot `i` of the current shape, relative to the anchor (x right, y ahead). */
   private slot(i: number, t: number, out: THREE.Vector2) {
     const N = Math.max(1, this.size);
-    switch (SHAPES[this.shape]) {
+    switch (this.wing.shapes[this.shape % this.wing.shapes.length]) {
       case 'vee': {
         // Point toward you.
         const rank = Math.ceil(i / 2);
@@ -393,6 +481,12 @@ export class Waves {
       case 'ring': {
         const a = (i / N) * TAU + t * 0.9;
         return out.set(Math.cos(a) * 10, Math.sin(a) * 7);
+      }
+      case 'cross': {
+        // A pinwheel: four arms turning together.
+        const a = (i % 4) * (TAU / 4) + t * 0.7;
+        const r = 4 + Math.floor(i / 4) * 4.5;
+        return out.set(Math.cos(a) * r, Math.sin(a) * r * 0.75);
       }
     }
   }
@@ -474,7 +568,7 @@ export class Waves {
     let nAlign = 0;
     tE.set(0, 0, 0);
     for (const o of F.enemies) {
-      if (o === e || o.kind.name !== 'raider') continue;
+      if (o === e || !o.kind.wave) continue;
       const dist = o.pos.distanceTo(e.pos);
       if (dist < W.sepRadius && dist > 1e-3) {
         tangentToward(e.u, tD.copy(e.pos).sub(o.pos), tD);
@@ -496,7 +590,7 @@ export class Waves {
     // A lazy sidestep when it finds itself in your sights, and then not again for a while.
     e.n -= dt;
     const inLine = ly > 4 && Math.abs(lx) < W.lineHalfWidth;
-    if (e.phase === 'hold' && e.n <= 0 && inLine) {
+    if (this.wing.sidestep && e.phase === 'hold' && e.n <= 0 && inLine) {
       e.n = W.nerve[0] + Math.random() * (W.nerve[1] - W.nerve[0]);
       const side = Math.abs(lx) > 0.4 ? Math.sign(lx) : Math.random() < 0.5 ? -1 : 1;
       const right = rightAt(p.u, p.f, body, tD);
@@ -513,12 +607,22 @@ export class Waves {
     else F.steer(e, tD.copy(e.vel).sub(base).normalize(), 5, dt);
 
     // Potshots from the formation.
-    if (e.phase === 'hold' && !e.tele) {
+    const wing = this.wing;
+    if (wing.shot > 0 && e.phase === 'hold' && !e.tele) {
       e.cd -= dt * (1 + heat * 0.4);
       if (e.cd <= 0) {
-        e.cd = 1.2 + Math.random() * 0.9;
+        e.cd = wing.shot + Math.random() * 0.9;
         // Plain aim at where you are: lots of it, but it doesn't lead you.
-        if (F.inRange(e)) F.fire(e, F.aim(e, tD), { speed: 22 + heat * 3, free: true });
+        if (F.inRange(e)) F.fire(e, F.aim(e, tD), { speed: wing.shotSpeed + heat * 3, curve: wing.curve * (e.slot % 2 ? 1 : -1), free: true });
+      }
+    }
+    // Mines, left where they are: you're flying on toward them.
+    if (wing.mines > 0 && e.phase === 'hold') {
+      e.t -= dt * (1 + heat * 0.3);
+      if (e.t <= 0) {
+        e.t = wing.mines * (0.8 + Math.random() * 0.4);
+        // An orb that sits where it's dropped and bursts into a small ring if you come close (or when it times out).
+        if (F.inRange(e)) F.fire(e, e.f, { speed: 0, fuse: 6, prox: 4.5, burst: { n: 5, speed: 10 }, free: true });
       }
     }
   }
@@ -530,9 +634,10 @@ export class Waves {
     const p = F.view;
     const s = this.slot(e.slot, this.t, slotOut);
     // The anchor sways side to side, so the squadron weaves as a body.
-    const ax = Math.sin(this.t * 0.45) * 10 + s.x;
+    const [sway, rate] = this.wing.sway;
+    const ax = Math.sin(this.t * rate) * sway + s.x;
     const pressing = Math.sin((this.press / W.pressTime) * Math.PI); // in and back out
-    const ay = W.ahead - Math.min(6, this.lv) - pressing * W.press + Math.sin(this.t * 0.7) * 3 + s.y;
+    const ay = this.wing.ahead - Math.min(6, this.lv) - pressing * W.press + Math.sin(this.t * 0.7) * 3 + s.y;
     const target = place(p.u, p.f, body, R, ax, ay, tC);
     const d = e.u.angleTo(target) * R;
     desired.addScaledVector(tangentToward(e.u, tD.copy(target).sub(e.u), tD), d * W.seek);
