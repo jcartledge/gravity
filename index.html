@@ -100,6 +100,10 @@
     .route-new { text-shadow: 0 0 6px currentColor, 0 0 14px currentColor; animation: glowpulse 1.2s ease-in-out infinite; }
     @keyframes glowpulse { 50% { text-shadow: 0 0 2px currentColor; } }
     .big { font-size: 18px; color: #fff; }
+    /* Bomb cam: bottom-left, opposite the radar and the same height; the scene is drawn into this box. */
+    #bombcam { position: absolute; left: max(14px, env(safe-area-inset-left)); bottom: max(14px, env(safe-area-inset-bottom)); height: min(210px, 34vmin); aspect-ratio: 5 / 4; box-sizing: border-box; border: 1px solid rgba(255,224,102,0.55); box-shadow: 0 0 10px rgba(255,224,102,0.25); opacity: 0; transform: scale(0.92); transform-origin: left bottom; transition: opacity 0.2s, transform 0.2s; }
+    #bombcam.on { opacity: 1; transform: none; }
+    #bombcam span { position: absolute; left: 6px; top: 4px; font-size: 10px; letter-spacing: 0.2em; color: #ffe066; text-transform: uppercase; text-shadow: 0 0 3px #000; }
   </style>
 </head>
 <body>

@@ -69,7 +69,10 @@ renderer.setAnimationLoop((now: number) => {
   bloom.enabled = mode !== 'no bloom';
   if (mode === 'scene only') renderer.render(game.scene, game.camera);
   else if (mode !== 'draw nothing') composer.render();
-  if (mode !== 'draw nothing') game.radar.render(renderer);
+  if (mode !== 'draw nothing') {
+    game.bombCam.render(renderer, game.scene, [game.bombSys.arc]);
+    game.radar.render(renderer);
+  }
   perf?.end();
 });
 

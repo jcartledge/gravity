@@ -10,10 +10,12 @@ import { orient, tangentToward } from './sphere';
 // (Real orbital physics put fast throws into orbit.) Heavy worlds drop them short, light worlds
 // lob them long. A marker on the ground shows where.
 
-interface Bomb {
+export interface Bomb {
   pos: THREE.Vector3;
   vel: THREE.Vector3;
   mesh: THREE.Group;
+  /** Gone off (or cleared away): the bomb cam holds on where it ended. */
+  done: boolean;
 }
 
 const COLOR = new THREE.Color(0xffe066);
@@ -33,7 +35,8 @@ export class Bombs {
   get active() { return this.list.length > 0; }
   readonly marker = new THREE.Group();
   private sight: THREE.LineSegments;
-  private arc: THREE.Points;
+  /** The aiming arc's dots (public so the bomb cam can leave them out: it flies right along them). */
+  readonly arc: THREE.Points;
   private arcPos: Float32Array;
   private static readonly ARC_POINTS = 24;
 
@@ -85,15 +88,17 @@ export class Bombs {
     return out.copy(fwd).multiplyScalar(speed + CFG.bomb.throwForward).addScaledVector(up, CFG.bomb.throwUp);
   }
 
-  drop(pos: THREE.Vector3, vel: THREE.Vector3) {
+  drop(pos: THREE.Vector3, vel: THREE.Vector3): Bomb {
     const mesh = wire(new THREE.OctahedronGeometry(0.45, 0), COLOR, 0.3);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-    this.list.push({ pos: pos.clone(), vel: vel.clone(), mesh });
+    const b: Bomb = { pos: pos.clone(), vel: vel.clone(), mesh, done: false };
+    this.list.push(b);
+    return b;
   }
 
   clear() {
-    for (const b of this.list) this.scene.remove(b.mesh);
+    for (const b of this.list) { this.scene.remove(b.mesh); b.done = true; }
     this.list = [];
     this.showMarker(false);
   }
@@ -164,6 +169,7 @@ export class Bombs {
       if (body.locate(b.pos) <= 0.2 || inside(b.pos)) {
         this.scene.remove(b.mesh);
         this.list.splice(i, 1);
+        b.done = true;
         explode(b.pos);
       }
     }

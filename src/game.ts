@@ -8,6 +8,7 @@ import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
 import { Music, type TrackName } from './music';
 import { Bombs } from './bombs';
+import { BombCam } from './bombcam';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
 import { CFG } from './config';
@@ -306,8 +307,11 @@ export class Game {
   private frame = newFrame();
   private field: EnemyField;
   private structs: StructureSystem;
-  private bombSys: Bombs;
+  /** Bombs in flight, the sight and the aiming arc. */
+  readonly bombSys: Bombs;
   readonly radar = new Radar();
+  /** Picture-in-picture behind the newest bomb, down to its target. */
+  readonly bombCam = new BombCam();
   private bombs: number = CFG.bomb.start;
   private bombCd = 0;
   private loadout = new Loadout();
@@ -651,6 +655,7 @@ export class Game {
     const body = this.mode === 'surface' ? this.current : null;
     const inside = (p: THREE.Vector3) => !!body && !!this.structs.inside(body, p);
     this.bombSys.update(dt, body, inside, (at) => this.explode(at));
+    this.bombCam.update(dt);
     if (this.mode === 'surface' && this.phase !== 'flip') {
       this.field.update(dt, this.invuln <= 0);
       this.structs.update(dt, this.current, this.field, this.playerView);
@@ -767,7 +772,7 @@ export class Game {
       this.bombs -= 1;
       // Out, with something still to crack: say so once the last one's landed (it may have done the job).
       if (this.bombs === 0) this.beats.push({ t: 1.6, fn: () => { if (this.bombs === 0 && this.needsBombs()) { this.shout('NO BOMBS'); this.radio.say('No bombs.'); } } });
-      this.bombSys.drop(this.pos, bombVel);
+      this.bombCam.follow(this.bombSys.drop(this.pos, bombVel), b);
       // The whistle lasts the fall: thrown up at throwUp, pulled down by this world's gravity from this height.
       const g = b.gravity * CFG.bomb.gravity;
       const v0 = CFG.bomb.throwUp;
@@ -1471,6 +1476,7 @@ export class Game {
     this.field.clear();
     this.clearBullets();
     this.bombSys.clear();
+    this.bombCam.close();
     this.pickups.clear();
     this.hud.pointers([]);
     this.invuln = Math.max(this.invuln, 99);
@@ -1784,6 +1790,7 @@ export class Game {
     this.field.clear();
     this.clearBullets();
     this.bombSys.clear();
+    this.bombCam.close();
     this.radar.setBody(target);
     this.tfx.hideCharge();
     this.lastWin = 'none';
@@ -1896,6 +1903,7 @@ export class Game {
     this.field.clear();
     this.clearBullets();
     this.bombSys.clear();
+    this.bombCam.close();
     this.pickups.clear();
     this.current = F.chamber;
     F.chamber.visited = true;
@@ -1928,6 +1936,7 @@ export class Game {
     this.field.clear();
     this.clearBullets();
     this.bombSys.clear();
+    this.bombCam.close();
     this.pickups.clear();
     this.current = b;
     b.visited = true;
@@ -1964,6 +1973,7 @@ export class Game {
     this.field.clear();
     this.clearBullets();
     this.bombSys.clear();
+    this.bombCam.close();
     this.pickups.clear();
     this.current = crown;
     crown.visited = true;
@@ -2758,6 +2768,7 @@ export class Game {
     this.field.clear();
     this.clearBullets();
     this.bombSys.clear();
+    this.bombCam.close();
     this.pickups.clear();
     this.blasts.clear();
 
