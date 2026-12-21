@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { Body } from './body';
 import type { Enemy, EnemyField } from './enemies';
 import { damp, moveAlong, tangentToward } from './sphere';
 
@@ -15,17 +16,81 @@ import { damp, moveAlong, tangentToward } from './sphere';
 // every whole-wave salvo the formation presses in close before falling back.
 //
 // Altitude: by default the squadron follows your altitude (lazily, so a quick climb or dive gets you
-// clear of its line for a moment), which keeps it easy to hit. With `layers` on, it flies on a layer of
+// clear of its line for a moment), which keeps it easy to hit. With a wing's `layers` on, it flies on a layer of
 // its own a little above or below yours, so lining up a shot means climbing or diving to meet it; the
 // layer shifts on a slow timer, and sometimes it's yours. Kept for harder worlds.
+//
+// Wings: every world has a wing of its own (its squadron's look and moves), and wings spread along
+// open routes. A world's deck is every wing whose home can reach it through open routes, weighted down
+// by the number of hops, so opening a route sends the source's wings on to the destination, and a route
+// back to an earlier world brings the harder wings home with you.
 
 export interface WaveDef {
   /** Seconds on the body before the first wave. */
   first: number;
   /** Seconds between a wave being cleared and the next one. */
   every: number;
+}
+
+export type WingName = 'raider';
+
+export interface Wing {
+  name: WingName;
+  /** The world it's native to: it spreads from here along open routes. */
+  home: string;
+  /** What the radio calls it when it turns up somewhere new. */
+  call: string;
+  color: number;
   /** Fly on an altitude layer of their own instead of following yours (harder to hit). */
-  layers?: boolean;
+  layers: boolean;
+}
+
+export const WINGS: Record<WingName, Wing> = {
+  /** Kettle's: the basics. Potshots, ram dives, the whole-wave salvo. */
+  raider: { name: 'raider', home: 'Kettle', call: 'Raiders', color: 0xffe040, layers: false },
+};
+
+/** Each hop from its home multiplies a wing's weight in the deck by this. */
+const FALLOFF = 0.5;
+
+export interface DeckEntry { wing: Wing; hops: number; weight: number }
+
+/** The wings that can turn up on `body`: each one whose home reaches it through open routes, by hops. */
+export function deckFor(body: Body, bodies: Body[]): DeckEntry[] {
+  const out: DeckEntry[] = [];
+  for (const wing of Object.values(WINGS)) {
+    const home = bodies.find((b) => b.name === wing.home);
+    if (!home) continue;
+    const hops = hopsAlongOpen(home, body);
+    if (hops < 0) continue;
+    out.push({ wing, hops, weight: FALLOFF ** hops });
+  }
+  return out;
+}
+
+/** Fewest open routes from `a` to `b` (0 for itself), or -1 if they don't connect yet. */
+function hopsAlongOpen(a: Body, b: Body) {
+  const seen = new Map<Body, number>([[a, 0]]);
+  const queue = [a];
+  while (queue.length) {
+    const c = queue.shift()!;
+    const d = seen.get(c)!;
+    if (c === b) return d;
+    for (const l of c.links) {
+      if (!l.open || seen.has(l.to)) continue;
+      seen.set(l.to, d + 1);
+      queue.push(l.to);
+    }
+  }
+  return -1;
+}
+
+function drawWing(deck: DeckEntry[]): Wing | null {
+  let total = 0;
+  for (const d of deck) total += d.weight;
+  let r = Math.random() * total;
+  for (const d of deck) if ((r -= d.weight) <= 0) return d.wing;
+  return deck[deck.length - 1]?.wing ?? null;
 }
 
 type Shape = 'vee' | 'line' | 'arc' | 'ring';
@@ -59,6 +124,24 @@ const W = {
   layerRate: 1.4, // how quickly raiders change altitude
   diveTele: 0.55,
   diveTime: 2.4,
+  leaveRel: 70, // how fast a standing-down raider pulls away from you
+  leaveDist: 95, // ...and how far ahead it gets before it's gone
+  fort: 36, // inside this far of a live key (or Crown's master key), waves stand down
+  backIn: 1.5, // seconds after you leave a fort before the next wave comes in
+};
+
+// Rank: how hard this world's waves are flying, 0..1 between its floor and ceiling (in "wave levels":
+// level 1 is Kettle's first wave). Fast clears push it up, hits knock it back, and each world keeps its own.
+// The ceiling lifts with the toughest wing that can reach the world, so wings brought back to an earlier
+// world bring their difficulty with them.
+const RANK = {
+  fast: 10, // clear inside this many seconds for the full rank gain and the shortest gap
+  slow: 25, // ...and by this many for the least
+  up: [0.25, 0.04], // rank gained for a fast .. slow clear
+  hit: 0.2, // rank lost per hit taken
+  gapMin: 1.5, // seconds before the next wave after the fastest clear (the slowest waits the world's `every`)
+  floor: (tier: number) => 1 + tier * 1.5,
+  ceil: (tier: number) => 4 + tier * 2,
 };
 
 const TAU = Math.PI * 2;
@@ -74,6 +157,8 @@ export class Waves {
   n = 0;
   state: 'off' | 'idle' | 'warn' | 'active' = 'off';
   private def: WaveDef | null = null;
+  /** The wing flying the current (or last) wave. */
+  wing: Wing = WINGS.raider;
   private timer = 0;
   private t = 0; // time since this wave arrived
   private shape = 0;
@@ -81,6 +166,10 @@ export class Waves {
   private salvoCd = 0;
   private salvoTele = 0;
   private size = 0;
+  /** Difficulty of the current wave, in wave levels (from rank, between the world's floor and ceiling). */
+  private lv = 1;
+  /** Each world's rank, kept between visits. */
+  private ranks = new WeakMap<Body, number>();
   private last = new THREE.Vector3();
   /** The squadron's altitude layer (absolute), and how long you've been sitting on it. */
   private layer = 0;
@@ -98,33 +187,83 @@ export class Waves {
   }
 
   get members(): Enemy[] {
-    return this.F.enemies.filter((e) => e.kind.name === 'raider');
+    return this.F.enemies.filter((e) => e.kind.name === 'raider' && e.phase !== 'leave');
+  }
+
+  get rank() { return this.F.world ? this.ranks.get(this.F.world) ?? 0 : 0; }
+  set rank(v: number) { if (this.F.world) this.ranks.set(this.F.world, THREE.MathUtils.clamp(v, 0, 1)); }
+
+  /** You took a hit: this world's waves ease off. */
+  hurt() {
+    if (this.state !== 'off') this.rank -= RANK.hit;
+  }
+
+  /** Inside a fort's perimeter (a live key or master key), where waves leave you to the ground fight. */
+  private atFort() {
+    const body = this.F.world!;
+    const u = this.F.view.u;
+    for (const s of body.structures) {
+      if (!s.alive || (s.kind !== 'key' && s.kind !== 'master')) continue;
+      if (u.angleTo(s.u) * body.radius < W.fort) return true;
+    }
+    return false;
+  }
+
+  /** The wave peels off and flies away over the horizon; the next comes once you're out of the fort. */
+  private standDown() {
+    for (const e of this.members) {
+      e.phase = 'leave';
+      e.tele = false;
+    }
+    this.salvoTele = 0;
+    this.state = 'idle';
+    this.timer = W.backIn;
   }
 
   update(dt: number) {
     if (this.state === 'off' || !this.F.world) return;
+    if (this.atFort()) {
+      // Held off while you take on a fort, and back soon after you leave it.
+      if (this.state === 'active') this.standDown();
+      else if (this.state === 'warn') this.state = 'idle';
+      this.timer = Math.max(this.timer, W.backIn);
+      return;
+    }
     if (this.state === 'idle') {
       // No waiting out the arrival grace: they take a few seconds to fly in, and hold fire until it's over.
       this.timer -= dt;
       if (this.timer <= 0) {
         this.state = 'warn';
         this.timer = W.warn;
-        this.F.notifyWave('warn', this.n + 1, this.F.view.pos);
+        this.F.notifyWave('warn', this.n + 1, this.F.view.pos, this.wing.color);
       }
       return;
     }
     if (this.state === 'warn') {
       this.timer -= dt;
-      if (this.timer <= 0) this.launch();
+      if (this.timer <= 0) {
+        // Drawn from the deck as it stands now, so a route opened mid-visit counts straight away.
+        const wing = drawWing(deckFor(this.F.world!, this.F.system));
+        if (wing) {
+          this.wing = wing;
+          this.launch();
+        } else {
+          this.state = 'idle';
+          this.timer = this.def!.every;
+        }
+      }
       return;
     }
     // active
     this.t += dt;
     const list = this.members;
     if (list.length === 0) {
+      // The quicker the clear, the more rank it earns and the sooner the next wave: keep up and it's a stream.
+      const k = THREE.MathUtils.smoothstep(this.t, RANK.fast, RANK.slow);
+      this.rank += THREE.MathUtils.lerp(RANK.up[0], RANK.up[1], k);
       this.state = 'idle';
-      this.timer = this.def!.every;
-      this.F.notifyWave('clear', this.n, this.last);
+      this.timer = THREE.MathUtils.lerp(RANK.gapMin, Math.max(RANK.gapMin, this.def!.every), k);
+      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color);
       return;
     }
     this.shape = Math.floor(this.t / W.shapeTime) % SHAPES.length;
@@ -138,9 +277,9 @@ export class Waves {
     // Raiders keep breaking formation to dive at you: one at a time, then in pairs from wave 2.
     this.diveCd -= dt;
     if (this.diveCd <= 0) {
-      this.diveCd = (2.4 - Math.min(1, this.n * 0.2)) * (0.8 + Math.random() * 0.4);
+      this.diveCd = (2.4 - Math.min(1, this.lv * 0.2)) * (0.8 + Math.random() * 0.4);
       const holding = list.filter((e) => e.phase === 'hold');
-      const n = Math.min(this.n >= 2 ? 2 : 1, holding.length - 1);
+      const n = Math.min(this.lv >= 2 ? 2 : 1, holding.length - 1);
       for (let k = 0; k < n && this.F.canFire; k++) {
         const e = holding.splice(Math.floor(Math.random() * holding.length), 1)[0];
         e.phase = 'tele';
@@ -164,7 +303,7 @@ export class Waves {
         this.press = W.pressTime;
       }
     } else if (this.salvoCd <= 0 && this.t > 3) {
-      this.salvoCd = 4.2 - Math.min(1.5, this.n * 0.3);
+      this.salvoCd = 4.2 - Math.min(1.5, this.lv * 0.3);
       this.salvoTele = 0.5;
       for (const e of list) if (e.phase === 'hold') e.tele = true;
     }
@@ -182,9 +321,20 @@ export class Waves {
     this.layerCd = 6 + Math.random() * 3;
   }
 
-  /** 0 on the first wave, climbing with every wave after. */
+  /** 0 at level 1, climbing with level. */
   private heat() {
-    return Math.min(1.5, (this.n - 1) * 0.25);
+    return Math.min(1.5, (this.lv - 1) * 0.25);
+  }
+
+  /** This world's floor and ceiling in wave levels; the ceiling follows the toughest wing that can reach it. */
+  private levels(): [number, number] {
+    const body = this.F.world!;
+    let tier = body.tier;
+    for (const d of deckFor(body, this.F.system)) {
+      const home = this.F.system.find((b) => b.name === d.wing.home);
+      if (home) tier = Math.max(tier, home.tier);
+    }
+    return [RANK.floor(body.tier), RANK.ceil(tier)];
   }
 
   private launch() {
@@ -192,6 +342,8 @@ export class Waves {
     const body = F.world!;
     const p = F.view;
     this.n++;
+    const [lo, hi] = this.levels();
+    this.lv = THREE.MathUtils.lerp(lo, hi, this.rank);
     this.state = 'active';
     this.pickLayer();
     this.t = 0;
@@ -200,15 +352,15 @@ export class Waves {
     this.salvoCd = 3;
     this.press = 0;
     this.salvoTele = 0;
-    this.size = Math.min(10, 5 + this.n);
-    const hp = Math.min(4, 2 + Math.floor((this.n - 1) / 2));
+    this.size = Math.min(10, 5 + Math.round(this.lv));
+    const hp = Math.min(4, 2 + Math.floor((this.lv - 1) / 2));
     const R = body.orbit(p.alt);
     for (let i = 0; i < this.size; i++) {
       // They come in over the horizon in a loose column and sort themselves into formation.
       const s = this.slot(i, 0, slotOut);
       const u = place(p.u, p.f, body, R, s.x * 1.6, W.spawnAhead + i * 7, new THREE.Vector3());
       const f = tangentToward(u, tA.copy(p.u).sub(u), new THREE.Vector3());
-      const e = F.spawnKind('raider', u, f, p.alt);
+      const e = F.spawnKind('raider', u, f, p.alt, this.wing.color);
       e.hp = hp;
       e.slot = i;
       e.phase = 'enter';
@@ -216,7 +368,7 @@ export class Waves {
       e.cd = 1 + Math.random() * 1.5;
       e.alt = this.layer;
     }
-    F.notifyWave('start', this.n, p.pos);
+    F.notifyWave('start', this.n, p.pos, this.wing.color);
   }
 
   /** Formation slot `i` of the current shape, relative to the anchor (x right, y ahead). */
@@ -256,7 +408,7 @@ export class Waves {
 
     // Divers come down to your level; everyone else keeps to the squadron's layer.
     const spread = ((e.slot % 3) - 1) * W.layerSpread;
-    const tAlt = e.phase === 'dive' || !this.def?.layers ? p.alt + spread * 0.5 : this.layer + spread;
+    const tAlt = e.phase === 'dive' || !this.wing.layers ? p.alt + spread * 0.5 : this.layer + spread;
     e.alt = THREE.MathUtils.clamp(e.alt + (tAlt - e.alt) * damp(W.layerRate, dt), body.altMin, body.altMax);
 
     // Your velocity, as seen from where the raider is: the baseline it has to match to keep station.
@@ -268,6 +420,15 @@ export class Waves {
     const loc = local(p.u, p.f, body, R, e.u, slotOut);
     const lx = loc.x, ly = loc.y;
 
+    if (e.phase === 'leave') {
+      // Standing down: pull away ahead and over the horizon, then gone.
+      const ahead = tangentToward(e.u, p.f, tD).multiplyScalar(p.speed + W.leaveRel);
+      e.vel.lerp(ahead, damp(2, dt));
+      integrate(e, e.vel, body, dt);
+      F.steer(e, tD.copy(e.vel).normalize(), 5, dt);
+      if (e.u.angleTo(p.u) * R > W.leaveDist) e.phase = 'gone';
+      return;
+    }
     if (e.phase === 'tele') {
       e.t -= dt;
       this.seekSlot(e, desired, R);
@@ -371,7 +532,7 @@ export class Waves {
     // The anchor sways side to side, so the squadron weaves as a body.
     const ax = Math.sin(this.t * 0.45) * 10 + s.x;
     const pressing = Math.sin((this.press / W.pressTime) * Math.PI); // in and back out
-    const ay = W.ahead - Math.min(6, this.n) - pressing * W.press + Math.sin(this.t * 0.7) * 3 + s.y;
+    const ay = W.ahead - Math.min(6, this.lv) - pressing * W.press + Math.sin(this.t * 0.7) * 3 + s.y;
     const target = place(p.u, p.f, body, R, ax, ay, tC);
     const d = e.u.angleTo(target) * R;
     desired.addScaledVector(tangentToward(e.u, tD.copy(target).sub(e.u), tD), d * W.seek);

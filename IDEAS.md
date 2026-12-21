@@ -21,3 +21,14 @@ Stage one has a satellite for every locked route, orbiting the world it leaves f
 ## Enemy fire
 
 - **Hardened bullets.** Your shots knock out plain enemy bullets (and are spent doing it). A tougher kind of bullet that only a pierce shot can stop would give pierce a defensive job and make later worlds harder to carve into. It should look different at a glance (heavier, another colour), so you know which streams your guns can clear.
+
+## Waves (in progress)
+
+Agreed direction: waves recur forever (no finite runs), paced like a shoot-'em-up. Done so far: wings, route-spread decks (weighted by hops), rank, tempo from clear speed, standing down at forts. Still to build, in order:
+
+- **Mire's sowers.** Drop mines while holding station ahead; you fly into the field they lay. Bursting-orb salvo; members split in later waves.
+- **Cancel on clear and chain.** The last kill of a wave turns its bullets into score shards that stream to you; back-to-back clears without a hit build a multiplier; point-blank kill bonus.
+- **Vane's lattice.** Rigid pinwheel formation, curving spiral fire, altitude layers on.
+- **Halo's strafers.** A big cheap squadron making crossing runs through your line; frequent dives in threes.
+- **Crown's flagship wing.** A guarded flagship (kill it first and the wing panics; kill the escort first and it fires harder); hardened bullets. Also a recurring event at high rank on other worlds.
+- **Mixed waves.** At high rank, two wings in one wave.

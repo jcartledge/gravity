@@ -40,7 +40,7 @@ export interface EnemyEvents {
   /** A shot of yours landed without killing. */
   struck?(at: THREE.Vector3): void;
   /** A wave is about to arrive (warn), has arrived (start) or has been wiped out (clear). */
-  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3): void;
+  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number): void;
 }
 
 export interface Enemy {
@@ -487,6 +487,8 @@ export class EnemyField {
   readonly bullets = new EnemyBullets(CFG.enemies.maxBullets);
   canFire = false;
   readonly waves = new Waves(this);
+  /** Every world in the system, for working out which wings can reach this one. */
+  system: Body[] = [];
 
   private body: Body | null = null;
   private roster: Roster | null = null;
@@ -502,7 +504,7 @@ export class EnemyField {
   get count() { return this.enemies.length; }
   get world() { return this.body; }
   get view() { return this.player; }
-  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3) { this.events.wave?.(event, n, at); }
+  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) { this.events.wave?.(event, n, at, color); }
 
   /** Roster load: swarmers and fragments count for less than a full enemy. */
   private load() {
@@ -579,6 +581,12 @@ export class EnemyField {
       const e = this.enemies[i];
       e.age += dt;
       e.kind.update(e, this, dt);
+      // Flown off (a wave standing down): gone without a kill.
+      if (e.phase === 'gone') {
+        this.discard(e);
+        this.enemies.splice(i, 1);
+        continue;
+      }
       if (!e.kind.ownAlt) e.alt += (p.alt - e.alt) * damp(0.4, dt);
       e.alt = THREE.MathUtils.clamp(e.alt, body.altMin, body.altMax);
       body.worldPos(e.u, e.alt, e.pos);
@@ -885,13 +893,14 @@ export class EnemyField {
     }
   }
 
-  spawnKind(name: KindName, u: THREE.Vector3, f: THREE.Vector3, alt: number) {
-    return this.spawnAt(KINDS[name], u, f, alt);
+  /** `color` tints this one away from its kind's own (a wave's wing colour). */
+  spawnKind(name: KindName, u: THREE.Vector3, f: THREE.Vector3, alt: number, color?: number) {
+    return this.spawnAt(KINDS[name], u, f, alt, 0, color);
   }
 
-  private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
+  private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0, color?: number) {
     const body = this.body!;
-    const col = kind.color;
+    const col = color ?? kind.color;
     const mesh = wire(sharedGeo(`enemy:${kind.name}`, kind.geo), col, 0.12);
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
