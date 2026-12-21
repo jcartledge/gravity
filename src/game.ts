@@ -22,6 +22,7 @@ import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
 import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
+import { deckFor, type Wing } from './waves';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
@@ -344,7 +345,7 @@ export class Game {
       },
       fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 1)),
       struck: (at) => this.audio.tick(this.at(at)),
-      wave: (ev, n, at) => this.onWave(ev, n, at),
+      wave: (ev, n, at, color) => this.onWave(ev, n, at, color),
     }, this.camera);
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
     this.audio.place = (src, k) => this.placeOf(src, k);
@@ -1764,11 +1765,13 @@ export class Game {
     if (s.kind === 'anchor') this.anchorDown(s);
     if (s.kind === 'vent') this.ventDown(s);
     if (s.kind === 'key' && s.link) {
+      const before = this.wingMap();
       s.link.open = true;
       this.buildBeacon();
       this.radar.setBody(this.current);
       this.headline(`${s.link.to.name} open`);
       this.radio.say(`${s.link.to.name} open.`);
+      this.announceWings(before);
     }
   }
 
@@ -2007,6 +2010,7 @@ export class Game {
 
   /** Start a world's enemies (a hollow's carrying what's left of its powerups); a hollow's bomb drops are laid out. */
   private enterField(b: Body, roster: Body['roster']) {
+    this.field.system = this.bodies;
     this.field.enter(b, roster, this.playerView, b.prizes);
     // Bomb drops: restocked every time you come in.
     for (const u of b.bombSpots) this.pickups.spawn(b, b.worldPos(u, (b.altMin + b.altMax) * 0.5, new THREE.Vector3()), 'bomb', true, HOLLOW_BOMBS);
@@ -2604,6 +2608,7 @@ export class Game {
 
   private hurt() {
     if (this.gameOver > 0) return;
+    this.field.waves.hurt();
     this.invuln = CFG.ship.invuln;
     const lost = this.loadout.strip();
     if (lost) {
@@ -2796,18 +2801,34 @@ export class Game {
    * hurt; turrets and flak sometimes a repair.
    */
   /** Waves: a squadron that holds station in front of you until it's wiped out. */
-  private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3) {
+  /** Which wings can turn up on each world right now. */
+  private wingMap() {
+    return new Map(this.bodies.map((b) => [b, new Set(deckFor(b, this.bodies).map((d) => d.wing))]));
+  }
+
+  /** A route opened: say where wings have newly spread to (the nearest first, a couple at most). */
+  private announceWings(before: Map<Body, Set<Wing>>) {
+    const news: { wing: Wing; body: Body; hops: number }[] = [];
+    for (const b of this.bodies) {
+      for (const d of deckFor(b, this.bodies)) if (!before.get(b)?.has(d.wing)) news.push({ wing: d.wing, body: b, hops: d.hops });
+    }
+    news.sort((x, y) => x.hops - y.hops);
+    for (const n of news.slice(0, 2)) this.radio.say(`${n.wing.call} sighted on ${n.body.name}.`);
+  }
+
+  private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) {
     if (this.mode !== 'surface') return;
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
     if (ev !== 'clear') return;
     const bonus = 500 * n;
     this.score += bonus;
-    this.hud.callout(`+${bonus}`, at, { color: '#ffe066' });
-    this.hud.flash('#ffe040', 0.25, 0.8);
+    const css = `#${new THREE.Color(color).getHexString()}`;
+    this.hud.callout(`+${bonus}`, at, { color: css });
+    this.hud.flash(css, 0.25, 0.8);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     const b = this.current;
     b.locate(at, tmp);
-    this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, 0xffe040, 30, 0.9);
+    this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, color, 30, 0.9);
     // A clear pays out: a weapon you're short of, or a patch-up if you're hurt (or have them all full).
     const hurt = this.hull < CFG.ship.hull;
     const mod = this.loadout.pick();

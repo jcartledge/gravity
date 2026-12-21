@@ -21,3 +21,14 @@ Stage one has a satellite for every locked route, orbiting the world it leaves f
 ## Enemy fire
 
 - **Hardened bullets.** Your shots knock out plain enemy bullets (and are spent doing it). A tougher kind of bullet that only a pierce shot can stop would give pierce a defensive job and make later worlds harder to carve into. It should look different at a glance (heavier, another colour), so you know which streams your guns can clear.
+
+## Waves (in progress)
+
+Agreed direction: waves recur forever (no finite runs), paced like a shoot-'em-up, kept simple: a wing per world, spreading along open routes (weighted down per hop). Built: the five wings (Kettle raiders, Mire sowers, Vane lattice, Halo strafers, Crown wardens), route-spread decks, rank, tempo from clear speed, standing down at forts.
+
+Parked, maybe later:
+
+- **Cancel on clear and chain.** The last kill of a wave turns its bullets into score shards; back-to-back clears without a hit build a multiplier.
+- **Mixed waves.** At high rank, two wings in one wave.
+- **Crown's tethered pairs.** Members in pairs, one shielded until its partner dies; hardened bullets only pierce clears.
+- Dropped: a guarded flagship, and an ace (a marked member carrying a pickup).

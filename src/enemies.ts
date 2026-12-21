@@ -13,7 +13,7 @@ import { Waves, type WaveDef } from './waves';
 // player's altitude *at the moment of firing* and stay there. Patterns read as 2D on your layer,
 // and changing altitude after a volley is a legitimate dodge.
 
-export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3' | 'raider';
+export type KindName = 'drone' | 'lancer' | 'spinner' | 'dasher' | 'leech' | 'minelayer' | 'splitter' | 'splitter2' | 'splitter3' | 'raider' | 'sower' | 'lattice' | 'strafer' | 'warden';
 
 export interface PlayerView {
   u: THREE.Vector3;
@@ -40,7 +40,7 @@ export interface EnemyEvents {
   /** A shot of yours landed without killing. */
   struck?(at: THREE.Vector3): void;
   /** A wave is about to arrive (warn), has arrived (start) or has been wiped out (clear). */
-  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3): void;
+  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number): void;
 }
 
 export interface Enemy {
@@ -103,6 +103,8 @@ interface Kind {
   cost?: number;
   /** Spawn this many at once, as a pack. */
   pack?: number;
+  /** A wave member: flies in a squadron, all its behaviour in waves.ts. */
+  wave?: boolean;
   /** Called when killed by the player (not when it rams you). */
   onDeath?(e: Enemy, F: EnemyField): void;
   init(e: Enemy): void;
@@ -315,14 +317,22 @@ export const KINDS: Record<KindName, Kind> = {
     },
   },
 
-  /** Wave raider: flies in formation ahead of you. All its behaviour lives in waves.ts. */
-  raider: {
-    name: 'raider', color: 0xffe040, hp: 2, score: 150, radius: 1.8, cost: 0, ownAlt: true,
-    geo: () => new THREE.OctahedronGeometry(1).scale(1.6, 0.4, 1.1),
+  // Wave members: they fly in squadrons ahead of you (see waves.ts), one kind per wing; the wing sets
+  // their colour, toughness and moves.
+  raider: waveKind('raider', 0xffe040, 150, 1.8, () => new THREE.OctahedronGeometry(1).scale(1.6, 0.4, 1.1)),
+  sower: waveKind('sower', 0xff9a30, 180, 1.9, () => new THREE.TorusGeometry(1.1, 0.4, 4, 6).rotateX(Math.PI / 2)),
+  lattice: waveKind('lattice', 0x60e0ff, 200, 1.8, () => new THREE.BoxGeometry(1.5, 0.6, 1.5).rotateY(Math.PI / 4)),
+  strafer: waveKind('strafer', 0xff4fa0, 90, 1.4, () => new THREE.OctahedronGeometry(1).scale(0.7, 0.35, 1.6)),
+  warden: waveKind('warden', 0xff5050, 300, 2.4, () => new THREE.DodecahedronGeometry(1.5).scale(1.3, 0.6, 1.3)),
+};
+
+function waveKind(name: KindName, color: number, score: number, radius: number, geo: () => THREE.BufferGeometry): Kind {
+  return {
+    name, color, hp: 2, score, radius, geo, cost: 0, ownAlt: true, wave: true,
     init() {},
     update(e, F, dt) { F.waves.member(e, dt); },
-  },
-};
+  };
+}
 
 // ------------------------------------------------------------------ bullets
 
@@ -487,6 +497,8 @@ export class EnemyField {
   readonly bullets = new EnemyBullets(CFG.enemies.maxBullets);
   canFire = false;
   readonly waves = new Waves(this);
+  /** Every world in the system, for working out which wings can reach this one. */
+  system: Body[] = [];
 
   private body: Body | null = null;
   private roster: Roster | null = null;
@@ -502,7 +514,7 @@ export class EnemyField {
   get count() { return this.enemies.length; }
   get world() { return this.body; }
   get view() { return this.player; }
-  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3) { this.events.wave?.(event, n, at); }
+  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) { this.events.wave?.(event, n, at, color); }
 
   /** Roster load: swarmers and fragments count for less than a full enemy. */
   private load() {
@@ -579,6 +591,12 @@ export class EnemyField {
       const e = this.enemies[i];
       e.age += dt;
       e.kind.update(e, this, dt);
+      // Flown off (a wave standing down): gone without a kill.
+      if (e.phase === 'gone') {
+        this.discard(e);
+        this.enemies.splice(i, 1);
+        continue;
+      }
       if (!e.kind.ownAlt) e.alt += (p.alt - e.alt) * damp(0.4, dt);
       e.alt = THREE.MathUtils.clamp(e.alt, body.altMin, body.altMax);
       body.worldPos(e.u, e.alt, e.pos);
@@ -885,13 +903,14 @@ export class EnemyField {
     }
   }
 
-  spawnKind(name: KindName, u: THREE.Vector3, f: THREE.Vector3, alt: number) {
-    return this.spawnAt(KINDS[name], u, f, alt);
+  /** `color` tints this one away from its kind's own (a wave's wing colour). */
+  spawnKind(name: KindName, u: THREE.Vector3, f: THREE.Vector3, alt: number, color?: number) {
+    return this.spawnAt(KINDS[name], u, f, alt, 0, color);
   }
 
-  private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0) {
+  private spawnAt(kind: Kind, u: THREE.Vector3, f: THREE.Vector3, alt: number, age = 0, color?: number) {
     const body = this.body!;
-    const col = kind.color;
+    const col = color ?? kind.color;
     const mesh = wire(sharedGeo(`enemy:${kind.name}`, kind.geo), col, 0.12);
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
