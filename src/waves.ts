@@ -1,8 +1,6 @@
 import * as THREE from 'three';
 import type { Body } from './body';
 import type { Enemy, EnemyField } from './enemies';
-import { CFG } from './config';
-import { MODS, type Mod } from './powerups';
 import { damp, moveAlong, tangentToward } from './sphere';
 
 // Waves: the shoot-'em-up moment inside the open world. Every so often a squadron flies in from
@@ -87,18 +85,6 @@ function hopsAlongOpen(a: Body, b: Body) {
   return -1;
 }
 
-const WHITE = new THREE.Color(0xffffff);
-
-/** A weapon you're short of, weighted by how short (null if you're full on everything). */
-function pickMod(view: { need(m: Mod): number }): Mod | null {
-  let total = 0;
-  for (const m of MODS) total += view.need(m);
-  if (total <= 0) return null;
-  let r = Math.random() * total;
-  for (const m of MODS) if ((r -= view.need(m)) <= 0 && view.need(m) > 0) return m;
-  return null;
-}
-
 function drawWing(deck: DeckEntry[]): Wing | null {
   let total = 0;
   for (const d of deck) total += d.weight;
@@ -136,9 +122,6 @@ const W = {
   layerYours: 0.35, // chance a new layer is just your altitude
   layerSpread: 0.8, // each raider's own offset within the layer
   layerRate: 1.4, // how quickly raiders change altitude
-  aceFrom: 2, // wave level from which a wave flies with an ace
-  aceHp: 2, // extra hits an ace takes
-  aceTint: 0.55, // how far toward white an ace's colour is
   diveTele: 0.55,
   diveTime: 2.4,
   leaveRel: 70, // how fast a standing-down raider pulls away from you
@@ -185,8 +168,6 @@ export class Waves {
   private size = 0;
   /** Difficulty of the current wave, in wave levels (from rank, between the world's floor and ceiling). */
   private lv = 1;
-  /** The marked member of this wave, if it has one: it carries a pickup, and killing it cancels the wave's fire. */
-  private ace: Enemy | null = null;
   /** Each world's rank, kept between visits. */
   private ranks = new WeakMap<Body, number>();
   private last = new THREE.Vector3();
@@ -211,14 +192,6 @@ export class Waves {
 
   get rank() { return this.F.world ? this.ranks.get(this.F.world) ?? 0 : 0; }
   set rank(v: number) { if (this.F.world) this.ranks.set(this.F.world, THREE.MathUtils.clamp(v, 0, 1)); }
-
-  /** A raider shot down. The ace takes the whole wave's fire down with it. */
-  died(e: Enemy) {
-    if (e !== this.ace) return;
-    this.ace = null;
-    for (const m of this.F.enemies) if (m.kind.name === 'raider') this.F.cancelBullets(m.id, m.pos);
-    this.F.notifyWave('ace', this.n, e.pos, this.wing.color);
-  }
 
   /** You took a hit: this world's waves ease off. */
   hurt() {
@@ -305,8 +278,8 @@ export class Waves {
     this.diveCd -= dt;
     if (this.diveCd <= 0) {
       this.diveCd = (2.4 - Math.min(1, this.lv * 0.2)) * (0.8 + Math.random() * 0.4);
-      const holding = list.filter((e) => e.phase === 'hold' && e !== this.ace);
-      const n = Math.min(this.lv >= 2 ? 2 : 1, holding.length - (this.ace ? 0 : 1));
+      const holding = list.filter((e) => e.phase === 'hold');
+      const n = Math.min(this.lv >= 2 ? 2 : 1, holding.length - 1);
       for (let k = 0; k < n && this.F.canFire; k++) {
         const e = holding.splice(Math.floor(Math.random() * holding.length), 1)[0];
         e.phase = 'tele';
@@ -394,21 +367,6 @@ export class Waves {
       e.vel.copy(f).multiplyScalar(-30); // already sweeping your way
       e.cd = 1 + Math.random() * 1.5;
       e.alt = this.layer;
-    }
-    // From level 2, one of them is an ace: tougher, paler, carrying a weapon you're short of (or a
-    // repair while you're hurt). It doesn't break off to dive, so it's always there to go for.
-    this.ace = null;
-    if (this.lv >= W.aceFrom) {
-      const list = this.members.filter((e) => e.phase === 'enter');
-      const ace = list[Math.floor(Math.random() * list.length)];
-      if (ace) {
-        this.ace = ace;
-        ace.hp += W.aceHp;
-        ace.base.lerp(WHITE, W.aceTint);
-        ace.carry = pickMod(F.view);
-        ace.repair = Math.random() < CFG.power.hullChance;
-        if (!ace.carry && ace.repair) ace.carry = MODS[Math.floor(Math.random() * MODS.length)]; // shows a repair while you're hurt
-      }
     }
     F.notifyWave('start', this.n, p.pos, this.wing.color);
   }

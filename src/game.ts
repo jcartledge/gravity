@@ -2816,22 +2816,13 @@ export class Game {
     for (const n of news.slice(0, 2)) this.radio.say(`${n.wing.call} sighted on ${n.body.name}.`);
   }
 
-  private onWave(ev: 'warn' | 'start' | 'clear' | 'ace', n: number, at: THREE.Vector3, color: number) {
+  private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) {
     if (this.mode !== 'surface') return;
-    const css = `#${new THREE.Color(color).getHexString()}`;
-    if (ev === 'ace') {
-      // The ace down: its wave's fire goes with it.
-      this.hud.callout('ACE', at, { color: css });
-      this.bloomBoost = Math.max(this.bloomBoost, 0.25);
-      const b = this.current;
-      b.locate(at, tmp);
-      this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, color, 18, 0.6);
-      return;
-    }
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
     if (ev !== 'clear') return;
     const bonus = 500 * n;
     this.score += bonus;
+    const css = `#${new THREE.Color(color).getHexString()}`;
     this.hud.callout(`+${bonus}`, at, { color: css });
     this.hud.flash(css, 0.25, 0.8);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);

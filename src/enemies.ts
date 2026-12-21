@@ -39,8 +39,8 @@ export interface EnemyEvents {
   burst?(at: THREE.Vector3): void;
   /** A shot of yours landed without killing. */
   struck?(at: THREE.Vector3): void;
-  /** A wave is about to arrive (warn), has arrived (start), lost its ace (ace) or has been wiped out (clear). */
-  wave?(event: 'warn' | 'start' | 'clear' | 'ace', n: number, at: THREE.Vector3, color: number): void;
+  /** A wave is about to arrive (warn), has arrived (start) or has been wiped out (clear). */
+  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number): void;
 }
 
 export interface Enemy {
@@ -321,7 +321,6 @@ export const KINDS: Record<KindName, Kind> = {
     geo: () => new THREE.OctahedronGeometry(1).scale(1.6, 0.4, 1.1),
     init() {},
     update(e, F, dt) { F.waves.member(e, dt); },
-    onDeath(e, F) { F.waves.died(e); },
   },
 };
 
@@ -505,7 +504,7 @@ export class EnemyField {
   get count() { return this.enemies.length; }
   get world() { return this.body; }
   get view() { return this.player; }
-  notifyWave(event: 'warn' | 'start' | 'clear' | 'ace', n: number, at: THREE.Vector3, color: number) { this.events.wave?.(event, n, at, color); }
+  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) { this.events.wave?.(event, n, at, color); }
 
   /** Roster load: swarmers and fragments count for less than a full enemy. */
   private load() {

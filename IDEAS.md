@@ -24,12 +24,11 @@ Stage one has a satellite for every locked route, orbiting the world it leaves f
 
 ## Waves (in progress)
 
-Agreed direction: waves recur forever (no finite runs), paced like a shoot-'em-up. Done so far: wings, route-spread decks (weighted by hops), rank, tempo from clear speed, standing down at forts, and the ace (from level 2, one member is paler and tougher, carries a pickup, never dives, and killing it cancels the wave's fire). Still to build, in order:
+Agreed direction: waves recur forever (no finite runs), paced like a shoot-'em-up. Done so far: wings, route-spread decks (weighted by hops), rank, tempo from clear speed, standing down at forts. Still to build, in order:
 
 - **Mire's sowers.** Drop mines while holding station ahead; you fly into the field they lay. Bursting-orb salvo; members split in later waves.
 - **Cancel on clear and chain.** The last kill of a wave turns its bullets into score shards that stream to you; back-to-back clears without a hit build a multiplier; point-blank kill bonus.
 - **Vane's lattice.** Rigid pinwheel formation, curving spiral fire, altitude layers on.
 - **Halo's strafers.** A big cheap squadron making crossing runs through your line; frequent dives in threes.
-- **Crown's wing (proposed, not settled).** Members in tethered pairs, one shielded until its partner dies (echoing the key-guard shields), firing hardened bullets that only pierce clears.
-- Dropped: a guarded flagship as a finale or mid-boss. It worked against flow (an escort screening it from your line) and against the route spread; the ace keeps the priority-target part.
+- **Crown's flagship wing.** A guarded flagship (kill it first and the wing panics; kill the escort first and it fires harder); hardened bullets. Also a recurring event at high rank on other worlds.
 - **Mixed waves.** At high rank, two wings in one wave.
