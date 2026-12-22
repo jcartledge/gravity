@@ -46,6 +46,7 @@ export interface LatticePlayer {
   u: V3;
   f: V3;
   alt: number;
+  speed: number;
   pos: V3;
   /** Able to be hit and worth attacking (not dead, not out of body). */
   live: boolean;
@@ -63,6 +64,8 @@ const HP = { tip: 20, node: 40, core: 160 };
 const PTS = { tip: 1500, node: 2000, core: 10000 };
 /** Damage a charging core must take to stagger. */
 const STAGGER = 45;
+/** How far in front of you it holds station. */
+const AHEAD = 36;
 
 interface Part {
   g: THREE.Group;
@@ -97,6 +100,7 @@ type Attack =
 
 const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), v4 = new THREE.Vector3();
 const q1 = new THREE.Quaternion();
+const pF = new THREE.Vector3(), pR = new THREE.Vector3();
 const Z = new THREE.Vector3(0, 0, 1);
 
 const lineMat = (c: THREE.ColorRepresentation, o = 1) =>
@@ -280,15 +284,13 @@ export class Lattice {
     const coreLost = 1 - this.core.hp / HP.core;
     this.danger = this.stage === 0 ? 0.15 + lostArms * 0.05 : this.stage === 1 ? 0.45 + lostNodes * 0.06 : 0.75 + coreLost * 0.25;
 
-    // Between attacks it keeps its distance: drifts after you when you're far, backs off when you close
-    // in (slower than you fly, so a run still gets under it). It holds still through an attack.
+    this.keepStation(dt, P);
+    // Turn to face you, tipped down toward the ground. Through an attack it holds its facing, so its lanes
+    // and gaps stay put in front of you and turning hard is how you slip across them.
     const toP = tangentToward(this.u, P.u, v1);
     const dist = this.u.angleTo(P.u) * b.radius;
-    if (!A && dist > 60) moveAlong(this.u, toP.clone(), Math.min(dist - 60, 6 * dt), b.radius);
-    else if (!A && dist < 45 && P.live) moveAlong(this.u, toP.clone().negate(), Math.min(28, (45 - dist) * 2) * dt, b.radius);
-    // Turn to face you, tipped down toward the ground.
     if (this.face.lengthSq() < 0.5) this.face.copy(toP);
-    else if (dist > 2) this.face.lerp(toP, damp(1.2, dt)).normalize();
+    else if (!A && dist > 2) this.face.lerp(toP, damp(1.5, dt)).normalize();
     tangentToward(this.u, this.face, this.face);
 
     // Height: high, unless an attack brings it down.
@@ -324,6 +326,43 @@ export class Lattice {
       if (this.stage < 3 && P.pos.distanceTo(this.center) < hitR) this.host.hurt();
       for (const a of this.arms) if (a.tip.alive && a.reach > 0.5 && P.pos.distanceTo(a.tip.pos) < a.tip.r) this.host.hurt();
     }
+  }
+
+  /**
+   * Hold station in front of you, as a wave does: match your velocity, plus a spring toward a point
+   * `AHEAD` along your heading (swaying side to side between attacks). The spring's pull is capped, so
+   * a hard turn swings it out of place and it races back round; during an attack the cap is lower,
+   * which is what lets you turn across its lanes and into its gaps.
+   */
+  private keepStation(dt: number, P: LatticePlayer) {
+    const b = this.body;
+    const R = b.radius;
+    const A = this.attack;
+    const sway = A ? 0 : Math.sin(this.t * 0.35) * 10;
+    const st = this.place(P.u, P.f, sway, AHEAD, v1);
+    const d = this.u.angleTo(st) * R;
+    // Your velocity at ground level, carried to where it is.
+    const base = tangentToward(this.u, P.f, v2).multiplyScalar((P.speed * R) / b.orbit(P.alt));
+    const pull = tangentToward(this.u, v3.copy(st).sub(this.u), v3).multiplyScalar(d * 1.7);
+    const cap = A ? 12 : 30 + d * 1.5;
+    if (pull.length() > cap) pull.setLength(cap);
+    const vel = base.add(pull);
+    const sp = vel.length();
+    if (sp < 1e-4) return;
+    const from = v4.copy(this.u);
+    moveAlong(this.u, vel.divideScalar(sp), sp * dt, R);
+    // Carry the facing round with it.
+    this.face.applyQuaternion(q1.setFromUnitVectors(from, this.u));
+  }
+
+  /** The surface point `ahead` along heading f from u, and `right` to its right. */
+  private place(u: V3, f: V3, right: number, ahead: number, out: V3) {
+    const R = this.body.radius;
+    const pu = out.copy(u), pf = pF.copy(f);
+    moveAlong(pu, pf, ahead, R);
+    pR.crossVectors(pf, pu).normalize();
+    moveAlong(pu, pR, right, R);
+    return pu;
   }
 
   private startAttack(P: LatticePlayer, lostArms: number, lostNodes: number, coreLost: number) {
@@ -373,10 +412,10 @@ export class Lattice {
     if (!A) {
       if (!P.live) return;
       this.cool -= dt;
-      // Wind up where you can see it: you're in range and heading its way (or it's waited long enough).
+      // Wind up only once it's on station in front of you, where you can see it.
       const dist = this.u.angleTo(P.u) * b.radius;
-      const facing = tangentToward(P.u, this.u, v1).dot(P.f) > 0.3;
-      if (this.cool <= 0 && dist > 30 && dist < 100 && (facing || this.cool < -6)) this.startAttack(P, lostArms, lostNodes, coreLost);
+      const facing = tangentToward(P.u, this.u, v1).dot(P.f) > 0.6;
+      if (this.cool <= 0 && dist < AHEAD + 15 && (facing || this.cool < -4)) this.startAttack(P, lostArms, lostNodes, coreLost);
       return;
     }
     A.t += dt;
@@ -442,14 +481,14 @@ export class Lattice {
           if (!inGap && A.prev[j] < dist + 1.2 && A.r[j] >= dist - 1.2) this.host.hurt();
         }
       }
-      this.drawRings(A);
+      // Through the wind-up, a faint ring where you are shows where its gaps will be.
+      this.drawRings(A, A.t < A.warn ? this.u.angleTo(P.u) * b.radius : 0);
       if (A.r[A.r.length - 1] > 120) this.endAttack(Math.max(1.2, 2.6 - lostNodes * 0.3));
     } else if (A.k === 'lance') {
       if (!A.locked) {
-        // Follow you, a little ahead.
-        const lead = P.u.clone();
-        moveAlong(lead, P.f.clone(), 12, b.radius);
-        A.tgt.lerp(lead, damp(3, dt)).normalize();
+        // Follow where you'll be when it lands: you fly on, so it leads you down your heading.
+        const lead = this.place(P.u, P.f, 0, P.speed * (A.warn - A.t) * 0.9, new THREE.Vector3());
+        A.tgt.lerp(lead, damp(4, dt)).normalize();
       }
       if (!A.locked && A.dmg >= STAGGER) {
         this.attack = { k: 'stagger', t: 0 };
@@ -487,13 +526,13 @@ export class Lattice {
     this.target.visible = false;
   }
 
-  private drawRings(A: Extract<Attack, { k: 'quake' }>) {
+  private drawRings(A: Extract<Attack, { k: 'quake' }>, preview: number) {
     const b = this.body;
     const side = v1.crossVectors(this.face, this.u).normalize().negate();
     const fwd = this.face;
     for (let j = 0; j < this.ringLines.length; j++) {
       const L = this.ringLines[j];
-      const r = A.r[j];
+      const r = preview ? (j ? undefined : preview) : A.r[j];
       if (r === undefined || r <= 0) { L.visible = false; continue; }
       const pts: number[] = [];
       const N = 128;
@@ -521,7 +560,7 @@ export class Lattice {
       L.geometry = new THREE.BufferGeometry();
       L.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       L.visible = true;
-      (L.material as THREE.LineBasicMaterial).opacity = Math.max(0.3, 1 - r / 140);
+      (L.material as THREE.LineBasicMaterial).opacity = preview ? (Math.sin(this.t * 14) > 0 ? 0.45 : 0.15) : Math.max(0.3, 1 - r / 140);
     }
   }
 

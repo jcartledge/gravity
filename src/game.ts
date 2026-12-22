@@ -1397,7 +1397,7 @@ export class Game {
     const b = this.current;
     const ok = this.mode === 'surface' && this.gameOver <= 0 && this.ghost <= 0 && (b === F.chamber || b === F.core) && this.phase !== 'flip';
     this.strikeCd -= dt;
-    if (this.lattice && this.phase === 'core') this.lattice.update(dt, { u: this.u, f: this.f, alt: this.alt, pos: this.pos, live: ok && this.current === F.core });
+    if (this.lattice && this.phase === 'core') this.lattice.update(dt, { u: this.u, f: this.f, alt: this.alt, speed: this.speed, pos: this.pos, live: ok && this.current === F.core });
     if (ok && this.phase === 'anchors' && this.strikeCd <= 0) {
       this.strikeCd = 2.6 + live * 0.5 + Math.random();
       const T = 1.5;
