@@ -309,6 +309,31 @@ export class Game {
   private shipEdge = (this.shipMesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
   private shipFill = (this.shipMesh.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
   /** Soft halo that shows the cloak: strongest on a healthy hull, gone as damage fills the ship in. */
+  /** The ship's shadow on the ground below: sharp and dark when low, wider and fainter as you climb. */
+  private shadow = Game.shadowMesh();
+  /** How far ahead the shadow falls per unit of height (the light's slope from behind). */
+  private static readonly SHADOW_LEAD = 0.3;
+  private static shadowMesh() {
+    const tri = (k: number) => [0, 0, -2.2 * k, -1.6 * k, 0, 0.9 * k, 1.6 * k, 0, 0.9 * k];
+    const g = new THREE.Group();
+    // A core and a looser penumbra round it.
+    for (const [k, o] of [[1, 1.5], [1.4, 0.6]]) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(tri(k), 3));
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+      m.userData.o = o;
+      m.renderOrder = 5;
+      g.add(m);
+    }
+    // The world's lines glow and the ground between them is near black, so a dark patch alone barely
+    // reads: a faint rim in the ship's shape does.
+    const rim = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri(1.05), 3)),
+      new THREE.LineBasicMaterial({ color: 0x66ffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    rim.userData.o = 0.9;
+    rim.renderOrder = 6;
+    g.add(rim);
+    return g;
+  }
   private shipHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
   private lastWin: string = 'none';
   /** Which worlds' structures are drawn, as `name>name`: only where you are (and where you're headed). */
@@ -336,7 +361,7 @@ export class Game {
 
     this.shipHalo.scale.setScalar(4);
     this.shipMesh.add(this.shipHalo);
-    this.scene.add(this.shipMesh, this.particles.points, this.beacon);
+    this.scene.add(this.shipMesh, this.shadow, this.particles.points, this.beacon);
     this.buildBeacon();
     this.field = new EnemyField(this.scene, this.particles, {
       score: (n, at) => {
@@ -3081,6 +3106,22 @@ export class Game {
 
   // ---------------------------------------------------------------- view
 
+  private updateShadow() {
+    const sh = this.shadow;
+    sh.visible = this.mode === 'surface' && this.gameOver <= 0 && this.ghost <= 0;
+    if (!sh.visible) return;
+    const b = this.current;
+    const h = THREE.MathUtils.clamp((this.alt - b.altMin) / Math.max(1, b.altMax - b.altMin), 0, 1);
+    // Lit from a little behind: the shadow leads you slightly. Straight down, it'd drop off the bottom of the
+    // chase view high in the band; with this lead it slides from under the ship to a ship-length below it.
+    tmp3.copy(this.u).multiplyScalar(b.radius).addScaledVector(this.fwd, (this.alt - b.altMin) * Game.SHADOW_LEAD).normalize();
+    b.worldPos(tmp3, 0.12, sh.position);
+    orient(sh, this.up, this.fwd);
+    sh.scale.setScalar(1 + h * 0.7);
+    const a = 0.6 * (1 - 0.65 * h);
+    for (const c of sh.children) ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(1, a * c.userData.o);
+  }
+
   private updateShipVisual(dt: number) {
     if (this.mode === 'surface') {
       this.roll += (-this.ctl.steer * CFG.ship.rollMax - this.roll) * damp(6, dt);
@@ -3090,6 +3131,7 @@ export class Game {
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
     this.shipMesh.visible = this.gameOver <= 0 && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
+    this.updateShadow();
     // Condition: a healthy hull is nearly see-through (stealthy); damage fills it in with the planet's colour.
     // Eased, so a hit reads as the cloak failing rather than snapping.
     // Ease toward the local colour, lifted toward white so the ship still stands out on its world.
