@@ -23,7 +23,6 @@ import { toggleFullscreen } from './fullscreen';
 import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
 import { deckFor, type Wing } from './waves';
-import { TUNE } from './tuning';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
@@ -2611,7 +2610,8 @@ export class Game {
     if (this.gameOver > 0) return;
     this.field.waves.hurt();
     this.invuln = CFG.ship.invuln;
-    const lost = TUNE.weaponLoss ? this.loadout.stripWeapon() : this.loadout.strip();
+    // A hit costs the whole of the weapon you picked up last.
+    const lost = this.loadout.stripWeapon();
     if (lost) {
       // Shielded by a powerup: a flash in that mod's colour, lighter than a hull hit.
       const c = new THREE.Color(PICKUP_INFO[lost].color);
@@ -2831,8 +2831,8 @@ export class Game {
     b.locate(at, tmp);
     this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, color, 30, 0.9);
     // A clear pays out: a weapon you're short of, or a patch-up if you're hurt (or have them all full).
-    // With fast-clears-pay on, only a quick clear does.
-    if (TUNE.fastDrops && !fast) return;
+    // Only a quick clear does.
+    if (!fast) return;
     const hurt = this.hull < CFG.ship.hull;
     const mod = this.loadout.pick();
     const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : mod;

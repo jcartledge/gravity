@@ -6,7 +6,6 @@ import { disposeWire, sharedGeo, wire } from './meshes';
 import { CARRIES, type Mod, PICKUP_INFO, type PickupKind, pickupToken, poseToken, tokenAxis } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 import { Waves, type WaveDef } from './waves';
-import { TUNE } from './tuning';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
 //
@@ -621,12 +620,6 @@ export class EnemyField {
       const e = this.enemies[i];
       e.age += dt;
       e.kind.update(e, this, dt);
-      // Flown off (a wave standing down): gone without a kill.
-      if (e.phase === 'gone') {
-        this.discard(e);
-        this.enemies.splice(i, 1);
-        continue;
-      }
       if (!e.kind.ownAlt) e.alt += (p.alt - e.alt) * damp(0.4, dt);
       e.alt = THREE.MathUtils.clamp(e.alt, body.altMin, body.altMax);
       body.worldPos(e.u, e.alt, e.pos);
@@ -703,8 +696,7 @@ export class EnemyField {
     const list = this.bullets.list;
     for (let j = list.length - 1; j >= 0; j--) {
       const b = list[j];
-      const r = TUNE.tightCancel ? CFG.enemies.shotCancelTight : CFG.enemies.shotCancelRadius;
-      if (!b.orb && (!b.hard || pierce) && pos.distanceTo(b.pos) < r) {
+      if (!b.orb && (!b.hard || pierce) && pos.distanceTo(b.pos) < CFG.enemies.shotCancelRadius) {
         this.particles.burst(b.pos, CANCEL_COLOR, 6, 5, 0.3);
         this.events.score(10, b.pos);
         this.bullets.removeAt(j);
@@ -822,7 +814,7 @@ export class EnemyField {
 
   /** Moving shots from a shooter that fires hardened bullets come out hardened (mines and orbs never do). */
   private harden(owner: number, o: FireOpts): FireOpts {
-    if (!TUNE.hardBullets || o.speed <= 0 || o.burst || !this.body || !firesHard(owner, this.body.tier)) return o;
+    if (o.speed <= 0 || o.burst || !this.body || !firesHard(owner, this.body.tier)) return o;
     return { ...o, hard: true };
   }
 

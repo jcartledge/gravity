@@ -59,8 +59,7 @@ export const CFG = {
     // its slot while it keeps firing and frees it after this many seconds quiet.
     shooters: 3,
     shooterHold: 1.0,
-    shotCancelRadius: 1.5, // your shots knock out enemy bullets this close
-    shotCancelTight: 0.9, // ...or this close, with the tight-cancel toggle on
+    shotCancelRadius: 0.9, // your shots knock out enemy bullets this close (a near-direct hit)
   },
   bomb: {
     // Bombs are thrown forward faster than you fly, so they land (and explode) ahead of you.
