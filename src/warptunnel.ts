@@ -15,12 +15,16 @@ const vert = /* glsl */ `
   varying float vDist;
   varying vec2 vRound;
   varying float vOutside;
+  varying vec3 vWp;
+  varying vec3 vN;
   void main() {
     vDist = aDist;
     vRound = aRound;
     // Seen from outside the tube here (the camera's on the outward side of the wall): 1.
     vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
-    vOutside = dot(aOut, aOut) > 0.0 ? step(0.0, dot(cameraPosition - wp, mat3(modelMatrix) * aOut)) : 0.0;
+    vN = mat3(modelMatrix) * aOut;
+    vWp = wp;
+    vOutside = dot(aOut, aOut) > 0.0 ? step(0.0, dot(cameraPosition - wp, vN)) : 0.0;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -41,9 +45,13 @@ const frag = /* glsl */ `
   uniform float uGain;
   uniform vec2 uTh;
   uniform vec3 uWin;
+  uniform float uOneWay;
+  uniform vec3 uLit;
   varying float vDist;
   varying vec2 vRound;
   varying float vOutside;
+  varying vec3 vWp;
+  varying vec3 vN;
   // 4x4 ordered dither: 0..1 thresholds, laid over the screen.
   float bayer(vec2 p) {
     ivec2 q = ivec2(mod(p, 4.0));
@@ -53,9 +61,12 @@ const frag = /* glsl */ `
   }
   void main() {
     float rel = vDist - uShip;
+    // Seen from outside: another stretch of the tube, through the window (see below).
+    float shut = uOneWay * vOutside * (1.0 - uReveal);
     // Hidden just around and behind the ship, full a little way ahead, thinning into the distance.
-    float near = smoothstep(uNear.x, uNear.y, rel);
-    float far = 1.0 - smoothstep(uFar.x, uFar.y, rel);
+    // From outside, the shape of the tube shows wherever it's in view, out to the far distance.
+    float near = mix(smoothstep(uNear.x, uNear.y, rel), 1.0, shut);
+    float far = mix(1.0 - smoothstep(uFar.x, uFar.y, rel), 1.0 - smoothstep(600.0, 900.0, abs(rel)), shut);
     // Revealed (the pause map): the whole length shows, glow brighter, the dark wall gone.
     near = mix(near, 1.0, uReveal);
     // (The wall and skin go quickly, or the whole length of them piles up into a blur on the way out.)
@@ -74,13 +85,15 @@ const frag = /* glsl */ `
     float cover = mix(1.0, uWin.z, smoothstep(uWin.x, uWin.x + uWin.y, off) * (1.0 - uReveal));
     // One way: out through the window, but not back in. Where you see the tube from outside (another
     // stretch of the coil, through the window) the wall is whole and solid, hiding what's in it.
-    float shut = uWin.z < 1.0 ? vOutside * (1.0 - uReveal) : 0.0;
     cover = mix(cover, 1.0, shut);
     #ifdef SHADE
     // The dark wall writes depth where it's solid, so wireframes outside the tube don't draw over it.
     // In the window it's dithered: a share of pixels solid, the rest open, so things outside show through
     // at that share of their brightness while anything inside the tube draws whole in front.
     gl_FragColor.a = mix(gl_FragColor.a, max(gl_FragColor.a, uOpacity * ends * far), shut);
+    // ...and lit at its edges, so the outside reads as a solid tube with a shape, not a dark hole.
+    float rim = 1.0 - abs(dot(normalize(vN), normalize(cameraPosition - vWp)));
+    gl_FragColor.rgb = mix(gl_FragColor.rgb, uLit * 0.55, shut * pow(rim, 2.5) * far);
     if (gl_FragColor.a < 0.4 || bayer(gl_FragCoord.xy) >= cover) discard;
     #else
     gl_FragColor.a *= cover;
@@ -157,6 +170,8 @@ export class WarpTunnel {
           uTh: { value: new THREE.Vector2(1, 0) },
           // Only the dark wall opens up; the glow lines and skin stay whole.
           uWin: { value: new THREE.Vector3(...(shade && opts.window ? opts.window : [0, 1, 1])) },
+          uOneWay: { value: opts.window ? 1 : 0 },
+          uLit: { value: new THREE.Color(color) },
           uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(...(opts.near ?? [-6, 14])) },
         },
         transparent: true,
@@ -174,18 +189,21 @@ export class WarpTunnel {
     // Lines: hoops every few sections plus lengthwise strands.
     const lp: number[] = [];
     const ld: number[] = [];
-    const seg = (a: THREE.Vector3, da: number, b: THREE.Vector3, db: number) => {
+    const lo: number[] = [];
+    const seg = (i: number, s: number, j: number, t: number) => {
+      const a = rows[i][s], b = rows[j][t], ca = centres[i], cb = centres[j];
       lp.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      ld.push(da, db);
+      ld.push(dists[i], dists[j]);
+      lo.push(a.x - ca.x, a.y - ca.y, a.z - ca.z, b.x - cb.x, b.y - cb.y, b.z - cb.z);
     };
     for (let i = 0; i <= n; i++) {
-      if (i % (opts.hoops ?? 4) === 0) for (let s = 0; s < SIDES; s++) seg(rows[i][s], dists[i], rows[i][(s + 1) % SIDES], dists[i]);
-      if (i < n) for (let s = 0; s < SIDES; s += 2) seg(rows[i][s], dists[i], rows[i + 1][s], dists[i + 1]);
+      if (i % (opts.hoops ?? 4) === 0) for (let s = 0; s < SIDES; s++) seg(i, s, i, (s + 1) % SIDES);
+      if (i < n) for (let s = 0; s < SIDES; s += 2) seg(i, s, i + 1, s);
     }
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
-    lg.setAttribute('aOut', new THREE.Float32BufferAttribute(new Float32Array(ld.length * 3), 3));
+    lg.setAttribute('aOut', new THREE.Float32BufferAttribute(lo, 3));
     lg.setAttribute('aRound', new THREE.Float32BufferAttribute(new Float32Array(ld.length * 2).map((_, i) => (i % 2 ? 0 : 1)), 2));
     const lines = new THREE.LineSegments(lg, make(opts.lines ?? 0.9, false, true));
     // Revealed on the pause map, only the lines show (the skin and wall would pile up into a blur).
