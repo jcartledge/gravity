@@ -28,7 +28,7 @@ import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Picku
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { Announcer } from './vectortext';
-import { buildSlide, radiusAt, wallDir, wallPoint, type Slide } from './slide';
+import { buildSlide, pointOn, radiusAt, wallDir, wallPoint, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis, HOLE_R, guardMaster, SPECS } from './structures';
@@ -449,16 +449,17 @@ export class Game {
       if (e.code === 'KeyJ') this.debugFight(true);
     });
     // Test jumps: 1–6 drop you onto Kettle, Halo, Mire, the Hollow, Vane, Crown; 7 the slide, 8 the
-    // Crucible (the fight), 9 the core; 0 on the core breaks the Lattice's current stage.
+    // Crucible (the fight), 9 the core; 0 on the core breaks the Lattice's current stage. With Shift, the
+    // same jumps fully loaded: weapons to the cap, full hull and bombs.
     addEventListener('keydown', (e) => {
-      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
-      const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(e.code);
-      if (i >= 0) this.debugPlanet(['Kettle', 'Halo', 'Mire', 'Hollow', 'Vane', 'Crown'][i]);
-      if (e.code === 'Digit7') this.debugJump(true);
-      if (e.code === 'Digit8') this.debugFight(false);
-      if (e.code === 'Digit9') this.debugFight(true);
-      // 0, on the core: break the Lattice's current stage.
-      if (e.code === 'Digit0' && this.phase === 'core') this.lattice?.skipStage();
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
+        this.debugKey(e.code);
+        if (this.gameOver <= 0 && this.won <= 0) this.loadUp();
+        return;
+      }
+      if (e.shiftKey) return;
+      this.debugKey(e.code);
     });
     // On a phone: triple-tap the planet name (top left) to jump to the fight inside Kettle; again, for its
     // second phase. Or load the page with #kettle / #core.
@@ -2014,6 +2015,25 @@ export class Game {
     this.startFlip();
   }
 
+  /** The test-jump keys (see the constructor). */
+  private debugKey(code: string) {
+    const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(code);
+    if (i >= 0) this.debugPlanet(['Kettle', 'Halo', 'Mire', 'Hollow', 'Vane', 'Crown'][i]);
+    if (code === 'Digit7') this.debugJump(true);
+    if (code === 'Digit8') this.debugFight(false);
+    if (code === 'Digit9') this.debugFight(true);
+    // 0, on the core: break the Lattice's current stage.
+    if (code === 'Digit0' && this.phase === 'core') this.lattice?.skipStage();
+  }
+
+  /** Test: fully loaded. Weapons to the cap (a mixed build, as drops would give), full hull and bombs. */
+  private loadUp() {
+    for (let m = this.loadout.pick(); m; m = this.loadout.pick()) this.loadout.add(m);
+    this.hull = CFG.ship.hull;
+    this.bombs = CFG.bomb.max;
+    this.shout('LOADED');
+  }
+
   /** Test jump: straight onto a world by name, every route open, nothing else changed. */
   private debugPlanet(name: string) {
     if (this.transit || this.won > 0 || this.gameOver > 0 || this.phase !== 'off') return;
@@ -3103,15 +3123,28 @@ export class Game {
 
   private updateShadow() {
     const sh = this.shadow;
-    sh.visible = this.mode === 'surface' && this.gameOver <= 0 && this.ghost <= 0;
+    const tr = this.transit;
+    const slide = tr?.slide && tr.wall ? tr : null;
+    sh.visible = (this.mode === 'surface' || slide !== null) && this.gameOver <= 0 && this.ghost <= 0;
     if (!sh.visible) return;
-    const b = this.current;
-    const h = THREE.MathUtils.clamp((this.alt - b.altMin) / Math.max(1, b.altMax - b.altMin), 0, 1);
     // Lit from a little behind: the shadow leads you slightly. Straight down, it'd drop off the bottom of the
     // chase view high in the band; with this lead it slides from under the ship to a ship-length below it.
-    tmp3.copy(this.u).multiplyScalar(b.radius).addScaledVector(this.fwd, (this.alt - b.altMin) * Game.SHADOW_LEAD).normalize();
-    b.worldPos(tmp3, 0.12, sh.position);
-    orient(sh, this.up, this.fwd);
+    let h: number;
+    if (slide) {
+      // In the slide: on the tube wall under you, at your angle round it.
+      const T = CFG.transfer, w = slide.wall!, sl = slide.slide!;
+      h = THREE.MathUtils.clamp((w.h - T.slideHMin) / (T.slideHMax - T.slideHMin), 0, 1);
+      const d = slide.dist + (w.h - T.slideHMin) * Game.SHADOW_LEAD;
+      wallPoint(sl, d, w.th, 0.12, sh.position);
+      tmp3.copy(pointOn(sl, d, tmp3)).sub(sh.position).normalize();
+      orient(sh, tmp3, this.fwd);
+    } else {
+      const b = this.current;
+      h = THREE.MathUtils.clamp((this.alt - b.altMin) / Math.max(1, b.altMax - b.altMin), 0, 1);
+      tmp3.copy(this.u).multiplyScalar(b.radius).addScaledVector(this.fwd, (this.alt - b.altMin) * Game.SHADOW_LEAD).normalize();
+      b.worldPos(tmp3, 0.12, sh.position);
+      orient(sh, this.up, this.fwd);
+    }
     sh.scale.setScalar(1 + h * 0.7);
     const a = 0.6 * (1 - 0.65 * h);
     for (const c of sh.children) ((c as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = Math.min(1, a * c.userData.o);
