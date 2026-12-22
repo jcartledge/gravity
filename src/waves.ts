@@ -69,6 +69,8 @@ export interface Wing {
   curve: number;
   /** Seconds between mines dropped by each member while it holds station (0: none). */
   mines: number;
+  /** Share of its aimed shots that lead you (aim where you'll be), before rank adds more. */
+  lead: number;
 }
 
 export const WINGS: Record<WingName, Wing> = {
@@ -76,7 +78,7 @@ export const WINGS: Record<WingName, Wing> = {
   raider: {
     name: 'raider', home: 'Kettle', call: 'Raiders', color: 0xffe040, kind: 'raider', layers: false,
     shapes: ['vee', 'arc', 'line', 'ring'], size: 0, hp: 0, ahead: 26, sway: [10, 0.45],
-    dives: 1, diveEvery: 2.4, sidestep: true, salvo: 'fan', shot: 1.2, shotSpeed: 22, curve: 0, mines: 0,
+    dives: 1, diveEvery: 2.4, sidestep: true, salvo: 'fan', shot: 1.2, shotSpeed: 22, curve: 0, mines: 0, lead: 0,
   },
   /**
    * Mire's: they sow mines as they hold station. They keep pace ahead of you, so the mines they leave
@@ -86,7 +88,7 @@ export const WINGS: Record<WingName, Wing> = {
   sower: {
     name: 'sower', home: 'Mire', call: 'Sowers', color: 0xff9a30, kind: 'sower', layers: false,
     shapes: ['line', 'arc'], size: -1, hp: 1, ahead: 34, sway: [16, 0.35],
-    dives: 0, diveEvery: 0, sidestep: true, salvo: 'orbs', shot: 2.4, shotSpeed: 20, curve: 0, mines: 2.6,
+    dives: 0, diveEvery: 0, sidestep: true, salvo: 'orbs', shot: 2.4, shotSpeed: 20, curve: 0, mines: 2.6, lead: 0.25,
   },
   /**
    * Vane's: a rigid pinwheel on an altitude layer of its own, turning as one and firing streams that
@@ -95,7 +97,7 @@ export const WINGS: Record<WingName, Wing> = {
   lattice: {
     name: 'lattice', home: 'Vane', call: 'Lattice', color: 0x60e0ff, kind: 'lattice', layers: true,
     shapes: ['cross', 'ring'], size: 0, hp: 1, ahead: 28, sway: [6, 0.3],
-    dives: 0, diveEvery: 0, sidestep: false, salvo: 'spiral', shot: 1.6, shotSpeed: 18, curve: 0.8, mines: 0,
+    dives: 0, diveEvery: 0, sidestep: false, salvo: 'spiral', shot: 1.6, shotSpeed: 18, curve: 0.8, mines: 0, lead: 0.2,
   },
   /**
    * Halo's: a big, flimsy squadron that holds close and sweeps hard across your line, peeling off to
@@ -104,13 +106,13 @@ export const WINGS: Record<WingName, Wing> = {
   strafer: {
     name: 'strafer', home: 'Halo', call: 'Strafers', color: 0xff4fa0, kind: 'strafer', layers: false,
     shapes: ['line', 'vee'], size: 4, hp: -2, ahead: 21, sway: [22, 0.9],
-    dives: 3, diveEvery: 1.7, sidestep: false, salvo: 'none', shot: 1.1, shotSpeed: 28, curve: 0, mines: 0,
+    dives: 3, diveEvery: 1.7, sidestep: false, salvo: 'none', shot: 1.1, shotSpeed: 28, curve: 0, mines: 0, lead: 0.5,
   },
   /** Crown's: few and heavy, on a layer of their own, with wide slow fans and paired dives. */
   warden: {
     name: 'warden', home: 'Crown', call: 'Wardens', color: 0xff5050, kind: 'warden', layers: true,
     shapes: ['vee', 'arc', 'ring'], size: -2, hp: 2, ahead: 30, sway: [8, 0.4],
-    dives: 1, diveEvery: 2.8, sidestep: true, salvo: 'wide', shot: 1.5, shotSpeed: 18, curve: 0, mines: 0,
+    dives: 1, diveEvery: 2.8, sidestep: true, salvo: 'wide', shot: 1.5, shotSpeed: 18, curve: 0, mines: 0, lead: 0.6,
   },
 };
 
@@ -187,14 +189,14 @@ const W = {
 };
 
 // Rank: how hard this world's waves are flying, 0..1 between its floor and ceiling (in "wave levels":
-// level 1 is Kettle's first wave). Fast clears push it up, hits knock it back, and each world keeps its own.
+// level 1 is Kettle's first wave). Fast clears push it up, losing a ship knocks it back, and each world keeps its own.
 // The ceiling lifts with the toughest wing that can reach the world, so wings brought back to an earlier
 // world bring their difficulty with them.
 const RANK = {
   fast: 10, // clear inside this many seconds for the full rank gain and the shortest gap
   slow: 25, // ...and by this many for the least
   up: [0.25, 0.04], // rank gained for a fast .. slow clear
-  hit: 0.2, // rank lost per hit taken
+  lost: 0.35, // rank lost when a ship goes (hits alone don't ease it)
   gapMin: 1.5, // seconds before the next wave after the fastest clear (the slowest waits the world's `every`)
   floor: (tier: number) => 1 + tier * 1.5,
   ceil: (tier: number) => 4 + tier * 2,
@@ -249,9 +251,9 @@ export class Waves {
   get rank() { return this.F.world ? this.ranks.get(this.F.world) ?? 0 : 0; }
   set rank(v: number) { if (this.F.world) this.ranks.set(this.F.world, THREE.MathUtils.clamp(v, 0, 1)); }
 
-  /** You took a hit: this world's waves ease off. */
-  hurt() {
-    if (this.state !== 'off') this.rank -= RANK.hit;
+  /** You lost a ship: this world's waves ease off. (Plain hits don't: rank is there to keep up with you.) */
+  shipLost() {
+    if (this.state !== 'off') this.rank -= RANK.lost;
   }
 
   update(dt: number) {
@@ -335,10 +337,20 @@ export class Waves {
     }
   }
 
+  /**
+   * Where a member aims a shot at `speed`: at you, or (some of the time) where you'll be when it gets
+   * there. Deeper wings lead more, and any wing leads more as rank climbs past halfway, so flying a
+   * straight line stops being safe.
+   */
+  private aimAt(e: Enemy, speed: number, out: THREE.Vector3) {
+    const share = this.wing.lead + Math.max(0, this.rank - 0.5) * 0.8;
+    return Math.random() < share ? this.F.leadAim(e, speed, out) : this.F.aim(e, out);
+  }
+
   /** One member's part in the whole-wave volley. */
   private salvo(e: Enemy, heat: number) {
     const F = this.F;
-    const aim = F.aim(e, tA);
+    const aim = this.aimAt(e, 18, tA);
     switch (this.wing.salvo) {
       case 'fan':
         for (let k = -1; k <= 1; k++) F.fire(e, F.rotate(e, aim, k * 0.24, tB), { speed: 19 + heat * 3, free: true });
@@ -570,8 +582,9 @@ export class Waves {
       e.cd -= dt * (1 + heat * 0.4);
       if (e.cd <= 0) {
         e.cd = wing.shot + Math.random() * 0.9;
-        // Plain aim at where you are: lots of it, but it doesn't lead you.
-        if (F.inRange(e)) F.fire(e, F.aim(e, tD), { speed: wing.shotSpeed + heat * 3, curve: wing.curve * (e.slot % 2 ? 1 : -1), free: true });
+        // Mostly plain aim at where you are; deeper wings and higher rank lead some of it.
+        const speed = wing.shotSpeed + heat * 3;
+        if (F.inRange(e)) F.fire(e, this.aimAt(e, speed, tD), { speed, curve: wing.curve * (e.slot % 2 ? 1 : -1), free: true });
       }
     }
     // Mines, left where they are: you're flying on toward them.

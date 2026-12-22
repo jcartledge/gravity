@@ -273,6 +273,8 @@ export class Game {
   private flipT = 0;
   private flipFrom = 0;
   private hitTint = 0;
+  /** Hull hits, for the screen's jolt (main.ts): 1 for a hit, more for the one that breaks the hull. */
+  onHullHit: ((power: number) => void) | null = null;
   /** Eased hull condition, 0..1, driving the ship's fade. */
   private shipCond = 1;
   /** Chameleon: the ship takes on the colour of the world it's on, or the one it's warping to. */
@@ -2608,7 +2610,6 @@ export class Game {
 
   private hurt() {
     if (this.gameOver > 0) return;
-    this.field.waves.hurt();
     this.invuln = CFG.ship.invuln;
     // A hit costs the whole of the weapon you picked up last.
     const lost = this.loadout.stripWeapon();
@@ -2632,6 +2633,7 @@ export class Game {
       return;
     }
     this.hull -= 1;
+    this.onHullHit?.(this.hull > 0 ? 1 : 1.6);
     if (this.hull > 1) {
       this.shout('HULL DAMAGE');
       this.radio.say('Hull damage.', 'hull');
@@ -2676,6 +2678,7 @@ export class Game {
       this.particles.burst(this.pos, COL.hurt, 200, 26, 1.4);
       this.particles.burst(this.pos, this.shipHue, 120, 18, 1.2);
       this.lives -= 1;
+      this.field.waves.shipLost();
       this.hud.flash('#ff1030', 0.85, 1.4);
       this.loadout.clear();
       if (this.lives > 0) {
