@@ -194,6 +194,7 @@ const W = {
 // world bring their difficulty with them.
 const RANK = {
   fast: 10, // clear inside this many seconds for the full rank gain and the shortest gap
+  pay: 7, // ...and inside this many for a pickup
   slow: 25, // ...and by this many for the least
   up: [0.25, 0.04], // rank gained for a fast .. slow clear
   lost: 0.35, // rank lost when a ship goes (hits alone don't ease it)
@@ -292,7 +293,7 @@ export class Waves {
       this.rank += THREE.MathUtils.lerp(RANK.up[0], RANK.up[1], k);
       this.state = 'idle';
       this.timer = THREE.MathUtils.lerp(RANK.gapMin, Math.max(RANK.gapMin, this.def!.every), k);
-      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color, this.t <= RANK.fast);
+      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color, this.t <= RANK.pay);
       return;
     }
     const wing = this.wing;

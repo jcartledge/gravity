@@ -154,8 +154,9 @@ export class Loadout {
     return n;
   }
 
-  /** How much you still want this weapon: 1 with none of it, 0 once it's full. */
+  /** How much you still want this weapon: 1 with none of it, 0 once it's full (or the whole build is). */
   need(m: Mod) {
+    if (this.stack.length >= CFG.power.cap) return 0;
     return Math.max(0, 1 - this.level(m) / CFG.power.branchMax);
   }
 
@@ -168,11 +169,10 @@ export class Loadout {
     return MODS.find((m) => this.need(m) > 0) ?? null;
   }
 
-  /** Add a level (none past a full weapon). At the cap the oldest level drops off, so you can reshape a full build. */
+  /** Add a level: none past a full weapon, or once the build is at the cap (it only changes when you're hit). */
   add(m: Mod) {
     if (this.need(m) <= 0) return false;
     this.stack.push(m);
-    if (this.stack.length > CFG.power.cap) this.stack.shift();
     return true;
   }
 
