@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Core boss: the Lattice</title>
+<meta name="claude:search" content="Animated 3D concept mockup of a boss for a vector-style space shooter: an abstract six-fold symmetrical machine-creature over a planet surface, destroyed in three stages. Its big attacks are telegraphed and open weak points while they charge. Buttons jump between stages and switch between chase and side cameras. Inspired by rRootage and G-Darius bosses.">
+<style>
+:root{color-scheme:dark;--bg:#04050a;--ink:#e6e8f0;--dim:#8a90a6;--hot:#ff3d5a;--cool:#7fd8ff;--gold:#ffcf5a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Chakra Petch",system-ui,sans-serif;overflow-x:clip}
+header{max-width:1240px;margin:auto;padding:18px 16px 6px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 6px;color:var(--cool);font-weight:700}
+header p{margin:0;color:var(--dim);max-width:72ch}
+#wrap{position:relative;max-width:1240px;margin:auto;padding:0 16px}
+#view{width:100%;height:min(66vh,620px);border-radius:6px;overflow:hidden;background:#04050a}
+#view canvas{display:block}
+#hud{position:absolute;left:28px;right:28px;top:12px;display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;pointer-events:none;font-size:14px}
+#meter{width:200px;height:10px;border:1px solid var(--dim);border-radius:2px}
+#fill{height:100%;width:10%;background:linear-gradient(90deg,var(--cool),var(--hot))}
+#act{color:var(--gold)}
+#msg{position:absolute;left:0;right:0;top:42%;text-align:center;font-size:clamp(18px,3vw,28px);color:#fff;text-shadow:0 0 12px var(--cool);opacity:0;transition:opacity .4s;pointer-events:none}
+nav{display:flex;flex-wrap:wrap;gap:8px;max-width:1240px;margin:10px auto;padding:0 16px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:4px;border:1px solid #2e3346;background:#0e111c;color:var(--ink);cursor:pointer}
+button.on{border-color:var(--cool);color:var(--cool)}
+button:focus-visible{outline:2px solid var(--cool);outline-offset:2px}
+main{max-width:1240px;margin:auto;padding:8px 16px 10px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px}
+section{border-top:2px solid #232838;padding-top:10px}
+section.on{border-color:var(--cool)}
+h2{font-size:18px;margin:0 0 4px;color:var(--cool)}
+section p{margin:0 0 6px;font-size:15px;color:#c9cdda}
+section p b{color:var(--hot);font-weight:400}
+.rules{max-width:1240px;margin:auto;padding:10px 16px 34px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr));gap:14px;color:#c9cdda;font-size:15px}
+.rules h3{margin:0 0 2px;font-size:16px;color:var(--gold)}
+.rules p{margin:0}
+.note{grid-column:1/-1;color:var(--dim);font-size:14px}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;700&display=swap">
+</head>
+<body>
+<header>
+<h1>The Lattice: a six-fold machine that sheds itself</h1>
+<p>Concept for the new Core boss. An abstract symmetrical creature hanging over the surface, stripped in three stages. Its big attacks are slow and loudly telegraphed, and charging one opens the weak point you need to hit.</p>
+</header>
+<div id="wrap">
+<div id="view"></div>
+<div id="hud"><span>DANGER</span><div id="meter"><div id="fill"></div></div><b id="stage">Stage 1</b><span id="act"></span></div>
+<div id="msg"></div>
+</div>
+<nav>
+<button id="s0" class="on">1 · Arms</button>
+<button id="s1">2 · Shell</button>
+<button id="s2">3 · Core</button>
+<button id="cam">Side camera</button>
+<button id="pause">Pause</button>
+</nav>
+<main>
+<section id="d0"><h2>1 · Six arms</h2><p>Six jointed arms turn slowly round the body. <b>Furrow:</b> two opposite arms swing down, their tips glow red and red lines are drawn on the ground; then beams plough along those lines towards you. Tips can only be hurt while they glow.</p><p>Each lost arm: the rest turn faster, the warning is shorter and more arms fire at once (2, then 3, then all that remain).</p></section>
+<section id="d1"><h2>2 · Split shell</h2><p>Two counter-rotating rings of plates hide the body. <b>Quake:</b> the rings stop and part down a seam, showing four red nodes, then a shock ring rolls out across the surface. Fly through its gap.</p><p>Each lost node: the shell opens wider and faster, the ring rolls quicker and gets fewer, narrower gaps.</p></section>
+<section id="d2"><h2>3 · Bare core</h2><p>Three triangles orbit the core. <b>Lance:</b> they lock into a lens, the core swells and a target ring follows you on the ground. Hit the core hard while it charges and it <b>staggers</b>, dropping and opening up. Otherwise a pillar of light lands on the ring.</p><p>As it weakens the charge gets shorter and it fires two lances back to back.</p></section>
+</main>
+<div class="rules">
+<div><h3>Telegraph, then opening</h3><p>Every big attack has a wind-up you can read from across the planet: a pose, a colour change, a mark on the ground. The wind-up is the only time the boss can be hurt, so you have to move in close when it is most dangerous.</p></div>
+<div><h3>Symmetry, then loss</h3><p>Each stage is a complete symmetrical shape. Damage breaks the symmetry, and what is left moves faster to make up for it, so the shape looks more frantic as it falls apart.</p></div>
+<div><h3>Made for the sphere</h3><p>The attacks land on the ground (lines, rings, target circles), as the strikes do today, so you read them by where you fly, not by threading bullets. Ground forces and wave wings keep coming throughout.</p></div>
+<p class="note">Mockup only: the fight plays itself. The ship dodges each telegraph and shoots whatever is open.</p>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const V=THREE.Vector3,rdir=()=>{const u=Math.random()*2-1,a=Math.random()*Math.PI*2,r=Math.sqrt(1-u*u);return new THREE.Vector3(r*Math.cos(a),u,r*Math.sin(a))},host=document.getElementById('view');
+const ren=new THREE.WebGLRenderer({antialias:true});ren.setPixelRatio(Math.min(2,devicePixelRatio||1));host.appendChild(ren.domElement);
+const scene=new THREE.Scene();scene.fog=new THREE.Fog(0x04050a,50,140);
+const cam=new THREE.PerspectiveCamera(62,1,.1,300);
+const ro=new ResizeObserver(()=>{const w=host.clientWidth,h=host.clientHeight;ren.setSize(w,h);cam.aspect=w/h;cam.updateProjectionMatrix()});ro.observe(host);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const R=70,sy=(x,z)=>Math.sqrt(Math.max(0,R*R-x*x-z*z))-R;
+const C={cool:0x7fd8ff,hot:0xff3d5a,gold:0xffcf5a,white:0xffffff,green:0x7dffb0,dim:0x3a5a8a};
+const lm=(c,o=1)=>new THREE.LineBasicMaterial({color:c,transparent:true,opacity:o,blending:THREE.AdditiveBlending,depthWrite:false});
+const edges=(geo,c,o)=>new THREE.LineSegments(new THREE.EdgesGeometry(geo),lm(c,o));
+
+// planet: lat/long grid near the top
+{const pts=[];for(let la=4;la<40;la+=3){const r=R*Math.sin(la*Math.PI/180),y=R*Math.cos(la*Math.PI/180)-R;for(let i=0;i<96;i++){const a=i/96*Math.PI*2,b=(i+1)/96*Math.PI*2;pts.push(r*Math.cos(a),y,r*Math.sin(a),r*Math.cos(b),y,r*Math.sin(b))}}
+for(let i=0;i<48;i++){const a=i/48*Math.PI*2;for(let la=0;la<40;la+=2){const p=l=>[R*Math.sin(l*Math.PI/180)*Math.cos(a),R*Math.cos(l*Math.PI/180)-R,R*Math.sin(l*Math.PI/180)*Math.sin(a)];pts.push(...p(la),...p(la+2))}}
+const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pts,3));scene.add(new THREE.LineSegments(g,lm(C.dim,.45)))}
+// stars
+{const p=[];for(let i=0;i<600;i++){const v=rdir().multiplyScalar(150);if(v.y>-10)p.push(v.x,v.y,v.z)}const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));scene.add(new THREE.Points(g,new THREE.PointsMaterial({color:0x8899bb,size:.5})))}
+
+// boss
+const B=new V(0,21,-30),BS=2.1;
+let boss,coreG,coreEdges,coreGlowMat,coreGlow,tris,shell,nodes,armRoot,arms;
+function makeBoss(){
+if(boss)scene.remove(boss);
+boss=new THREE.Group();boss.position.copy(B);boss.scale.setScalar(BS);scene.add(boss);
+coreG=new THREE.Group();boss.add(coreG);
+coreEdges=edges(new THREE.IcosahedronGeometry(1.5,0),C.cool,1);coreG.add(coreEdges);
+coreGlowMat=new THREE.MeshBasicMaterial({color:C.cool,transparent:true,opacity:.35,blending:THREE.AdditiveBlending,depthWrite:false});
+coreGlow=new THREE.Mesh(new THREE.SphereGeometry(1.1,24,16),coreGlowMat);coreG.add(coreGlow);
+tris=[2.6,3.1,3.6].map((r,i)=>{const pts=[0,1,2,0].map(k=>new V(Math.cos(k/3*Math.PI*2+Math.PI/2)*r,Math.sin(k/3*Math.PI*2+Math.PI/2)*r,0));
+  const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),lm(C.cool,.9));const h=new THREE.Group();h.add(l);coreG.add(h);return h});
+
+// stage 2 shell: two rings of 8 plates + 4 nodes
+shell=[3.5,4.3].map((r,ri)=>{const grp=new THREE.Group();boss.add(grp);
+  const plates=[];for(let i=0;i<8;i++){const a=i/8*Math.PI*2;const m=edges(new THREE.BoxGeometry(1.9,.9,.7),C.cool,.9);
+    const holder=new THREE.Group();holder.rotation.z=a;m.position.x=r;holder.add(m);grp.add(holder);plates.push({m,holder,a})}
+  return {grp,plates,dir:ri?-1:1}});
+nodes=[0,1,2,3].map(i=>{const a=i/4*Math.PI*2+Math.PI/4;const m=edges(new THREE.OctahedronGeometry(.55),C.cool,1);m.position.set(Math.cos(a)*2.3,Math.sin(a)*2.3,.4);boss.add(m);return {m,hp:14}});
+
+// stage 1 arms
+armRoot=new THREE.Group();boss.add(armRoot);
+arms=[];for(let i=0;i<6;i++){const piv=new THREE.Group();piv.rotation.z=i/6*Math.PI*2+Math.PI/6;armRoot.add(piv);
+  const seg=[],lens=[2.2,2,1.8];let x=5;const chain=new THREE.Group();chain.position.x=0;piv.add(chain);
+  let parent=chain,off=5.2;
+  lens.forEach((L,k)=>{const j=new THREE.Group();j.position.x=off;parent.add(j);const s=edges(new THREE.BoxGeometry(L,.5-k*.08,.5-k*.08),C.cool,.9);s.position.x=L/2;j.add(s);
+    const knuckle=edges(new THREE.OctahedronGeometry(.32),C.cool,.8);j.add(knuckle);seg.push(j);parent=j;off=L});
+  const tip=edges(new THREE.OctahedronGeometry(.6,0),C.cool,1);tip.position.x=off+.5;parent.add(tip);
+  const base=edges(new THREE.CylinderGeometry(.6,.9,1,6),C.cool,.8);base.rotation.z=Math.PI/2;base.position.x=4.9;chain.add(base);
+  arms.push({piv,seg,tip,hp:12,alive:true,droop:0})}
+}
+
+// player
+const ship=edges(new THREE.ConeGeometry(.45,1.4,4),C.green,1);ship.rotation.x=-Math.PI/2;scene.add(ship);
+const P={x:0,z:2,vx:0,vz:0,tx:0,tz:2};
+
+// fx pools
+const fx=[];
+function beamMesh(c){const m=new THREE.Mesh(new THREE.CylinderGeometry(1,1,1,10,1,true),new THREE.MeshBasicMaterial({color:c,transparent:true,opacity:.6,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide}));scene.add(m);m.visible=false;return m}
+function placeBeam(m,a,b,w){const d=b.clone().sub(a);m.position.copy(a).addScaledVector(d,.5);m.quaternion.setFromUnitVectors(new V(0,1,0),d.clone().normalize());m.scale.set(w,d.length(),w);m.visible=true}
+function groundLine(c){const l=new THREE.Line(new THREE.BufferGeometry(),lm(c,1));scene.add(l);return l}
+function setGround(l,pts2){l.geometry.setFromPoints(pts2.map(([x,z])=>new V(x,sy(x,z)+.08,z)))}
+const tracer=[];function shoot(to){const a=ship.position.clone();const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([a,a.clone().lerp(to,.3)]),lm(C.green,1));scene.add(l);tracer.push({l,a,b:to.clone(),t:0})}
+const sparks=[];function burst(p,c,n,s=8){for(let i=0;i<n;i++){const d=rdir();const l=new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V(),d.clone().multiplyScalar(.5)]),lm(c,1));l.position.copy(p);scene.add(l);sparks.push({l,v:d.multiplyScalar(s*(.4+Math.random())),life:1})}}
+const debris=[];function fling(obj,c){const w=new V();obj.getWorldPosition(w);const q=new THREE.Quaternion();obj.getWorldQuaternion(q);obj.parent.remove(obj);obj.position.copy(w);obj.quaternion.copy(q);scene.add(obj);
+  debris.push({o:obj,v:w.clone().sub(B).normalize().multiplyScalar(6).add(new V(0,3,0)),av:rdir().multiplyScalar(3),life:3})}
+
+const beams=[beamMesh(C.hot),beamMesh(C.hot),beamMesh(C.hot),beamMesh(C.hot),beamMesh(C.hot),beamMesh(C.hot)];
+const lines=beams.map(()=>groundLine(C.hot));
+const segLine=c=>{const l=new THREE.LineSegments(new THREE.BufferGeometry(),lm(c,1));scene.add(l);return l};const ringLine=segLine(C.cool),ringLine2=segLine(C.cool);
+const target=groundLine(C.hot),target2=groundLine(C.hot);
+const pillar=beamMesh(0xffffff);
+
+let stage=0,t=0,paused=false,side=false,act='',attack=null,cool=3,danger=0,msgT=0,dead=0;
+const ui=id=>document.getElementById(id);
+function say(m){ui('msg').textContent=m;ui('msg').style.opacity=1;msgT=2.4}
+function setStage(s){stage=s;for(let i=0;i<3;i++){ui('s'+i).classList.toggle('on',i===s);ui('d'+i).classList.toggle('on',i===s)}ui('stage').textContent='Stage '+(s+1)}
+function clearFx(){beams.forEach(b=>b.visible=false);lines.forEach(l=>l.visible=false);[ringLine,ringLine2,target,target2].forEach(l=>l.visible=false);pillar.visible=false}
+function build(s){
+  makeBoss();debris.forEach(d=>scene.remove(d.o));debris.length=0;
+  // rebuild by reloading state cheaply: visibility based
+  arms.forEach(a=>{a.alive=s===0;a.hp=12;a.piv.visible=s===0;a.droop=0});
+  armRoot.visible=s===0;
+  shell.forEach(r=>{r.grp.visible=s<=1;r.plates.forEach(p=>{p.m.position.x=r===shell[0]?3.5:4.3})});
+  nodes.forEach(n=>{n.hp=14;n.m.visible=s<=1});
+  coreHp=70;attack=null;cool=2;dead=0;clearFx();setStage(s);
+}
+let coreHp=70;
+
+function armsAlive(){return arms.filter(a=>a.alive)}
+function tipWorld(a){const w=new V();a.tip.getWorldPosition(w);return w}
+
+// ---------- attacks ----------
+function startAttack(){
+  if(stage===0){const al=armsAlive(),lost=6-al.length;const n=Math.min(al.length,lost<2?2:lost<4?3:6);
+    // choose n arms spread round the body
+    const pick=[];const step=al.length/n;for(let i=0;i<n;i++)pick.push(al[Math.floor(i*step)]);
+    const spread=7;const xs=pick.map((_,i)=>P.x+(i-(n-1)/2)*spread*(n>3?.6:1));
+    attack={k:'furrow',arms:pick,xs,ang:pick.map(()=>lost>=3?(Math.random()-.5)*.6:0),t:0,warn:Math.max(1,2.4-lost*.3),fire:1.6-lost*.08};act='FURROW · tips exposed';}
+  else if(stage===1){const lost=nodes.filter(n=>n.hp<=0).length;
+    const gaps=lost<2?2:1;const gw=(lost<2?.7:.45);const g0=Math.random()*Math.PI*2;
+    attack={k:'quake',t:0,warn:Math.max(1,2-lost*.25),open:1.4+lost*.4,gaps:Array.from({length:gaps},(_,i)=>g0+i*Math.PI),gw,r:0,speed:9+lost*3,second:lost>=3};act='QUAKE · nodes exposed'}
+  else{const lost=1-coreHp/70;attack={k:'lance',t:0,warn:Math.max(1.3,2.8-lost*1.4),tgt:new V(P.x,0,P.z),dmg:0,stag:22,repeat:lost>.5?1:0};act='LANCE · core exposed'}
+}
+function vulnerable(){if(!attack)return [];
+  if(attack.k==='furrow')return attack.arms.filter(a=>a.alive).map(a=>({obj:a.tip,hit:()=>{a.hp--;if(a.hp<=0)killArm(a)}}));
+  if(attack.k==='quake'&&attack.t>attack.warn*.5)return nodes.filter(n=>n.hp>0).map(n=>({obj:n.m,hit:()=>{n.hp--;if(n.hp<=0)killNode(n)}}));
+  if(attack.k==='lance'||attack.k==='stagger')return [{obj:coreEdges,hit:()=>{coreHp--;if(attack)attack.dmg=(attack.dmg||0)+1;if(coreHp<=0)killCore()}}];
+  return []}
+function killArm(a){a.alive=false;burst(tipWorld(a),C.hot,30,10);a.seg.slice().reverse().forEach(s=>fling(s,C.cool));
+  if(!armsAlive().length){attack=null;clearFx();say('ARMS GONE · THE SHELL WAKES');setTimeout(()=>{if(stage===0){armRoot.visible=false;setStage(1);cool=2}},1200)}else say('ARM LOST · THE REST TURN FASTER')}
+function killNode(n){n.m.visible=false;const w=new V();n.m.getWorldPosition(w);burst(w,C.hot,24);
+  if(nodes.every(n=>n.hp<=0)){attack=null;clearFx();say('SHELL BREAKS · THE CORE IS BARE');shell.forEach(r=>r.plates.forEach(p=>fling(p.m,C.cool)));setTimeout(()=>{if(stage===1){setStage(2);cool=2}},1200)}else say('NODE LOST · THE SHELL OPENS FASTER')}
+function killCore(){attack=null;clearFx();burst(B,C.white,120,16);coreG.visible=false;say('THE LATTICE FALLS');dead=3.5;}
+
+function updateAttack(dt){
+  if(!attack){cool-=dt;act='';if(cool<=0&&!dead)startAttack();return}
+  const A=attack;A.t+=dt;
+  if(A.k==='furrow'){
+    A.arms.forEach((a,i)=>{a.droop=Math.min(1,A.t/A.warn);
+      const x=A.xs[i],an=A.ang[i];const z0=-14,z1=12;const path=[[x+Math.sin(an)*z0,z0],[x+Math.sin(an)*z1,z1]];
+      const l=lines[i];l.visible=true;l.material.opacity=A.t<A.warn?(.4+.6*(Math.sin(A.t*20)>0)):.25;
+      const pts=[];for(let k=0;k<=20;k++){const u=k/20;pts.push([path[0][0]+(path[1][0]-path[0][0])*u,path[0][1]+(path[1][1]-path[0][1])*u])}setGround(l,pts);
+      if(A.t>A.warn&&a.alive){const u=Math.min(1,(A.t-A.warn)/A.fire);const gx=path[0][0]+(path[1][0]-path[0][0])*u,gz=path[0][1]+(path[1][1]-path[0][1])*u;
+        placeBeam(beams[i],tipWorld(a),new V(gx,sy(gx,gz),gz),.35+.1*Math.sin(t*40));if(Math.random()<.5)burst(new V(gx,sy(gx,gz)+.2,gz),C.hot,2,5)}});
+    if(A.t>A.warn+A.fire+.3){A.arms.forEach(a=>a.droop=0);attack=null;clearFx();cool=Math.max(.8,2.2-(6-armsAlive().length)*.25)}
+  }
+  if(A.k==='quake'){
+    const lost=nodes.filter(n=>n.hp<=0).length;
+    const open=Math.min(1,A.t/A.warn)*(A.t>A.warn+A.open?Math.max(0,1-(A.t-A.warn-A.open)*2):1);
+    shell.forEach((r,ri)=>r.plates.forEach(p=>{const wa=p.a+r.grp.rotation.z;const sgn=Math.cos(wa)>=0?1:-1;
+      p.m.position.x=(ri?4.3:3.5)+open*(1.6+lost*.3)*Math.abs(Math.cos(wa))}));
+    shell.forEach((r,ri)=>{r.grp.position.x=0});
+    if(A.t>A.warn){A.r+=A.speed*dt;
+      const rings=A.second?[A.r,A.r-9]:[A.r];[ringLine,ringLine2].forEach((L,j)=>{const rr=rings[j];if(rr===undefined||rr<=0){L.visible=false;return}
+        L.visible=true;const pts=[];const N=160;for(let k=0;k<=N;k++){const a=k/N*Math.PI*2;const inGap=A.gaps.some(gc=>Math.abs(Math.atan2(Math.sin(a-gc),Math.cos(a-gc)))<A.gw/2);
+          if(inGap){if(pts.length>1){pts.push(null)}continue}pts.push([B.x+Math.cos(a)*rr,B.z+Math.sin(a)*rr])}
+        // break into segments
+        const seg=[];let prev=null;for(const p of pts){if(p&&prev){seg.push(prev,p)}prev=p}
+        L.geometry.dispose();L.geometry=new THREE.BufferGeometry().setFromPoints(seg.map(([x,z])=>new V(x,sy(x,z)+.15,z)));});
+    }else{ // preview: faint ring at player distance with gaps lit
+      const d=Math.hypot(P.x-B.x,P.z-B.z);const pts=[];A.gaps.forEach(gc=>{for(let k=0;k<=8;k++){const a=gc-A.gw/2+k/8*A.gw;pts.push([B.x+Math.cos(a)*d,B.z+Math.sin(a)*d])}});
+      target.visible=true;target.material.color.setHex(C.green);setGround(target,pts)}
+    if(A.r>60){attack=null;clearFx();cool=Math.max(.9,2.2-lost*.3)}
+  }
+  if(A.k==='lance'){
+    // target follows player until late lock
+    const lock=A.warn-.6;if(A.t<lock){A.tgt.x+=(P.x-A.tgt.x)*Math.min(1,dt*3);A.tgt.z+=(P.z-A.tgt.z)*Math.min(1,dt*3)}
+    target.visible=true;target.material.color.setHex(C.hot);const r=3.2*(1-.3*Math.min(1,A.t/A.warn));const pts=[];for(let k=0;k<=48;k++){const a=k/48*Math.PI*2;pts.push([A.tgt.x+Math.cos(a)*r,A.tgt.z+Math.sin(a)*r])}setGround(target,pts);
+    target.material.opacity=A.t>lock?1:.5+.5*Math.sin(A.t*12);
+    if(A.dmg>=A.stag&&A.t<A.warn){attack={k:'stagger',t:0};clearFx();say('STAGGER');act='STAGGERED · core wide open';return}
+    if(A.t>A.warn){const top=coreEdges.getWorldPosition(new V());placeBeam(pillar,top,new V(A.tgt.x,sy(A.tgt.x,A.tgt.z),A.tgt.z),1.6+.3*Math.sin(t*50));if(Math.random()<.6)burst(new V(A.tgt.x,sy(A.tgt.x,A.tgt.z)+.3,A.tgt.z),C.white,3,9)}
+    if(A.t>A.warn+1.1){clearFx();if(A.repeat){attack={...A,t:A.warn*.45,repeat:0,dmg:0,tgt:new V(P.x,0,P.z)}}else{attack=null;cool=Math.max(1,2.4-(1-coreHp/70)*1.2)}}
+  }
+  if(A.k==='stagger'){if(A.t>2.2){attack=null;cool=1.5}}
+}
+
+// ---------- player AI ----------
+let shotT=0;
+function ai(dt){
+  let tx=Math.sin(t*.35)*5,tz=2+Math.sin(t*.23)*2;
+  const A=attack;
+  if(A&&A.k==='furrow'){const xs=A.xs.map((x,i)=>x+Math.sin(A.ang[i])*P.z);let best=tx,bs=-1;for(let c=-14;c<=14;c+=.5){const d=Math.min(...xs.map(x=>Math.abs(x-c)))-Math.abs(c-P.x)*.15;if(d>bs){bs=d;best=c}}tx=best;tz=P.z}
+  if(A&&A.k==='quake'){const d=Math.max(14,Math.hypot(P.x-B.x,P.z-B.z));const pa=Math.atan2(P.z-B.z,P.x-B.x);let ga=A.gaps.reduce((a,g)=>Math.abs(Math.atan2(Math.sin(g-pa),Math.cos(g-pa)))<Math.abs(Math.atan2(Math.sin(a-pa),Math.cos(a-pa)))?g:a);
+    if(Math.sin(ga)<.2)ga=Math.PI/2;tx=B.x+Math.cos(ga)*d;tz=B.z+Math.sin(ga)*d;tx=Math.max(-14,Math.min(14,tx));tz=Math.max(-4,Math.min(8,tz))}
+  if(A&&A.k==='lance'&&A.t>A.warn-1){const dx=P.x-A.tgt.x,dz=P.z-A.tgt.z,d=Math.hypot(dx,dz)||1;if(d<5){tx=A.tgt.x+dx/d*6;tz=A.tgt.z+dz/d*6}}
+  P.vx+=((tx-P.x)*4-P.vx*2.5)*dt;P.vz+=((tz-P.z)*4-P.vz*2.5)*dt;
+  const sp=Math.hypot(P.vx,P.vz);if(sp>9){P.vx*=9/sp;P.vz*=9/sp}
+  P.x+=P.vx*dt;P.z+=P.vz*dt;
+  ship.position.set(P.x,sy(P.x,P.z)+2,P.z);ship.rotation.z=-P.vx*.06;
+  shotT+=dt;const vul=vulnerable();if(vul.length&&shotT>.13){shotT=0;const v=vul[(Math.random()*vul.length)|0];const w=new V();v.obj.getWorldPosition(w);shoot(w);v.hit()}
+}
+
+// ---------- frame ----------
+let last=performance.now();const camPos=new V(0,6,12),camLook=new V(0,8,-14);
+function frame(now){requestAnimationFrame(frame);let dt=Math.min(.05,(now-last)/1000);last=now;if(paused)dt=0;if(reduce)dt*=.5;t+=dt;
+  const lostArms=6-armsAlive().length,lostNodes=nodes.filter(n=>n.hp<=0).length;
+  // idle motion, faster as pieces go
+  armRoot.rotation.z+=dt*(.12+lostArms*.09);
+  arms.forEach((a,i)=>{const sw=Math.sin(t*(1+lostArms*.3)+i)*.12;a.seg.forEach((s,k)=>{s.rotation.z=sw*(k+1)*.5;s.rotation.y=a.droop*(k===0?.9:.35)});
+    a.tip.material.color.setHex(attack&&attack.k==='furrow'&&attack.arms.includes(a)?C.hot:C.cool);a.tip.scale.setScalar(attack&&attack.arms&&attack.arms.includes(a)?1.3+.2*Math.sin(t*20):1)});
+  const qOpen=attack&&attack.k==='quake';
+  shell.forEach(r=>{if(!qOpen)r.grp.rotation.z+=dt*r.dir*(.3+lostNodes*.25)});
+  nodes.forEach(n=>{n.m.rotation.y+=dt*2;n.m.material.color.setHex(qOpen?C.hot:C.cool)});
+  const lance=attack&&attack.k==='lance',stag=attack&&attack.k==='stagger';
+  tris.forEach((h,i)=>{if(lance){const u=Math.min(1,attack.t/attack.warn);h.rotation.x*=1-u*.2;h.rotation.y*=1-u*.2;h.rotation.z+=dt*(4+u*12)*(i%2?-1:1)}else{h.rotation.x+=dt*(.3+i*.2);h.rotation.y+=dt*(.5-i*.15);h.rotation.z+=dt*.4}
+    h.children[0].material.color.setHex(lance||stag?C.hot:stage===2?C.gold:C.cool)});
+  const charge=lance?Math.min(1,attack.t/attack.warn):0;
+  coreGlow.scale.setScalar(1+charge*1.2+.06*Math.sin(t*6));coreGlowMat.opacity=.25+charge*.6;coreGlowMat.color.setHex(lance||stag?C.hot:C.cool);
+  coreEdges.rotation.x+=dt*.6;coreEdges.rotation.y+=dt*.9;
+  coreG.position.y=stag?-2*Math.min(1,attack.t*3)*(1-Math.max(0,attack.t-1.8)*2.5):0;
+  {const home=stage===2?new V(0,16,-22):B;boss.position.lerp(home,Math.min(1,dt*.8));boss.position.y+=Math.sin(t*.6)*1.2*dt;coreG.scale.setScalar(stage===2?1.5:1)}boss.rotation.y=Math.sin(t*.3)*.15;
+
+  if(dt>0&&!dead){updateAttack(dt);ai(dt)}
+  if(dead){dead-=dt;if(dead<=0)build(0)}
+
+  for(let i=tracer.length;i--;){const s=tracer[i];s.t+=dt*7;if(s.t>1){scene.remove(s.l);tracer.splice(i,1);continue}const a=s.a.clone().lerp(s.b,s.t),b=s.a.clone().lerp(s.b,Math.min(1,s.t+.2));s.l.geometry.setFromPoints([a,b])}
+  for(let i=sparks.length;i--;){const s=sparks[i];s.life-=dt*1.5;if(s.life<=0){scene.remove(s.l);sparks.splice(i,1);continue}s.l.position.addScaledVector(s.v,dt);s.v.multiplyScalar(.96);s.l.material.opacity=s.life}
+  for(let i=debris.length;i--;){const d=debris[i];d.life-=dt;if(d.life<=0){scene.remove(d.o);debris.splice(i,1);continue}d.o.position.addScaledVector(d.v,dt);d.v.y-=6*dt;d.o.rotation.x+=d.av.x*dt;d.o.rotation.y+=d.av.y*dt;d.o.traverse(o=>{if(o.material)o.material.opacity=Math.min(1,d.life)})}
+
+  // camera
+  const want=side?new V(46,13,-6):new V(P.x*.6,ship.position.y+8,P.z+15);const look=side?new V(0,11,-18):new V(P.x*.3,10.5,-16);
+  camPos.lerp(want,Math.min(1,dt*3+.001));camLook.lerp(look,Math.min(1,dt*3+.001));cam.position.copy(camPos);cam.lookAt(camLook);
+  const tgtD=dead?0:[.25,.5,.8][stage]+(stage===0?lostArms*.04:stage===1?lostNodes*.05:(1-coreHp/70)*.2);danger+=(tgtD-danger)*Math.min(1,dt*2);
+  ui('fill').style.width=Math.min(100,danger*100)+'%';ui('act').textContent=act;
+  if(msgT>0){msgT-=dt;if(msgT<=0)ui('msg').style.opacity=0}
+  ren.render(scene,cam);
+}
+for(let i=0;i<3;i++)ui('s'+i).onclick=()=>build(i);
+ui('cam').onclick=e=>{side=!side;e.target.classList.toggle('on',side)};
+ui('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Play':'Pause'};
+build(0);requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
