@@ -130,7 +130,8 @@ export class Announcer {
       const k = s.age / s.life;
       // In quickly; out over the last 30%, but never longer than 0.8 s (a long hold stays solid to the end).
       const outFrom = Math.max(0.7, 1 - 0.8 / s.life);
-      const fade = k < 0.07 ? k / 0.07 : 1 - THREE.MathUtils.smoothstep(k, outFrom, 1);
+      const inT = Math.min(0.07 * s.life, 0.2);
+      const fade = s.age < inT ? s.age / inT : 1 - THREE.MathUtils.smoothstep(k, outFrom, 1);
       (s.mesh.material as THREE.LineBasicMaterial).opacity = fade;
       s.mesh.visible = visible;
       // Narrow screens: shrink to fit.

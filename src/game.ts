@@ -210,6 +210,13 @@ export class Game {
   private lives: number = CFG.ship.lives;
   /** Counts down after the last life is lost; the world resets when it runs out. */
   private gameOver = 0;
+  /** When the game ended (wall clock), and whether "press any key" is up yet. */
+  private gameOverAt = 0;
+  private continueShown = false;
+  /** Seconds after game over before a key continues (so the key you were mashing doesn't skip it). */
+  private static readonly CONTINUE_AFTER = 2;
+  /** Life for text that stays up until it's cleared. */
+  private static readonly HOLD = 1e6;
   private invuln = 0;
 
   private bullets: Bullet[] = [];
@@ -391,6 +398,12 @@ export class Game {
     this.input.onPad = (text) => this.hud.banner(text, 2.5, { small: true });
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
+      // Game over: any key (or tap, click, button) starts again, once the wreck's had a moment.
+      if (this.gameOver > 0 && performance.now() - this.gameOverAt > Game.CONTINUE_AFTER * 1000) {
+        this.setDemo(false);
+        this.reset();
+        return;
+      }
       if (code === 'KeyF') toggleFullscreen();
       if (code === 'KeyR') this.reset(); // start a fresh game
       this.setDemo(false);
@@ -645,10 +658,19 @@ export class Game {
     }
 
     if (this.gameOver > 0) {
-      // Wreck is gone: hold the camera on the spot while the world carries on, then start over.
+      // Wreck is gone: hold the camera on the spot while the world carries on.
+      // Then "press any key", and the view holds high over the wreck until someone does (autopilot too).
       this.gameOver -= this.realDt;
       this.invuln = 1;
-      if (this.gameOver <= 0) this.reset();
+      const waited = (performance.now() - this.gameOverAt) / 1000;
+      if (waited > Game.CONTINUE_AFTER && !this.continueShown) {
+        this.continueShown = true;
+        this.shouts.show(document.body.classList.contains('touch') ? 'Tap to continue' : 'Press any key', WHITE_TEXT, 0.8, Game.HOLD);
+      }
+      if (this.gameOver <= 0) {
+        this.gameOver = 1e-3;
+        this.ghost = Math.max(this.ghost, 1e-3);
+      }
     } else if (this.phase === 'flip') this.updateFlip(dt);
     else if (this.mode === 'surface') this.updateSurface(dt);
     else this.updateTransit(dt);
@@ -2703,10 +2725,12 @@ export class Game {
         this.charge = 0;
         this.tfx.hideCharge();
         this.gameOver = CFG.ship.gameOverTime;
+        this.gameOverAt = performance.now();
+        this.continueShown = false;
         this.ghost = this.ghostLen = CFG.ship.gameOverTime;
         this.ghostFinal = true;
         this.slowmo = 0;
-        this.headline('Game over', WHITE_TEXT, 2, CFG.ship.gameOverTime);
+        this.headline('Game over', WHITE_TEXT, 2, Game.HOLD);
         this.radio.say('Game over.');
       }
     }
