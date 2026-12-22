@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Core boss: the Ophan</title>
+<meta name="claude:search" content="Animated concept mockup of a boss for a vector-style space shooter: nested gyroscope rings studded with eye turrets, a fan of wing blades and a bright core, firing bullet-hell patterns. Breaking each ring of eyes makes the rest spin faster and fire harder. Buttons jump between the four stages. Similar to biblically accurate angel art and rRootage-style danmaku bosses.">
+<style>
+:root{color-scheme:dark;--bg:#05060c;--ink:#e9e4d4;--gold:#ffd36a;--dim:#8d8a80;--hot:#ff4f7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Chakra Petch",system-ui,sans-serif;overflow-x:clip}
+header{max-width:1240px;margin:auto;padding:18px 16px 6px}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.05;margin:0 0 6px;color:var(--gold);font-weight:700}
+header p{margin:0;color:var(--dim);max-width:70ch}
+#wrap{position:relative;max-width:1240px;margin:auto;padding:0 16px}
+canvas{display:block;width:100%;height:min(68vh,640px);background:radial-gradient(ellipse at 50% 35%,#141a33 0,#05060c 70%);border-radius:6px}
+#hud{position:absolute;left:28px;right:28px;top:12px;display:flex;gap:12px;align-items:center;pointer-events:none;font-size:14px}
+#hud b{color:var(--gold)}
+#meter{flex:1;max-width:260px;height:10px;border:1px solid var(--dim);border-radius:2px}
+#fill{height:100%;width:10%;background:linear-gradient(90deg,var(--gold),var(--hot))}
+#msg{position:absolute;left:0;right:0;top:40%;text-align:center;font-size:clamp(18px,3vw,28px);letter-spacing:.04em;color:#fff;text-shadow:0 0 12px var(--gold);opacity:0;transition:opacity .4s;pointer-events:none}
+nav{display:flex;flex-wrap:wrap;gap:8px;max-width:1240px;margin:10px auto;padding:0 16px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:4px;border:1px solid #3a3a4a;background:#11131f;color:var(--ink);cursor:pointer}
+button.on{border-color:var(--gold);color:var(--gold)}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+main{max-width:1240px;margin:auto;padding:8px 16px 40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px}
+section{border-top:2px solid #2a2a38;padding-top:10px}
+section.on{border-color:var(--gold)}
+h2{font-size:18px;margin:0 0 4px;color:var(--gold)}
+section p{margin:0;font-size:15px;color:#cfc9b8}
+.note{max-width:1240px;margin:auto;padding:0 16px 30px;color:var(--dim);font-size:14px}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;700&display=swap">
+</head>
+<body>
+<header>
+<h1>The Ophan: wheels of eyes around a burning core</h1>
+<p>Concept for the new Core boss. Three gyroscope rings of eye-turrets, a fan of wing blades, one heart. Break a ring and the survivors spin faster and fire harder, in rRootage-style bullet patterns.</p>
+</header>
+<div id="wrap">
+<canvas id="c"></canvas>
+<div id="hud"><span>DANGER</span><div id="meter"><div id="fill"></div></div><span id="stage"><b>Stage 1</b></span></div>
+<div id="msg"></div>
+</div>
+<nav>
+<button id="s0" class="on">1 · Three wheels</button>
+<button id="s1">2 · Two wheels</button>
+<button id="s2">3 · Last wheel</button>
+<button id="s3">4 · Core and wings</button>
+<button id="pause">Pause</button>
+<button id="auto" class="on">Auto-play fight</button>
+</nav>
+<main>
+<section id="d0"><h2>1 · Three wheels</h2><p>Outer wheel (12 eyes) fires slow aimed triplets; middle and inner wheels lay a lazy two-arm spiral. Wings fanned and still, shielding the core from behind. Ground forces and strike waves keep coming as now.</p></section>
+<section id="d1"><h2>2 · Outer wheel broken</h2><p>The wreck of the outer wheel scatters. The two survivors spin 1.6× faster, the spiral gains arms and the middle eyes start firing aimed fans. Wings begin to beat.</p></section>
+<section id="d2"><h2>3 · Last wheel</h2><p>Only the inner wheel, whipping round at 2.2×. Every surviving eye fires; the spiral becomes a dense rotating flower with ring bursts on the heartbeat. The most dangerous stretch before the reveal.</p></section>
+<section id="d3"><h2>4 · Core and wings</h2><p>No wheels left: the core is bare. The wings fold forward and sweep walls of bullets across the sky, and the core pulses rings that you thread between. Hit the core to finish it.</p></section>
+</main>
+<p class="note">Mockup only: the fight plays itself (the ship dodges and shoots on its own). In game the boss hangs above the Core's surface and turns to face you as you circle under it.</p>
+<script>
+{
+const cv=document.getElementById('c'),g=cv.getContext('2d');
+let W=0,H=0,DPR=1;
+const ro=new ResizeObserver(()=>{DPR=Math.min(2,devicePixelRatio||1);W=cv.clientWidth;H=cv.clientHeight;cv.width=W*DPR;cv.height=H*DPR});ro.observe(cv);
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+const RINGS=[{r:1.75,n:12,ax:1.15,az:.35,sp:.35},{r:1.32,n:10,ax:.25,az:-.9,sp:-.55},{r:.95,n:8,ax:-.75,az:1.3,sp:.8}];
+let rings,bullets,shards,stage,spinT,t=0,paused=false,auto=true,coreHp,coreFlash,msgT=0,fireT=0,shotT=0,danger=0,player={x:0,vx:0};
+
+function reset(s){
+  stage=s;bullets=[];shards=[];coreHp=40;coreFlash=0;
+  rings=RINGS.map((R,i)=>({...R,ang:Math.random()*6,alive:i>=s,eyes:Array.from({length:R.n},()=>({hp:3,flash:0}))}));
+  setUI();
+}
+function setUI(){
+  for(let i=0;i<4;i++){document.getElementById('s'+i).classList.toggle('on',i===stage);document.getElementById('d'+i).classList.toggle('on',i===stage)}
+  document.getElementById('stage').innerHTML='<b>Stage '+(stage+1)+'</b>';
+}
+function say(m){const e=document.getElementById('msg');e.textContent=m;e.style.opacity=1;msgT=2.2}
+
+// 3D helpers
+function rot(p,ax,az,spin){
+  let [x,y,z]=p;
+  let c=Math.cos(spin),s=Math.sin(spin);[x,y]=[x*c-y*s,x*s+y*c];
+  c=Math.cos(ax);s=Math.sin(ax);[y,z]=[y*c-z*s,y*s+z*c];
+  c=Math.cos(az);s=Math.sin(az);[x,y]=[x*c-y*s,x*s+y*c];
+  return [x,y,z];
+}
+let CX,CY,SC;
+function proj([x,y,z]){const d=6/(6+z);return [CX+x*SC*d,CY-y*SC*d,d,z]}
+
+function speedMul(){return 1+0.6*rings.filter(r=>!r.alive).length}
+
+function eyePositions(){
+  const out=[];
+  rings.forEach((R,ri)=>{if(!R.alive)return;R.eyes.forEach((e,i)=>{if(e.hp<=0)return;
+    const a=i/R.n*Math.PI*2;const p=rot([Math.cos(a)*R.r,Math.sin(a)*R.r,0],R.ax+Math.sin(t*.2+ri)*.15,R.az,R.ang);
+    out.push({ri,i,e,p:proj(p)})})});
+  return out;
+}
+
+function spawn(x,y,ang,sp,col,sz=3){bullets.push({x,y,vx:Math.cos(ang)*sp,vy:Math.sin(ang)*sp,col,sz})}
+
+function fire(dt){
+  const m=speedMul(),eyes=eyePositions(),px=CX+player.x,py=H-70;
+  fireT+=dt*(reduce?.5:1);
+  const beat=.9/m;
+  if(fireT<beat)return;fireT=0;
+  const k=SC/120;
+  if(stage<3){
+    // aimed shots from a few eyes
+    const shooters=eyes.filter(()=>Math.random()<.12*m);
+    shooters.forEach(o=>{const a=Math.atan2(py-o.p[1],px-o.p[0]);o.e.flash=.3;
+      const n=stage===0?3:5;for(let j=0;j<n;j++)spawn(o.p[0],o.p[1],a+(j-(n-1)/2)*.12,140*k*m*.8,'#ff4f7a')});
+    // spiral arms from core
+    const arms=2+stage*2;
+    for(let j=0;j<arms;j++)spawn(CX,CY,t*1.3*m+j*Math.PI*2/arms,90*k*(1+stage*.25),'#ffb347',2.6);
+    if(stage===2&&Math.random()<.35){for(let j=0;j<24;j++)spawn(CX,CY,j/24*Math.PI*2+t,110*k,'#ffe9a8',2.4)}
+  }else{
+    // wings sweep walls; core rings
+    const side=Math.sin(t*.7)>0?1:-1;
+    for(let j=0;j<7;j++){const wx=CX+side*SC*(1.2+j*.28),wy=CY-SC*.2+j*SC*.12;spawn(wx,wy,Math.PI/2-side*(.35+Math.sin(t*2)*.25),150*k,'#9fe8ff',2.8)}
+    if(Math.random()<.5){for(let j=0;j<30;j++)spawn(CX,CY,j/30*Math.PI*2+t*.5,100*k,'#ffffff',2.4)}
+  }
+}
+
+function playerAI(dt){
+  // dodge: push away from nearest bullets, drift toward centre
+  let f=-player.x*.8;const py=H-70;
+  for(const b of bullets){const dx=(CX+player.x)-b.x,dy=py-b.y;if(dy>-120&&dy<20&&Math.abs(dx)<60)f+=Math.sign(dx||1)*(60-Math.abs(dx))*4}
+  player.vx+=f*dt;player.vx*=.9;player.x+=player.vx*dt;player.x=Math.max(-W*.4,Math.min(W*.4,player.x));
+  if(!auto)return;
+  shotT+=dt;if(shotT<.12)return;shotT=0;
+  if(stage<3){const eyes=eyePositions().filter(o=>o.ri===stage);
+    if(!eyes.length)return;
+    const tgt=eyes.reduce((a,b)=>Math.abs(b.p[0]-CX-player.x)+(b.p[3]>0?200:0)<Math.abs(a.p[0]-CX-player.x)+(a.p[3]>0?200:0)?b:a);
+    shots.push({x:CX+player.x,y:py,tx:tgt.p[0],ty:tgt.p[1],life:.12});
+    tgt.e.hp-=1;tgt.e.flash=.2;
+    if(tgt.e.hp<=0){burst(tgt.p[0],tgt.p[1],'#9fe8ff',10);
+      if(rings[stage].eyes.every(e=>e.hp<=0))breakRing()}
+  }else{shots.push({x:CX+player.x,y:py,tx:CX,ty:CY,life:.12});coreHp--;coreFlash=.15;
+    if(coreHp<=0){burst(CX,CY,'#fff',80);say('THE CORE IS SILENT');stage=4;setTimeout(()=>reset(0),3000)}}
+}
+const shots=[];
+function breakRing(){
+  const R=rings[stage];R.alive=false;
+  for(let i=0;i<40;i++){const a=i/40*Math.PI*2;const p=proj(rot([Math.cos(a)*R.r,Math.sin(a)*R.r,0],R.ax,R.az,R.ang));shards.push({x:p[0],y:p[1],vx:(p[0]-CX)*.8+(Math.random()-.5)*60,vy:(p[1]-CY)*.8-40,life:1.6,a:Math.random()*6,va:(Math.random()-.5)*8,col:'#ffd36a'})}
+  stage++;setUI();
+  say(stage<3?'WHEEL BROKEN · THE REST SPIN FASTER':'THE CORE IS BARE');
+}
+function burst(x,y,col,n){for(let i=0;i<n;i++){const a=Math.random()*6.28,s=40+Math.random()*160;shards.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:.8,a,va:6,col})}}
+
+function glow(col,b){g.strokeStyle=col;g.fillStyle=col;g.shadowColor=col;g.shadowBlur=b}
+
+function drawWings(){
+  const open=stage===3?1:0,beat=stage>=1?Math.sin(t*(1.5+stage))*.12:Math.sin(t*.6)*.03;
+  for(const side of[-1,1])for(let i=0;i<6;i++){
+    const base=(-.9+i*.38)+beat*(i/5+.5);
+    const fold=open*(.5+.2*Math.sin(t*.7*side));
+    const a=base+fold*(i<3?.6:-.2);
+    const len=(2.3+Math.sin(i*1.7)*.4)*(1+open*.15);
+    const pts=[[0,0,0],[len*.55,.18,.3],[len,0,.6+open*-.9],[len*.55,-.18,.3]].map(p=>{
+      let [x,y,z]=p;const c=Math.cos(a),s=Math.sin(a);[x,y]=[x*c-y*s,x*s+y*c];x*=side;
+      return proj([x*0.9+side*.35,y+.1,z+.4])});
+    g.globalAlpha=.85-i*.06;glow(stage===3?'#9fe8ff':'#ffd36a',8);g.lineWidth=1.4;
+    g.beginPath();pts.forEach((p,j)=>j?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]));g.closePath();g.stroke();
+    // feather veins
+    g.lineWidth=.7;g.globalAlpha*=.6;g.beginPath();g.moveTo(pts[0][0],pts[0][1]);g.lineTo(pts[2][0],pts[2][1]);
+    for(let k=1;k<5;k++){const u=k/5;const mx=pts[0][0]+(pts[2][0]-pts[0][0])*u,my=pts[0][1]+(pts[2][1]-pts[0][1])*u;
+      g.moveTo(mx,my);g.lineTo(mx+(pts[1][0]-pts[0][0])*.25,my+(pts[1][1]-pts[0][1])*.25)}
+    g.stroke();
+  }
+  g.globalAlpha=1;
+}
+
+function drawRing(R,ri,back){
+  const tilt=R.ax+Math.sin(t*.2+ri)*.15,N=72;
+  for(const off of[-.05,.05]){
+    g.beginPath();let pen=false;
+    for(let i=0;i<=N;i++){const a=i/N*Math.PI*2;const p=proj(rot([Math.cos(a)*(R.r+off),Math.sin(a)*(R.r+off),0],tilt,R.az,R.ang));
+      const isBack=p[3]>0;if(isBack!==back){pen=false;continue}
+      pen?g.lineTo(p[0],p[1]):g.moveTo(p[0],p[1]);pen=true}
+    glow('#ffd36a',back?3:10);g.globalAlpha=back?.35:1;g.lineWidth=1.6;g.stroke();
+  }
+  // cross ticks
+  g.lineWidth=1;g.beginPath();
+  for(let i=0;i<R.n*2;i++){const a=(i+.5)/(R.n*2)*Math.PI*2;
+    const p1=proj(rot([Math.cos(a)*(R.r-.05),Math.sin(a)*(R.r-.05),0],tilt,R.az,R.ang)),p2=proj(rot([Math.cos(a)*(R.r+.05),Math.sin(a)*(R.r+.05),0],tilt,R.az,R.ang));
+    if((p1[3]>0)!==back)continue;g.moveTo(p1[0],p1[1]);g.lineTo(p2[0],p2[1])}
+  g.stroke();
+  // eyes
+  const px=CX+player.x,py=H-70;
+  R.eyes.forEach((e,i)=>{
+    const a=i/R.n*Math.PI*2;const p=proj(rot([Math.cos(a)*R.r,Math.sin(a)*R.r,0],tilt,R.az,R.ang));
+    if((p[3]>0)!==back)return;
+    const s=SC*.085*p[2];g.globalAlpha=back?.4:1;
+    if(e.hp<=0){glow('#555',0);g.lineWidth=1;g.beginPath();g.moveTo(p[0]-s*.6,p[1]-s*.4);g.lineTo(p[0]+s*.6,p[1]+s*.4);g.moveTo(p[0]+s*.6,p[1]-s*.4);g.lineTo(p[0]-s*.6,p[1]+s*.4);g.stroke();return}
+    const blink=Math.max(0,Math.sin(t*1.3+i*2.1+ri*5)*20-19);
+    glow(e.flash>0?'#fff':'#9fe8ff',10);g.lineWidth=1.5;
+    g.beginPath();g.moveTo(p[0]-s*1.4,p[1]);g.quadraticCurveTo(p[0],p[1]-s*(1.1-blink),p[0]+s*1.4,p[1]);g.quadraticCurveTo(p[0],p[1]+s*(1.1-blink),p[0]-s*1.4,p[1]);g.stroke();
+    const dx=px-p[0],dy=py-p[1],dl=Math.hypot(dx,dy)||1;
+    glow(e.flash>0?'#fff':'#ff4f7a',12);g.beginPath();g.arc(p[0]+dx/dl*s*.45,p[1]+dy/dl*s*.3,s*.38*(1-blink),0,7);g.fill();
+  });
+  g.globalAlpha=1;
+}
+
+function drawCore(){
+  const m=speedMul(),pulse=1+.08*Math.sin(t*(3+stage*1.5))+coreFlash,r=SC*.38*pulse;
+  const gr=g.createRadialGradient(CX,CY,0,CX,CY,r*2.2);gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(.25,'rgba(255,225,150,.9)');gr.addColorStop(1,'rgba(255,180,80,0)');
+  g.shadowBlur=0;g.fillStyle=gr;g.beginPath();g.arc(CX,CY,r*2.2,0,7);g.fill();
+  // nested rotating polygons
+  for(let k=0;k<3;k++){const n=[6,5,3][k],rr=r*(1.2-k*.3),ang=t*(k%2?-1:1)*(.5+k*.4)*m;
+    glow(stage===3?'#fff':'#ffd36a',14);g.lineWidth=1.4;g.beginPath();
+    for(let i=0;i<=n;i++){const a=ang+i/n*Math.PI*2;i?g.lineTo(CX+Math.cos(a)*rr,CY+Math.sin(a)*rr):g.moveTo(CX+Math.cos(a)*rr,CY+Math.sin(a)*rr)}g.stroke()}
+  // armour shell while rings alive
+  if(stage<3){glow('#ffd36a',6);g.globalAlpha=.6;g.lineWidth=2;for(let i=0;i<8;i++){const a=i/8*Math.PI*2+t*.3;g.beginPath();g.arc(CX,CY,r*1.5,a+.08,a+Math.PI/4-.08);g.stroke()}g.globalAlpha=1}
+}
+
+function drawGround(){
+  const py=H-70;
+  g.shadowBlur=0;g.strokeStyle='rgba(120,160,255,.35)';g.lineWidth=1;
+  g.beginPath();g.ellipse(W/2,H+W*1.1,W*1.3,W*1.1+40,0,Math.PI*1.1,Math.PI*1.9);g.stroke();
+  for(let i=-6;i<=6;i++){g.beginPath();g.moveTo(W/2+i*W*.08,H);g.lineTo(W/2+i*W*.02,H-40);g.stroke()}
+  // player ship
+  const x=CX+player.x;glow('#7dffb0',10);g.lineWidth=1.6;g.beginPath();g.moveTo(x,py-12);g.lineTo(x+9,py+8);g.lineTo(x,py+3);g.lineTo(x-9,py+8);g.closePath();g.stroke();
+}
+
+let last=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt=Math.min(.05,(now-last)/1000);last=now;if(paused)dt=0;
+  t+=dt;
+  g.setTransform(DPR,0,0,DPR,0,0);g.clearRect(0,0,W,H);
+  CX=W/2;CY=H*.38;SC=Math.min(W*.2,H*.27);
+  const m=speedMul()*(reduce?.4:1);
+  rings.forEach(R=>R.ang+=R.sp*m*dt);
+  rings.forEach(R=>R.eyes.forEach(e=>e.flash=Math.max(0,e.flash-dt)));coreFlash=Math.max(0,coreFlash-dt);
+
+  drawWings();
+  rings.forEach((R,i)=>R.alive&&drawRing(R,i,true));
+  drawCore();
+  rings.forEach((R,i)=>R.alive&&drawRing(R,i,false));
+  drawGround();
+
+  if(dt>0&&stage<4){fire(dt);playerAI(dt)}
+  // bullets
+  g.shadowBlur=8;
+  for(let i=bullets.length;i--;){const b=bullets[i];b.x+=b.vx*dt;b.y+=b.vy*dt;
+    if(b.x<-20||b.x>W+20||b.y<-20||b.y>H+20){bullets.splice(i,1);continue}
+    g.fillStyle=g.shadowColor=b.col;g.beginPath();g.arc(b.x,b.y,b.sz,0,7);g.fill()}
+  for(let i=shots.length;i--;){const s=shots[i];s.life-=dt;if(s.life<=0){shots.splice(i,1);continue}
+    glow('#7dffb0',8);g.lineWidth=1.5;g.beginPath();const u=1-s.life/.12;g.moveTo(s.x+(s.tx-s.x)*u,s.y+(s.ty-s.y)*u);g.lineTo(s.x+(s.tx-s.x)*Math.min(1,u+.25),s.y+(s.ty-s.y)*Math.min(1,u+.25));g.stroke()}
+  for(let i=shards.length;i--;){const s=shards[i];s.life-=dt;if(s.life<=0){shards.splice(i,1);continue}
+    s.x+=s.vx*dt;s.y+=s.vy*dt;s.vy+=60*dt;s.a+=s.va*dt;g.globalAlpha=Math.min(1,s.life);glow(s.col,8);g.lineWidth=1.3;
+    g.beginPath();g.moveTo(s.x-Math.cos(s.a)*6,s.y-Math.sin(s.a)*6);g.lineTo(s.x+Math.cos(s.a)*6,s.y+Math.sin(s.a)*6);g.stroke()}
+  g.globalAlpha=1;
+  const target=[.2,.45,.75,1,0][stage];danger+=(target-danger)*Math.min(1,dt*2);
+  document.getElementById('fill').style.width=(danger*100)+'%';
+  if(msgT>0){msgT-=dt;if(msgT<=0)document.getElementById('msg').style.opacity=0}
+}
+
+for(let i=0;i<4;i++)document.getElementById('s'+i).onclick=()=>{reset(i);bullets=[]};
+document.getElementById('pause').onclick=e=>{paused=!paused;e.target.textContent=paused?'Play':'Pause'};
+document.getElementById('auto').onclick=e=>{auto=!auto;e.target.classList.toggle('on',auto)};
+reset(0);requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
