@@ -10,23 +10,15 @@ import { Rail, newFrame } from './rail';
 
 const vert = /* glsl */ `
   attribute float aDist;
-  attribute float aMix;
-  attribute float aGain;
   varying float vDist;
-  varying float vMix;
-  varying float vGain;
   void main() {
     vDist = aDist;
-    vMix = aMix;
-    vGain = aGain;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
 
 const frag = /* glsl */ `
   uniform vec3 uColor;
-  uniform vec3 uColor2;
-  uniform float uSolo;
   uniform float uShip;
   uniform float uTime;
   uniform float uLen;
@@ -40,14 +32,8 @@ const frag = /* glsl */ `
   uniform float uReveal;
   uniform float uGain;
   varying float vDist;
-  varying float vMix;
-  varying float vGain;
   void main() {
     float rel = vDist - uShip;
-    // Along its length the colour can lean toward a second one, and the glow can thin (where two branches
-    // of a fork still lie on top of each other, each draws at half); solo puts it back to full.
-    vec3 col = mix(uColor, uColor2, vMix);
-    float gain = mix(vGain, 1.0, uSolo);
     // Hidden just around and behind the ship, full a little way ahead, thinning into the distance.
     float near = smoothstep(uNear.x, uNear.y, rel);
     float far = 1.0 - smoothstep(uFar.x, uFar.y, rel);
@@ -62,7 +48,7 @@ const frag = /* glsl */ `
     float ends = smoothstep(0.0, uFade.x, vDist) * (1.0 - smoothstep(uLen - uFade.y, uLen, vDist));
     // Bright close by, dimming with distance: the depth cue.
     float boost = 1.0 + uBoost.x * (1.0 - smoothstep(0.0, uBoost.y, max(rel, 0.0))) * (1.0 - uReveal);
-    gl_FragColor = vec4(col * pulse * boost, min(1.0, uOpacity * near * far * ends * boost * gain));
+    gl_FragColor = vec4(uColor * pulse * boost, min(1.0, uOpacity * near * far * ends * boost));
     #ifdef SHADE
     // The dark wall writes depth where it's solid, so wireframes outside the tube don't draw over it.
     if (gl_FragColor.a < 0.4) discard;
@@ -89,25 +75,18 @@ export class WarpTunnel {
     /** Distance ahead over which the glow fades out (depth). */
     far?: [number, number];
     /** Extra brightness right by the ship, falling off over `nearBoost[1]` units ahead: [gain, distance]. */
-    nearBoost?: [number, number];
-    /** A second colour, and how far toward it the tube leans at distance d (0..1). */
-    color2?: THREE.ColorRepresentation; mix?: (d: number) => number;
-    /** How strongly the glow draws at distance d (0..1; the dark wall is unaffected). */
-    gain?: (d: number) => number; }) {
+    nearBoost?: [number, number]; }) {
     const len = rail.length;
     const fr = newFrame();
     const right = new THREE.Vector3();
     const SIDES = opts.sides ?? 12;
-    // Cross-sections sit at whole multiples of STEP along the rail, wherever a piece starts, so the
-    // pieces of one tube (the trunk and the branches of a fork) meet ring for ring, with no seam.
-    const STEP = 4;
+    const STEP = 4; // distance between cross-sections
     const [d0, d1] = opts.range ?? [0, len];
-    const k0 = Math.round(d0 / STEP), k1 = Math.max(k0 + 1, Math.round(d1 / STEP));
-    const n = k1 - k0;
+    const n = Math.max(2, Math.ceil((d1 - d0) / STEP));
     const rows: THREE.Vector3[][] = [];
     const dists: number[] = [];
     for (let i = 0; i <= n; i++) {
-      const d = Math.min(len, (k0 + i) * STEP);
+      const d = d0 + (i / n) * (d1 - d0);
       rail.frameAt(d, fr);
       right.crossVectors(fr.tan, fr.up).normalize();
       if (opts.offset) fr.pos.addScaledVector(right, opts.offset(d));
@@ -130,9 +109,6 @@ export class WarpTunnel {
         fragmentShader: frag,
         uniforms: {
           uColor: { value: new THREE.Color(color).multiplyScalar(shade ? 0.05 : 1) },
-          uColor2: { value: new THREE.Color(opts.color2 ?? color).multiplyScalar(shade ? 0.05 : 1) },
-          // The dark wall always draws whole.
-          uSolo: { value: shade ? 1 : 0 },
           uShip: { value: 0 },
           uTime: { value: 0 },
           uLen: { value: len },
@@ -160,28 +136,19 @@ export class WarpTunnel {
     };
 
     // Lines: hoops every few sections plus lengthwise strands.
-    const mixAt = (d: number) => opts.mix?.(d) ?? 0;
-    const gainAt = (d: number) => opts.gain?.(d) ?? 1;
     const lp: number[] = [];
     const ld: number[] = [];
-    const lm: number[] = [];
-    const lgn: number[] = [];
     const seg = (a: THREE.Vector3, da: number, b: THREE.Vector3, db: number) => {
       lp.push(a.x, a.y, a.z, b.x, b.y, b.z);
       ld.push(da, db);
-      lm.push(mixAt(da), mixAt(db));
-      lgn.push(gainAt(da), gainAt(db));
     };
     for (let i = 0; i <= n; i++) {
-      // Hoops by absolute ring number, so they keep their rhythm from one piece to the next.
-      if ((k0 + i) % (opts.hoops ?? 4) === 0) for (let s = 0; s < SIDES; s++) seg(rows[i][s], dists[i], rows[i][(s + 1) % SIDES], dists[i]);
+      if (i % (opts.hoops ?? 4) === 0) for (let s = 0; s < SIDES; s++) seg(rows[i][s], dists[i], rows[i][(s + 1) % SIDES], dists[i]);
       if (i < n) for (let s = 0; s < SIDES; s += 2) seg(rows[i][s], dists[i], rows[i + 1][s], dists[i + 1]);
     }
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
-    lg.setAttribute('aMix', new THREE.Float32BufferAttribute(lm, 1));
-    lg.setAttribute('aGain', new THREE.Float32BufferAttribute(lgn, 1));
     const lines = new THREE.LineSegments(lg, make(opts.lines ?? 0.9, false, true));
     // Revealed on the pause map, only the lines show (the skin and wall would pile up into a blur).
     (lines.material as THREE.ShaderMaterial).uniforms.uGain.value = 0.5;
@@ -190,16 +157,12 @@ export class WarpTunnel {
     // Skin: a faint triangle tube.
     const sp: number[] = [];
     const sd: number[] = [];
-    const sm: number[] = [];
-    const sgn: number[] = [];
     const idx: number[] = [];
     for (let i = 0; i <= n; i++) {
       for (let s = 0; s < SIDES; s++) {
         const p = rows[i][s];
         sp.push(p.x, p.y, p.z);
         sd.push(dists[i]);
-        sm.push(mixAt(dists[i]));
-        sgn.push(gainAt(dists[i]));
       }
     }
     for (let i = 0; i < n; i++) {
@@ -214,8 +177,6 @@ export class WarpTunnel {
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     sg.setAttribute('aDist', new THREE.Float32BufferAttribute(sd, 1));
-    sg.setAttribute('aMix', new THREE.Float32BufferAttribute(sm, 1));
-    sg.setAttribute('aGain', new THREE.Float32BufferAttribute(sgn, 1));
     sg.setIndex(idx);
     const skin = new THREE.Mesh(sg, make(opts.skin ?? 0.07));
     skin.frustumCulled = false;
@@ -235,11 +196,6 @@ export class WarpTunnel {
       m.uniforms.uOpacity.value = m.userData.base * k;
     }
     this.group.visible = k > 0.001;
-  }
-
-  /** Draw the glow whole all along (0 as built .. 1 whole): the branch of a fork you took, once the other is fading. */
-  solo(k: number) {
-    for (const m of this.mats) if (!m.defines.SHADE && m.blending !== THREE.NormalBlending) m.uniforms.uSolo.value = k;
   }
 
   /** Show the whole tube, brighter (0 as flown .. 1 all of it), for the pause map. */

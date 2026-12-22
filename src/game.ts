@@ -2111,47 +2111,43 @@ export class Game {
       tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false });
     };
     const mod = () => this.loadout.pick();
+    // Coils: score gates, a scatter of rocks, and a mod at the end of each.
+    for (const [a, b] of sl.coils) {
+      for (let d = a + 60; d < b - 40; d += 110) gate(d, 0);
+      // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
+      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2; i++) rock(d + Math.random() * 30, 0);
+      const m = mod();
+      if (m) pod(b - 30, 0, m);
+    }
+    // Hazards. Coils: turrets on the wall, thickening toward the end, and turning barrier rings.
     const haz = new TubeHazards(this.scene, this.particles, sl);
     tr.haz = haz;
     const len = sl.rail.length;
-    // One run of hazards from the first coil to the last fork, thickening the further you go: turrets on
-    // the wall, turning barrier rings, score gates and a scatter of rocks. It carries straight on through
-    // each fork, down both branches, so nothing changes character as the tube splits. Where the branches
-    // still lie together, each takes half (so the shared stretch isn't doubled up).
-    const run = (a: number, b: number, side: number, share: (d: number) => number, rocks = 1, gates = true) => {
+    for (const [a, b] of sl.coils) {
       const k = a / len;
-      const put = (d: number) => Math.random() < share(d);
       for (let d = a + 50; d < b - 30; d += THREE.MathUtils.lerp(150, 80, k)) {
-        const dt1 = d + Math.random() * 30, dt2 = d + Math.random() * 30;
-        if (put(dt1)) haz.turret(dt1, side, anyTh());
-        if (Math.random() < k && put(dt2)) haz.turret(dt2, side, anyTh());
+        haz.turret(d + Math.random() * 30, 0, anyTh());
+        if (Math.random() < k) haz.turret(d + Math.random() * 30, 0, anyTh());
       }
       for (let d = a + 160; d < b - 80; d += THREE.MathUtils.lerp(420, 260, k)) {
         // Tall bands want threading; low ones can be hopped.
         const tall = Math.random() < 0.5;
-        if (put(d)) haz.barrier(d, side, tall ? T.slideHMax + 2 : 4.5, THREE.MathUtils.lerp(80, 55, k), (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.lerp(0.3, 0.8, k));
+        haz.barrier(d, 0, tall ? T.slideHMax + 2 : 4.5, THREE.MathUtils.lerp(80, 55, k), (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.lerp(0.3, 0.8, k));
       }
-      if (gates) for (let d = a + 60; d < b - 40; d += 110) if (put(d)) gate(d, side);
-      // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
-      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2 * rocks; i++) { const dr = d + Math.random() * 30; if (put(dr)) rock(dr, side); }
-    };
-    const whole = () => 1;
-    for (const [a, b] of sl.coils) {
-      run(a, b, 0, whole);
-      const m = mod();
-      if (m) pod(b - 30, 0, m);
     }
-    // Forks: both branches carry the run on. The rich side has its powerups in among twice the rocks; the
-    // clean side keeps the score gates. With every weapon full, the rich side's weapons are bombs instead.
+    // Forks: the rich side is crowded with rocks round its powerups; the clean side has gates.
+    // With every weapon full, the rich side's weapons are bombs instead.
     const rich = (): PickupKind => mod() ?? 'bomb';
     const rewards: PickupKind[][] = [[rich(), rich()], ['hull', 'bomb'], [rich(), 'hull']];
     sl.forks.forEach((f, i) => {
       const L = f.d1 - f.d0;
-      const share = (d: number) => 0.5 + 0.5 * THREE.MathUtils.smoothstep((2 * f.w * bump(f, d)) / sl.radius, 0, 1);
-      run(f.d0, f.d1, f.rich, share, 2, false);
-      run(f.d0, f.d1, -f.rich, share);
+      for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) for (let i = 0; i < 3; i++) rock(d, f.rich);
       pod(f.d0 + L * 0.42, f.rich, rewards[i][0]);
       pod(f.d0 + L * 0.62, f.rich, rewards[i][1]);
+      for (const k of [0.3, 0.45, 0.6, 0.75]) gate(f.d0 + L * k, -f.rich);
+      // Neither side's free: a barrier across the rich one, turrets along the clean one.
+      haz.barrier(f.d0 + L * 0.52, f.rich, 4.5, 70, 0.5);
+      for (const k of [0.35, 0.55, 0.7]) haz.turret(f.d0 + L * k, -f.rich, anyTh());
     });
 
     this.transit = tr;
@@ -2314,8 +2310,6 @@ export class Game {
       if (br.k === want) continue;
       br.k = want ? 1 : Math.max(0, br.k - dt * 2.5);
       br.tube.fade(br.k);
-      // ...and the one you're in comes up to full where the two were sharing the glow.
-      sl.branches.find((o) => o.fork === br.fork && o !== br)?.tube.solo(1 - br.k);
     }
     const n = wallDir(fr, w.th, tmp);
     this.pos.copy(fr.pos).addScaledVector(right, lane).addScaledVector(n, Math.max(0, R - w.h));
