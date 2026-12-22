@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
 import { newFrame } from './rail';
-import { type Fork, type Slide, pointOn, radiusAt, wallDir, wallPoint } from './slide';
+import { type Slide, pointOn, radiusAt, wallDir, wallPoint } from './slide';
 
 // Hazards on the slide's wall, where you ride. Turrets stand on the wall ahead and lead their shots at
 // you (shoot them as you come in). Barriers are rings across the tube, a band rising off the wall with
@@ -26,9 +26,9 @@ const GAP_COLOR = 0xfff0c0;
 const SHOW_FAR = 650;
 const SHOW_NEAR = 380;
 
-interface Turret { d: number; side: number; fork: Fork | null; pos: THREE.Vector3; mesh: THREE.Group; hp: number; cd: number; alive: boolean; flash: number }
+interface Turret { d: number; pos: THREE.Vector3; mesh: THREE.Group; hp: number; cd: number; alive: boolean; flash: number }
 interface Shot { pos: THREE.Vector3; vel: THREE.Vector3; life: number; mesh: THREE.Group }
-interface Barrier { d: number; side: number; fork: Fork | null; gap: number; gapHalf: number; height: number; spin: number; mesh: THREE.Group; base: THREE.Quaternion; passed: boolean }
+interface Barrier { d: number; gap: number; gapHalf: number; height: number; spin: number; mesh: THREE.Group; base: THREE.Quaternion; passed: boolean }
 
 const q = new THREE.Quaternion();
 const Z = new THREE.Vector3(0, 0, 1);
@@ -41,10 +41,6 @@ function angDiff(a: number, b: number) {
   return THREE.MathUtils.euclideanModulo(a - b + Math.PI, TAU) - Math.PI;
 }
 
-/** The fork whose branch `side` covers distance d, if any. */
-function forkAt(sl: Slide, d: number) {
-  return sl.forks.find((f) => d > f.d0 && d < f.d1) ?? null;
-}
 
 export class TubeHazards {
   private turrets: Turret[] = [];
@@ -54,11 +50,11 @@ export class TubeHazards {
 
   constructor(private scene: THREE.Scene, private particles: Particles, private sl: Slide) {}
 
-  /** A turret on the wall at distance d, angle th, on branch `side` of a fork there (0: the trunk). */
-  turret(d: number, side: number, th: number) {
+  /** A turret on the wall at distance d, angle th. */
+  turret(d: number, th: number) {
     const sl = this.sl;
     const fr = sl.rail.frameAt(d, newFrame());
-    const pos = wallPoint(sl, d, side, th, 0);
+    const pos = wallPoint(sl, d, th, 0);
     const mesh = wire(sharedGeo('tube-turret', () => {
       // A squat four-sided spire with a collar: a turret's shape, not a rock's.
       const spire = new THREE.ConeGeometry(1.6, 4, 4).translate(0, 2, 0);
@@ -76,14 +72,14 @@ export class TubeHazards {
     // Standing up off the wall, toward the middle of the tube.
     mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), wallDir(fr, th, tmp).negate());
     this.scene.add(mesh);
-    this.turrets.push({ d, side, fork: side ? forkAt(sl, d) : null, pos: pos.clone().addScaledVector(tmp, 2), mesh, hp: TURRET_HP, cd: 0.15 + Math.random() * 0.5, alive: true, flash: 0 });
+    this.turrets.push({ d, pos: pos.clone().addScaledVector(tmp, 2), mesh, hp: TURRET_HP, cd: 0.15 + Math.random() * 0.5, alive: true, flash: 0 });
   }
 
   /**
    * A barrier ring across the tube at distance d: a band `height` up off the wall all the way round but
    * for a gap `gapDeg` wide, turning at `spin` rad/s.
    */
-  barrier(d: number, side: number, height: number, gapDeg: number, spin: number) {
+  barrier(d: number, height: number, gapDeg: number, spin: number) {
     const sl = this.sl;
     const fr = sl.rail.frameAt(d, newFrame());
     const R = radiusAt(sl, d);
@@ -117,16 +113,12 @@ export class TubeHazards {
     for (const c of mesh.children) c.renderOrder = 2;
     const right = new THREE.Vector3().crossVectors(fr.tan, fr.up).normalize();
     const base = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, fr.up, fr.tan.clone().negate()));
-    mesh.position.copy(pointOn(sl, d, side));
+    mesh.position.copy(pointOn(sl, d));
     mesh.quaternion.copy(base);
     this.scene.add(mesh);
-    this.barriers.push({ d, side, fork: side ? forkAt(sl, d) : null, gap: Math.random() * TAU, gapHalf, height, spin, mesh, base, passed: false });
+    this.barriers.push({ d, gap: Math.random() * TAU, gapHalf, height, spin, mesh, base, passed: false });
   }
 
-  /** On a branch you didn't take: inert (and soon faded with it). */
-  private off(h: { side: number; fork: Fork | null }) {
-    return !!h.side && !!h.fork?.side && h.fork.side !== h.side;
-  }
 
   /**
    * Step everything. `dist`: how far along you are; `ship`: where; `th`/`h`: your angle round the tube
@@ -143,7 +135,7 @@ export class TubeHazards {
       const mat = (t.mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
       mat.color.set(t.flash > 0 ? 0xffffff : TURRET_COLOR);
       const ahead = t.d - dist;
-      if (ahead < SLEEP || ahead > WAKE || this.off(t)) continue;
+      if (ahead < SLEEP || ahead > WAKE) continue;
       t.cd -= dt;
       if (t.cd > 0) continue;
       t.cd = interval * (0.8 + Math.random() * 0.4);
@@ -173,12 +165,11 @@ export class TubeHazards {
     for (const b of this.barriers) {
       b.gap += b.spin * dt;
       b.mesh.quaternion.copy(b.base).multiply(q.setFromAxisAngle(Z, b.gap));
-      const show = this.off(b) ? 0 : 1 - THREE.MathUtils.smoothstep(b.d - dist, SHOW_NEAR, SHOW_FAR);
+      const show = 1 - THREE.MathUtils.smoothstep(b.d - dist, SHOW_NEAR, SHOW_FAR);
       b.mesh.visible = show > 0.01 && b.d - dist > -20;
       for (const c of b.mesh.children) ((c as THREE.Mesh).material as THREE.Material).opacity = c instanceof THREE.LineSegments ? show : show * 0.6;
       if (b.passed || dist < b.d) continue;
       b.passed = true;
-      if (this.off(b)) continue;
       // Through the gap, or over the band: clear. Otherwise it catches you.
       if (Math.abs(angDiff(th, b.gap)) > b.gapHalf && h < b.height) {
         hit = true;
@@ -191,7 +182,7 @@ export class TubeHazards {
   /** The next live barrier ahead of `dist` (for the autopilot): how far, and where its gap will be when you get there. */
   nextBarrier(dist: number, speed: number) {
     let best: Barrier | null = null;
-    for (const b of this.barriers) if (!b.passed && b.d > dist && !this.off(b) && (!best || b.d < best.d)) best = b;
+    for (const b of this.barriers) if (!b.passed && b.d > dist && (!best || b.d < best.d)) best = b;
     if (!best) return null;
     const ahead = best.d - dist;
     return { ahead, gap: best.gap + best.spin * (ahead / Math.max(1, speed)), gapHalf: best.gapHalf, height: best.height };

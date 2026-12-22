@@ -62,8 +62,6 @@ export class WarpTunnel {
 
   /** `gap` and `speed`: spacing of the light pulses running down the tube, and how fast they go. */
   constructor(rail: Rail, color: THREE.ColorRepresentation, opts: { radius: number; neck: number; ramp: number; gap?: number; speed?: number; hoops?: number; fade?: [number, number];
-    /** Only this stretch of the rail, and pushed off it sideways by `offset(d)` (a branch of a fork). */
-    range?: [number, number]; offset?: (d: number) => number;
     /** How much the tube's wall blocks the view out (0 clear .. 1 solid). */
     shade?: number;
     /** Sides round the tube, and where (distance ahead of the ship) the glow fades in: [hidden, full]. */
@@ -81,15 +79,13 @@ export class WarpTunnel {
     const right = new THREE.Vector3();
     const SIDES = opts.sides ?? 12;
     const STEP = 4; // distance between cross-sections
-    const [d0, d1] = opts.range ?? [0, len];
-    const n = Math.max(2, Math.ceil((d1 - d0) / STEP));
+    const n = Math.max(2, Math.ceil(len / STEP));
     const rows: THREE.Vector3[][] = [];
     const dists: number[] = [];
     for (let i = 0; i <= n; i++) {
-      const d = d0 + (i / n) * (d1 - d0);
+      const d = (i / n) * len;
       rail.frameAt(d, fr);
       right.crossVectors(fr.tan, fr.up).normalize();
-      if (opts.offset) fr.pos.addScaledVector(right, opts.offset(d));
       // Narrow neck at the launch point (matching the planet's beam), flaring to full width,
       // and closing again on approach.
       const open = Math.min(THREE.MathUtils.smoothstep(d, 0, opts.ramp), 1 - THREE.MathUtils.smoothstep(d, len - opts.ramp, len));
@@ -187,15 +183,6 @@ export class WarpTunnel {
     shade.renderOrder = -1;
 
     this.group.add(shade, skin, lines);
-  }
-
-  /** Fade the whole tube (1 as built .. 0 gone), e.g. the branch of a fork you didn't take. */
-  fade(k: number) {
-    for (const m of this.mats) {
-      m.userData.base ??= m.uniforms.uOpacity.value;
-      m.uniforms.uOpacity.value = m.userData.base * k;
-    }
-    this.group.visible = k > 0.001;
   }
 
   /** Show the whole tube, brighter (0 as flown .. 1 all of it), for the pause map. */
