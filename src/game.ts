@@ -273,7 +273,7 @@ export class Game {
   private flipT = 0;
   private flipFrom = 0;
   private hitTint = 0;
-  /** Hull hits, for the screen's jolt (main.ts): 1 for a hit, more for the one that breaks the hull. */
+  /** Hits, for the screen's jolt (main.ts): 1 for hull damage, more for the hit that breaks the hull, less when a weapon takes it. */
   onHullHit: ((power: number) => void) | null = null;
   /** Eased hull condition, 0..1, driving the ship's fade. */
   private shipCond = 1;
@@ -2621,6 +2621,7 @@ export class Game {
       this.hud.hit(`#${c.getHexString()}`, 0.45);
       this.addShake(0.6);
       this.announce(`${MOD_NAME[lost]} lost.`);
+      this.onHullHit?.(0.75); // the picture takes it too, a little softer than hull damage
       this.audio.hurt(false);
       // That was the last cover over a critical hull: say so, once the loss has been called.
       if (this.hull === 1 && !this.loadout.stack.length) {

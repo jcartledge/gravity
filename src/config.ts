@@ -77,17 +77,17 @@ export const CFG = {
     minOnArrival: 0, // topped up to this on capture (0: bombs are earned; see supplyDelay)
   },
   power: {
-    cap: 6, // total mod levels; at the cap a new pickup pushes the oldest off
+    cap: 6, // total mod levels; at the cap nothing drops weapons (the build only changes when you're hit)
     // Levels per weapon. Drops of a weapon thin out as you level it (chance × (1 - level / branchMax)),
     // and stop once it's full.
     branchMax: 3,
-    life: 14,
-    magnetRadius: 14,
+    life: 8,
+    magnetRadius: 6, // pickups only pull in once you're close: fly through the fight to get them
     magnetSpeed: 40,
     collectRadius: 2.4,
     // Carriers carry their weapon at these chances, rolled at spawn (see CARRIES); everything else drops nothing.
     drop: {
-      drone: 0.3, minelayer: 0.4, splitter: 0.3, splitter2: 0.12, splitter3: 0.05, spinner: 0.5, dasher: 0.35,
+      drone: 0.15, minelayer: 0.2, splitter: 0.15, splitter2: 0.06, splitter3: 0.025, spinner: 0.25, dasher: 0.18,
     } as Record<string, number>,
     // ...scaled by world tier: drops thin out the deeper you go.
     dropByTier: [1, 0.8, 0.65, 0.5],
