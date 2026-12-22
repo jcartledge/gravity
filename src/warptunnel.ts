@@ -10,9 +10,12 @@ import { Rail, newFrame } from './rail';
 
 const vert = /* glsl */ `
   attribute float aDist;
+  attribute vec2 aRound;
   varying float vDist;
+  varying vec2 vRound;
   void main() {
     vDist = aDist;
+    vRound = aRound;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -31,7 +34,17 @@ const frag = /* glsl */ `
   uniform vec2 uBoost;
   uniform float uReveal;
   uniform float uGain;
+  uniform vec2 uTh;
+  uniform vec3 uWin;
   varying float vDist;
+  varying vec2 vRound;
+  // 4x4 ordered dither: 0..1 thresholds, laid over the screen.
+  float bayer(vec2 p) {
+    ivec2 q = ivec2(mod(p, 4.0));
+    int i = q.x + q.y * 4;
+    int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+    return (float(m[i]) + 0.5) / 16.0;
+  }
   void main() {
     float rel = vDist - uShip;
     // Hidden just around and behind the ship, full a little way ahead, thinning into the distance.
@@ -49,9 +62,17 @@ const frag = /* glsl */ `
     // Bright close by, dimming with distance: the depth cue.
     float boost = 1.0 + uBoost.x * (1.0 - smoothstep(0.0, uBoost.y, max(rel, 0.0))) * (1.0 - uReveal);
     gl_FragColor = vec4(uColor * pulse * boost, min(1.0, uOpacity * near * far * ends * boost));
+    // A window: away from the floor (round the tube from where the ship rides, uTh), the wall thins to
+    // coverage uWin.z, so what's outside shows through, dimmed; the floor stays whole.
+    float off = acos(clamp(dot(normalize(vRound), uTh), -1.0, 1.0));
+    float cover = mix(1.0, uWin.z, smoothstep(uWin.x, uWin.x + uWin.y, off) * (1.0 - uReveal));
     #ifdef SHADE
     // The dark wall writes depth where it's solid, so wireframes outside the tube don't draw over it.
-    if (gl_FragColor.a < 0.4) discard;
+    // In the window it's dithered: a share of pixels solid, the rest open, so things outside show through
+    // at that share of their brightness while anything inside the tube draws whole in front.
+    if (gl_FragColor.a < 0.4 || bayer(gl_FragCoord.xy) >= cover) discard;
+    #else
+    gl_FragColor.a *= cover;
     #endif
   }
 `;
@@ -68,6 +89,9 @@ export class WarpTunnel {
     sides?: number; near?: [number, number];
     /** The dark wall hides what's outside the tube (depth-writing) instead of only dimming it. */
     solid?: boolean;
+    /** A window overhead: the wall thins to coverage `[2]` from `[0]` radians round from the floor, over
+     *  `[1]` more (see setFloor). Default: none. */
+    window?: [number, number, number];
     /** Brightness of the lines and the faint skin. */
     lines?: number; skin?: number;
     /** Distance ahead over which the glow fades out (depth). */
@@ -117,6 +141,9 @@ export class WarpTunnel {
           uFar: { value: new THREE.Vector2(...(shade ? [600, 900] : opts.far ?? [260, 520])) },
           uReveal: { value: 0 },
           uGain: { value: 0 },
+          uTh: { value: new THREE.Vector2(1, 0) },
+          // Only the dark wall opens up; the glow lines and skin stay whole.
+          uWin: { value: new THREE.Vector3(...(shade && opts.window ? opts.window : [0, 1, 1])) },
           uNear: { value: shade ? new THREE.Vector2(-30, -8) : new THREE.Vector2(...(opts.near ?? [-6, 14])) },
         },
         transparent: true,
@@ -145,6 +172,7 @@ export class WarpTunnel {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
+    lg.setAttribute('aRound', new THREE.Float32BufferAttribute(new Float32Array(ld.length * 2).map((_, i) => (i % 2 ? 0 : 1)), 2));
     const lines = new THREE.LineSegments(lg, make(opts.lines ?? 0.9, false, true));
     // Revealed on the pause map, only the lines show (the skin and wall would pile up into a blur).
     (lines.material as THREE.ShaderMaterial).uniforms.uGain.value = 0.5;
@@ -152,6 +180,7 @@ export class WarpTunnel {
 
     // Skin: a faint triangle tube.
     const sp: number[] = [];
+    const sr: number[] = [];
     const sd: number[] = [];
     const idx: number[] = [];
     for (let i = 0; i <= n; i++) {
@@ -159,6 +188,8 @@ export class WarpTunnel {
         const p = rows[i][s];
         sp.push(p.x, p.y, p.z);
         sd.push(dists[i]);
+        const a = (s / SIDES) * Math.PI * 2;
+        sr.push(Math.cos(a), Math.sin(a));
       }
     }
     for (let i = 0; i < n; i++) {
@@ -173,6 +204,7 @@ export class WarpTunnel {
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     sg.setAttribute('aDist', new THREE.Float32BufferAttribute(sd, 1));
+    sg.setAttribute('aRound', new THREE.Float32BufferAttribute(sr, 2));
     sg.setIndex(idx);
     const skin = new THREE.Mesh(sg, make(opts.skin ?? 0.07));
     skin.frustumCulled = false;
@@ -192,6 +224,11 @@ export class WarpTunnel {
     const shade = (this.group.children[0] as THREE.Mesh).material as THREE.ShaderMaterial;
     const solid = 'SHADE' in shade.defines && k < 0.01;
     shade.depthWrite = shade.polygonOffset = solid;
+  }
+
+  /** Where round the tube the floor is (angle th, as wallDir), for the window. */
+  setFloor(th: number) {
+    for (const m of this.mats) m.uniforms.uTh.value.set(Math.cos(th), Math.sin(th));
   }
 
   update(shipDist: number, time: number) {

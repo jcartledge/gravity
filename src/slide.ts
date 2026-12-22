@@ -160,6 +160,8 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // Lines run right round under and behind the ship (the follow camera sits a little back), blaze
   // close by and fade into the distance.
   const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], solid: true, shade: 0.9, lines: 0.32, skin: 0.02,
+    // The floor (about 140° round under the ship) stays whole; overhead, the wall opens to a dimmed window out.
+    window: [1.2, 0.6, 0.45] as [number, number, number],
     far: [40, 300] as [number, number], nearBoost: [2.2, 90] as [number, number] };
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
   const tunnels = [new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist })];

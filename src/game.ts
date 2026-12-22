@@ -2237,6 +2237,7 @@ export class Game {
     while (tr.events?.length && tr.dist >= tr.events[0].at) tr.events.shift()!.fn();
     const fr = tr.rail.frameAt(tr.dist, this.frame);
     for (const t of tr.tunnels) t.update(tr.dist, performance.now() / 1000);
+    if (tr.wall) for (const t of tr.tunnels) t.setFloor(tr.wall.th);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
     this.levelOut = 0;
