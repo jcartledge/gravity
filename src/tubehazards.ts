@@ -98,12 +98,13 @@ export class TubeHazards {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     const mesh = new THREE.Group();
-    // Drawn through the tube's dark wall, so one round a bend shows up in time to line up the gap.
-    mesh.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: BARRIER_COLOR, transparent: true, depthTest: false })));
+    // Hidden by the tube's wall like everything else in it: seen through the wall round a bend, it read as
+    // something outside the tube.
+    mesh.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: BARRIER_COLOR, transparent: true })));
     // Bright posts either side of the gap: the way through.
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.Float32BufferAttribute([...at(a0, R - 0.2), ...at(a0, R - height), ...at(a1, R - 0.2), ...at(a1, R - height)], 3));
-    mesh.add(new THREE.LineSegments(pg, new THREE.LineBasicMaterial({ color: GAP_COLOR, transparent: true, depthTest: false })));
+    mesh.add(new THREE.LineSegments(pg, new THREE.LineBasicMaterial({ color: GAP_COLOR, transparent: true })));
     // A faint fill so it reads as a wall in the way, not just lines.
     const fill = new THREE.Mesh(
       new THREE.RingGeometry(R - height, R - 0.2, 48, 1, a0, a1 - a0),
