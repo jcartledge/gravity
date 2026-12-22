@@ -4,6 +4,7 @@ import { Satellites } from './satellites';
 import { Routes } from './routes';
 import { TubeHazards } from './tubehazards';
 import { Strikes, type Strike } from './strikes';
+import { Lattice } from './lattice';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
 import { Music, type TrackName } from './music';
@@ -149,7 +150,7 @@ function autoGoal(intent: string): string {
   if (intent.startsWith('breaking shield')) return `guards → ${to}`;
   if (intent.startsWith('route') || intent.startsWith('burn')) return `gate → ${to}`;
   if (intent === 'attacking anchor') return 'anchors';
-  if (intent === 'attacking vent') return 'vents';
+  if (intent.startsWith('lattice')) return 'lattice';
   if (intent === 'bombing master key') return 'master key';
   if (intent === 'final gate') return 'final gate';
   if (intent === 'raiding depot') return 'depot';
@@ -256,6 +257,8 @@ export class Game {
   private won = 0;
   /** The fight inside Kettle, and where it's up to. */
   private fight: CoreFight | null = null;
+  /** The Core's boss, once you've landed on the core. */
+  private lattice: Lattice | null = null;
   private phase: 'off' | 'anchors' | 'flip' | 'core' | 'dying' = 'off';
   private strikes = new Strikes(this.scene);
   readonly audio = new Audio();
@@ -413,7 +416,7 @@ export class Game {
       if (e.code === 'KeyJ') this.debugFight(true);
     });
     // Test jumps: 1–6 drop you onto Kettle, Halo, Mire, the Hollow, Vane, Crown; 7 the slide, 8 the
-    // Crucible (the fight), 9 the core.
+    // Crucible (the fight), 9 the core; 0 on the core breaks the Lattice's current stage.
     addEventListener('keydown', (e) => {
       if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       const i = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Digit6'].indexOf(e.code);
@@ -421,6 +424,8 @@ export class Game {
       if (e.code === 'Digit7') this.debugJump(true);
       if (e.code === 'Digit8') this.debugFight(false);
       if (e.code === 'Digit9') this.debugFight(true);
+      // 0, on the core: break the Lattice's current stage.
+      if (e.code === 'Digit0' && this.phase === 'core') this.lattice?.skipStage();
     });
     // On a phone: triple-tap the planet name (top left) to jump to the fight inside Kettle; again, for its
     // second phase. Or load the page with #kettle / #core.
@@ -435,7 +440,7 @@ export class Game {
       if (this.phase === 'off') this.debugFight(false);
       else if (this.phase === 'anchors') {
         for (const a of this.fight!.anchors) if (a.alive) this.structs.kill(this.fight!.chamber, a);
-      }
+      } else if (this.phase === 'core') this.lattice?.skipStage();
     }, { capture: true, passive: true });
     if (location.hash === '#kettle') this.debugFight(false);
     if (location.hash === '#core') this.debugFight(true);
@@ -471,7 +476,15 @@ export class Game {
       get bombs() { return g.bombs; },
       get mods() { return g.loadout.stack.length; },
       get bombImpact() { return g.bombSys.impact; },
-      get hazards() { return g.strikes.list.filter((x) => x.body === g.current); },
+      get hazards() {
+        const own = g.strikes.list.filter((x) => x.body === g.current);
+        return g.lattice && g.mode === 'surface' ? [...own, ...g.lattice.hazards({ u: g.u })] : own;
+      },
+      get boss() {
+        const L = g.lattice;
+        if (!L || g.mode !== 'surface' || L.stage >= 3) return null;
+        return { u: L.u, target: L.openTarget(g.pos), gap: L.gapPoint({ u: g.u }) };
+      },
       get launch() { return g.launchState(); },
       get transit() {
         const tr = g.transit;
@@ -658,7 +671,8 @@ export class Game {
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
     for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k.kind, k.amount);
-    this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list);
+    this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list,
+      this.lattice && this.current === this.fight?.core && this.lattice.stage < 3 ? this.lattice.u : null);
     this.particles.update(dt);
     this.blasts.eye.copy(this.camera.position);
     this.blasts.update(dt);
@@ -847,7 +861,7 @@ export class Game {
 
   /**
    * Horizon pointers to goal-level targets on this world: keys, open gates, holes, Crown's master
-   * key and final gate, Kettle's anchors and vents, a hollow's powerup carriers, bombs and the way out, a bomb supply.
+   * key and final gate, Kettle's anchors and the Lattice, a hollow's powerup carriers, bombs and the way out, a bomb supply.
    * No enemies, depots or repairs. A hidden hatch only gets a small one once you're near it.
    */
   private updatePointers() {
@@ -866,8 +880,8 @@ export class Game {
     const gates = b.links.filter((l) => l.open).map((l) => ({ l, u: windowAxis(b, l.to, new THREE.Vector3()) }));
 
     if (F && (b === F.chamber || b === F.core)) {
-      const live = (b === F.chamber ? F.anchors : F.vents).filter((s) => s.alive);
-      for (const s of live) marks.push({ u: s.u, color: s.base, label: s.kind });
+      if (b === F.chamber) for (const s of F.anchors) if (s.alive) marks.push({ u: s.u, color: s.base, label: s.kind });
+      if (b === F.core && this.lattice && this.lattice.stage < 3) marks.push({ u: this.lattice.u, color: '#f0e6ff', label: 'lattice' });
     } else if (b.inverted) {
       for (const w of carriers) marks.push({ u: w.u, color: new THREE.Color(PICKUP_INFO[w.shown!].color), label: w.shown! });
       for (const p of this.pickups.list) if (p.kind === 'bomb' && p.body === b) marks.push({ u: p.u, color: '#ffe066', label: 'bombs', minor: true });
@@ -1378,24 +1392,25 @@ export class Game {
     }
     if (this.phase === 'dying') return;
 
-    // Strikes: called down where you're heading. More often as the anchors fall (the core's getting desperate).
+    // On the core, the Lattice runs the fight (its lance comes down as a strike).
+    // In the Crucible, strikes are called down where you're heading, more often as the anchors fall.
     const b = this.current;
     const ok = this.mode === 'surface' && this.gameOver <= 0 && this.ghost <= 0 && (b === F.chamber || b === F.core) && this.phase !== 'flip';
     this.strikeCd -= dt;
-    if (ok && this.strikeCd <= 0) {
-      const onCore = this.phase === 'core';
-      this.strikeCd = onCore ? 3.2 + Math.random() : 2.6 + live * 0.5 + Math.random();
+    if (this.lattice && this.phase === 'core') this.lattice.update(dt, { u: this.u, f: this.f, alt: this.alt, pos: this.pos, live: ok && this.current === F.core });
+    if (ok && this.phase === 'anchors' && this.strikeCd <= 0) {
+      this.strikeCd = 2.6 + live * 0.5 + Math.random();
       const T = 1.5;
       const ahead = (s: number) => {
         const u = this.u.clone(), f = this.f.clone();
         moveAlong(u, f, s, b.orbit(0));
         return u;
       };
-      // From the core (phase 1), or from the chamber wall overhead (phase 2).
-      const src = (u: THREE.Vector3) => (onCore ? F.chamber.worldPos(u, 0, new THREE.Vector3()) : F.core.center.clone().addScaledVector(u, F.core.radius * F.small));
+      // From the core at the centre.
+      const src = (u: THREE.Vector3) => F.core.center.clone().addScaledVector(u, F.core.radius * F.small);
       const lead = this.speed * T * 0.9;
-      // One at first; a line of them down your path once it's down to its last anchors, and on the core.
-      const ks = onCore ? [0.4, 1, 1.6] : live <= 2 ? [0.6, 1, 1.4] : [1];
+      // One at first; a line of them down your path once it's down to its last anchors.
+      const ks = live <= 2 ? [0.6, 1, 1.4] : [1];
       for (const k of ks) {
         const u = ahead(lead * k);
         this.strikes.add(b, u, src(u), T + (k - 1) * 0.4, 5.5, hot);
@@ -1523,28 +1538,62 @@ export class Game {
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
     this.addShake(0.5);
     this.headline('Core', F.core.color);
-    this.radio.say('Core. Hit the vents.');
+    this.radio.say('Core. Break the lattice.');
+    // The Lattice, hanging over the core a way ahead of you.
+    const at = this.u.clone(), f = this.f.clone();
+    moveAlong(at, f, 80, core.radius);
+    this.lattice?.dispose();
+    this.lattice = new Lattice(this.scene, core, this.particles, this.latticeHost, at);
   }
 
-  private ventDown(s: Structure) {
-    const F = this.fight!;
-    const b = F.core;
-    const g = b.worldPos(s.u, 0.2, new THREE.Vector3());
-    const up = b.upAt(s.u, new THREE.Vector3());
+  /** What the Lattice can ask of the game. */
+  private latticeHost = {
+    hurt: () => { if (this.invuln <= 0 && this.gameOver <= 0 && this.ghost <= 0) this.hurt(); },
+    shout: (text: string) => this.shout(text),
+    strike: (u: THREE.Vector3, src: THREE.Vector3, T: number, r: number) => {
+      this.strikes.add(this.fight!.core, u, src, T, r, 0xff3d5a);
+    },
+    clearStrikes: () => this.strikes.clear(),
+    broke: (at: THREE.Vector3, pts: number, big: boolean) => {
+      const c = new THREE.Color(0xff3d5a);
+      this.blasts.flash(at, 0xffffff, big ? 40 : 16, 0.4);
+      this.blasts.shell(at, c, big ? 30 : 10, 0.6);
+      this.particles.burst(at, c, big ? 300 : 120, big ? 36 : 22, 1);
+      this.audio.bigBoom(this.at(at, 1.5), [146.8, 174.6, 220, 261.6]);
+      this.addShake(big ? 0.8 : 0.4);
+      this.bloomBoost = Math.max(this.bloomBoost, big ? 0.7 : 0.35);
+      this.slowmo = Math.max(this.slowmo, big ? 0.6 : 0.25);
+      this.score += pts;
+      this.hud.callout(`+${pts}`, at);
+    },
+    charge: (T: number, at: THREE.Vector3) => this.audio.strikeCharge(T, this.at(at)),
+    slam: (at: THREE.Vector3) => {
+      const core = this.fight!.core;
+      const n = core.upAt(tmp.copy(at).sub(core.center).normalize(), tmp2);
+      this.blasts.ring(at, n, 0xf0e6ff, 40, 0.9);
+      this.blasts.ring(at, n, 0xffffff, 18, 0.5);
+      this.blasts.flash(at, 0xf0e6ff, 30, 0.4);
+      this.audio.strikeLand(this.at(at, 1.6));
+      this.addShake(Math.max(0.2, 0.8 - this.pos.distanceTo(at) / 150));
+      this.addRumble(0.8);
+    },
+    fire: (u: THREE.Vector3, dir: THREE.Vector3, alt: number, speed: number) => this.field.fireFrom(-9000, u, dir, alt, { speed }),
+    stageDown: (next: number, at: THREE.Vector3) => {
+      this.blasts.flash(at, 0xffffff, 60, 0.8);
+      this.blasts.shell(at, 0xf0e6ff, 40, 1.2);
+      this.hud.flash('#ffffff', 0.25, 0.6);
+      this.addRumble(1.2);
+      this.slowmo = Math.max(this.slowmo, 0.8);
+      this.shout(next === 1 ? 'ARMS DOWN · THE SHELL WAKES' : 'SHELL BROKEN · THE CORE IS BARE', 2.6);
+      this.radio.say(next === 1 ? 'Arms down. Break the shell.' : 'Shell down. Hit the core.');
+    },
+    dead: (at: THREE.Vector3) => this.latticeDead(at),
+  };
+
+  /** The Lattice's core breaks: it comes apart over you, the core with it, then the stage is clear. */
+  private latticeDead(at: THREE.Vector3) {
+    const b = this.fight!.core;
     const c = b.color;
-    this.blasts.pillar(g, up, c, 60, 4, 1.4);
-    this.blasts.pillar(g, up, 0xffffff, 60, 1.5, 0.8);
-    for (let i = 0; i < 3; i++) this.blasts.ring(g, up, i === 1 ? 0xffffff : c, 12 + i * 8, 1 + i * 0.25, i * 0.12);
-    this.particles.burst(g, c, 250, 30, 1.3);
-    this.addRumble(1);
-    this.slowmo = Math.max(this.slowmo, 0.5);
-    this.bloomBoost = Math.max(this.bloomBoost, 0.5);
-    const left = F.vents.filter((v) => v.alive).length;
-    if (left > 0) {
-      this.shout(`VENT ${F.vents.length - left}/${F.vents.length}`);
-      return;
-    }
-    // The last vent: the core comes apart under you, then the stage is clear.
     this.phase = 'dying';
     this.strikes.clear();
     // (Called from inside the shot loop: clear the field once it's finished.)
@@ -1553,9 +1602,11 @@ export class Game {
       this.clearBullets();
     } });
     this.invuln = 99;
-    this.slowmo = 0.6;
+    this.slowmo = 0.9;
+    this.hud.flash('#ffffff', 0.4, 0.9);
+    for (let i = 0; i < 3; i++) this.blasts.shell(at, i === 1 ? 0xffffff : 0xff3d5a, 20 + i * 18, 1 + i * 0.4, i * 0.15);
     for (let i = 0; i < 14; i++) {
-      this.beats.push({ t: 0.3 + i * 0.18, fn: () => {
+      this.beats.push({ t: 0.5 + i * 0.18, fn: () => {
         const u = this.u.clone().add(randomUnit(new THREE.Vector3()).multiplyScalar(0.9)).normalize();
         const p = b.worldPos(u, 0.2, new THREE.Vector3());
         const n = b.upAt(u, new THREE.Vector3());
@@ -1567,7 +1618,7 @@ export class Game {
         this.addRumble(0.5);
       } });
     }
-    this.beats.push({ t: 3.2, fn: () => this.win() });
+    this.beats.push({ t: 3.4, fn: () => this.win() });
   }
 
   private nearestGate() {
@@ -1650,6 +1701,7 @@ export class Game {
     this.audio.bombBoom(this.at(at));
     this.structs.blast(this.current, at, R);
     this.field.blast(at, R * 1.4);
+    if (this.lattice && this.current === this.fight?.core) this.lattice.splash(at, R, 12);
   }
 
   private addRumble(amount: number) {
@@ -1736,13 +1788,13 @@ export class Game {
 
   private onStructureDestroyed(s: Structure, at: THREE.Vector3) {
     this.structureBlast(s, at);
-    const big = s.kind === 'key' || s.kind === 'master' || s.kind === 'anchor' || s.kind === 'vent';
+    const big = s.kind === 'key' || s.kind === 'master' || s.kind === 'anchor';
     if (big) this.audio.bigBoom(this.at(at, 1.5), s.kind === 'key' ? [220, 261.6, 329.6, 392] : [146.8, 174.6, 220, 261.6]);
     else if (s.kind !== 'pylon') this.audio.kill(s.kind === 'flak' || s.kind === 'cache' ? 0.6 : 0.45, 0, this.at(at));
     if (s.kind === 'turret' || s.kind === 'flak') this.field.cancelBullets(-s.id, at);
     if (s.kind === 'pylon') return;
     this.drop(s.kind, at);
-    const pts = { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, beacon: 0, master: 5000, anchor: 2000, vent: 2500 }[s.kind] ?? 0;
+    const pts = { turret: 150, depot: 100, key: 1000, flak: 250, hatch: 500, cache: 300, beacon: 0, master: 5000, anchor: 2000 }[s.kind] ?? 0;
     this.score += pts;
     if (pts) this.hud.callout(`+${pts}`, at, { small: pts < 1000 });
     if (s.kind === 'depot') {
@@ -1764,7 +1816,6 @@ export class Game {
     }
     if (s.kind === 'master' && this.current.ring) this.clearRing(this.current.ring);
     if (s.kind === 'anchor') this.anchorDown(s);
-    if (s.kind === 'vent') this.ventDown(s);
     if (s.kind === 'key' && s.link) {
       s.link.open = true;
       this.buildBeacon();
@@ -2501,6 +2552,9 @@ export class Game {
         } else if (this.structs.bulletHit(b.body, p)) {
           this.splash(b.body, p, b.blast);
           hit = true;
+        } else if (this.lattice && b.body === this.fight?.core && this.lattice.bulletHit(p)) {
+          this.splash(b.body, p, b.blast);
+          hit = true;
         }
       } else if (this.transit) {
         const pts = this.transit.haz?.hitTest(p) ?? 0;
@@ -2709,6 +2763,8 @@ export class Game {
     this.beats = [];
     this.phase = 'off';
     this.strikes.clear();
+    this.lattice?.dispose();
+    this.lattice = null;
     this.clearTrail();
     this.shouts.clear();
     if (this.transit) {
@@ -2988,6 +3044,7 @@ export class Game {
     if (body) {
       this.field.splash(p, r, skip);
       this.structs.splash(body, p, r);
+      if (this.lattice && body === this.fight?.core) this.lattice.splash(p, r, 1);
     } else if (this.transit) {
       const pts = this.transit.haz?.splash(p, r) ?? 0;
       if (pts) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); }
@@ -3144,6 +3201,9 @@ export class Game {
       b.group.position.copy(b.center);
     }
     const look = tmp2.copy(this.pos).addScaledVector(this.fwd, lerp(lookAhead, Tp.lookAhead, tb)).addScaledVector(this.camUp, -lookDown * (1 - tb));
+    // On the core, the view lifts a little toward the Lattice while it's ahead of you, so it stays in frame.
+    this.bossLift += (this.bossAhead() - this.bossLift) * damp(2, dt);
+    look.addScaledVector(this.camUp, this.bossLift * Game.BOSS_LIFT * (1 - tb));
     // Looking down, the screen's up is the way you're heading.
     if (tb > 0.001) this.camera.up.lerp(this.fwd, tb).normalize();
     this.tubeLean(look);
@@ -3153,11 +3213,23 @@ export class Game {
     this.camera.lookAt(look);
 
     this.fovKick *= Math.exp(-3 * dt);
-    const fov = portraitFov(lerp(this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9, Tp.fov, tb) + this.fovKick, this.camera.aspect);
+    const fov = portraitFov(lerp(this.mode === 'transit' ? C.transitFov : C.fov + this.charge * 9 + this.bossLift * 6, Tp.fov, tb) + this.fovKick, this.camera.aspect);
     if (this.fovBase < 0) this.fovBase = this.camera.fov;
     this.fovBase += (fov - this.fovBase) * damp(3, dt);
     this.camera.fov = lerp(this.fovBase, Game.SYS_FOV, sw);
     this.camera.updateProjectionMatrix();
+  }
+
+  private bossLift = 0;
+  private static readonly BOSS_LIFT = 2.2;
+  /** 0..1: how much the Lattice is in front of you and close enough to frame. */
+  private bossAhead() {
+    const L = this.lattice;
+    if (!L || L.stage >= 3 || this.mode !== 'surface' || this.current !== this.fight?.core) return 0;
+    const d = tmp3.copy(L.pos).sub(this.pos);
+    const dist = d.length();
+    const ahead = d.dot(this.fwd) / (dist || 1);
+    return THREE.MathUtils.smoothstep(ahead, 0.2, 0.7) * (1 - THREE.MathUtils.smoothstep(dist, 90, 150));
   }
 
   /**

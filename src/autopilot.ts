@@ -30,6 +30,8 @@ export interface DemoView {
   /** Powerup levels carried (out of CFG.power.cap). */
   mods: number;
   bombImpact: V3;
+  /** On the core: the Lattice's ground point, its open weak point (if any) and, in a quake, the gap to fly for. */
+  boss: null | { u: V3; target: { u: V3; alt: number } | null; gap: V3 | null };
   /** Strikes coming down: ground spots (surface directions) and their radius. */
   hazards: readonly { u: V3; r: number }[];
   launch: { state: 'none' | 'locked' | 'ready'; link: Link | null };
@@ -206,9 +208,25 @@ export class Autopilot implements Controls {
     const ringTarget = b.ring?.armed && b.ring.master.alive && !b.ring.master.shield ? b.ring.master : null;
     // In a hollow: whatever's carrying its powerups (nearest first).
     const prize = b.inverted ? this.nearest(v, v.enemies.filter((e) => e.carry), Infinity) : null;
-    // Inside Kettle: the anchors on the chamber wall, then the vents on the core.
-    const fort = this.nearestOf(v, 'anchor') ?? this.nearestOf(v, 'vent');
-    if (fort) {
+    // Inside Kettle: the anchors on the chamber wall, then the Lattice on the core.
+    const fort = this.nearestOf(v, 'anchor');
+    const boss = v.boss;
+    if (boss?.gap) {
+      // A shock ring's rolling out: get into its gap.
+      steer = this.steerToward(v, this.dirTo(v, boss.gap));
+      this.intent = 'lattice · gap';
+    } else if (boss?.target) {
+      // A weak point's open and down in the band: a run at it, at its height.
+      steer = this.attack(v, boss.target.u);
+      target = boss.target.u;
+      this.altTarget = THREE.MathUtils.clamp(boss.target.alt, b.altMin + 0.6, b.altMax - 0.5);
+      this.intent = 'lattice';
+    } else if (boss) {
+      // Nothing open: keep it in front, a way off, ready for the next wind-up.
+      const d = v.u.angleTo(boss.u) * b.radius;
+      steer = d > 70 ? this.steerToward(v, this.dirTo(v, boss.u)) : 0;
+      this.intent = 'lattice · waiting';
+    } else if (fort) {
       // Low, so auto-fire hits it, and a bomb whenever the drop would land on it.
       steer = this.attack(v, fort.u);
       target = fort.u;

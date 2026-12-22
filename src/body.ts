@@ -44,13 +44,12 @@ export interface SocketRing {
 /**
  * The last fight, inside Kettle. Phase 1 on the chamber wall (`chamber`, inverted): break the anchors
  * tethering the shielded core at the centre. Then the core swells to fill the chamber, you turn over onto it,
- * and phase 2 is on the core itself (`core`): break its vents.
+ * and phase 2 is on the core itself (`core`): the Lattice (lattice.ts), raised once you land.
  */
 export interface CoreFight {
   chamber: Body;
   core: Body;
   anchors: Structure[];
-  vents: Structure[];
   /** The core's size during phase 1, as a fraction of its full radius. */
   small: number;
   /** Shield round the small core, and its glow (both in the chamber's frame, at the centre). */

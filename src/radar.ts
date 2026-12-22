@@ -85,6 +85,9 @@ class Blips {
   }
 }
 
+/** The Core's boss. */
+const LATTICE = new THREE.Color(0xf0e6ff);
+
 export class Radar {
   private scene = new THREE.Scene();
   private camera = new THREE.OrthographicCamera(-1.5, 1.5, 1.5, -1.5, 0.1, 20);
@@ -165,7 +168,7 @@ export class Radar {
     return d > -0.15 ? 1 : 0.28;
   }
 
-  update(dt: number, player: { u: THREE.Vector3; f: THREE.Vector3; alt: number } | null, enemies: RadarBlip[], items: (RadarBlip & { kind: PickupKind })[] = []) {
+  update(dt: number, player: { u: THREE.Vector3; f: THREE.Vector3; alt: number } | null, enemies: RadarBlip[], items: (RadarBlip & { kind: PickupKind })[] = [], boss: THREE.Vector3 | null = null) {
     const body = this.body;
     if (!body) return;
     // Altitude stalks point up: inward on a hollow.
@@ -196,9 +199,10 @@ export class Radar {
       else if (s.kind === 'depot') this.small.add(s.u, 0.02, COL.depot, d, false);
       else if (s.kind === 'cache') this.small.add(s.u, 0.02, s.base, d, false);
       else if (s.kind === 'beacon') this.small.add(s.u, 0.03, s.base, d, false);
-      else if (s.kind === 'anchor' || s.kind === 'vent') this.big.add(s.u, 0.32, s.base, d);
+      else if (s.kind === 'anchor') this.big.add(s.u, 0.32, s.base, d);
       else this.tiny.add(s.u, 0.01, COL.pylon, d, false);
     }
+    if (boss) this.big.add(boss, 0.5, LATTICE, this.dim(boss));
     for (const e of enemies) this.units.add(e.u, e.alt * altK, COL.enemy, this.dim(e.u));
     for (const p of items) this.units.add(p.u, p.alt * altK, PICKUP_COL[p.kind], this.dim(p.u));
     if (player) this.me.add(player.u, player.alt * altK, COL.player, 1);

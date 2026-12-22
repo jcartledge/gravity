@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Body, type CoreFight } from './body';
-import { addAnchor, addBeacon, addFort, addMaster, addMasterFort, addVent, populate, windowAxis } from './structures';
+import { addAnchor, addBeacon, addFort, addMaster, addMasterFort, populate, windowAxis } from './structures';
 import { tangentToward } from './sphere';
 
 // The v0 system: five bodies and directed routes between them. Each route has its own warp key
@@ -147,12 +147,8 @@ function buildFight(kettle: Body, bodies: Body[]): CoreFight {
     addFort(chamber, u, 3, 2, i * 1.7);
     return addAnchor(chamber, u, hot);
   });
-  const ventDirs = spread(6, 2.1);
+  // The core's own fight is the Lattice (lattice.ts), raised when you land on it.
   populate(core, [], core.features);
-  const vents = ventDirs.map((u, i) => {
-    addFort(core, u, 3, 1, i * 2.3);
-    return addVent(core, u, hot);
-  });
 
   const small = 10 / core.radius;
   core.group.scale.setScalar(small);
@@ -165,5 +161,5 @@ function buildFight(kettle: Body, bodies: Body[]): CoreFight {
   glow.scale.setScalar(60);
   chamber.group.add(glow);
   bodies.push(chamber, core);
-  return { chamber, core, anchors, vents, small, shield, glow };
+  return { chamber, core, anchors, small, shield, glow };
 }
