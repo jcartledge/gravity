@@ -181,6 +181,13 @@ export class Loadout {
     return this.stack.pop();
   }
 
+  /** Lose every level of the most recently gained weapon. */
+  stripWeapon(): Mod | undefined {
+    const m = this.stack[this.stack.length - 1];
+    if (m) this.stack = this.stack.filter((s) => s !== m);
+    return m;
+  }
+
   clear() { this.stack = []; }
 }
 

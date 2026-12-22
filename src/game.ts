@@ -23,6 +23,7 @@ import { toggleFullscreen } from './fullscreen';
 import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
 import { deckFor, type Wing } from './waves';
+import { TUNE } from './tuning';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
@@ -345,7 +346,7 @@ export class Game {
       },
       fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 1)),
       struck: (at) => this.audio.tick(this.at(at)),
-      wave: (ev, n, at, color) => this.onWave(ev, n, at, color),
+      wave: (ev, n, at, color, fast) => this.onWave(ev, n, at, color, fast),
     }, this.camera);
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
     this.audio.place = (src, k) => this.placeOf(src, k);
@@ -2537,7 +2538,7 @@ export class Game {
       let hit = false;
       const p = b.mesh.position;
       if (b.kind === 'surface') {
-        const id = this.field.hitTest(p, b.hits);
+        const id = this.field.hitTest(p, b.hits, b.pierce > 0);
         if (id) {
           this.splash(b.body, p, b.blast, id);
           if (b.pierce > 0) { b.pierce--; b.hits.add(id); } else hit = true;
@@ -2610,7 +2611,7 @@ export class Game {
     if (this.gameOver > 0) return;
     this.field.waves.hurt();
     this.invuln = CFG.ship.invuln;
-    const lost = this.loadout.strip();
+    const lost = TUNE.weaponLoss ? this.loadout.stripWeapon() : this.loadout.strip();
     if (lost) {
       // Shielded by a powerup: a flash in that mod's colour, lighter than a hull hit.
       const c = new THREE.Color(PICKUP_INFO[lost].color);
@@ -2816,20 +2817,22 @@ export class Game {
     for (const n of news.slice(0, 2)) this.radio.say(`${n.wing.call} sighted on ${n.body.name}.`);
   }
 
-  private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) {
+  private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number, fast: boolean) {
     if (this.mode !== 'surface') return;
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
     if (ev !== 'clear') return;
     const bonus = 500 * n;
     this.score += bonus;
     const css = `#${new THREE.Color(color).getHexString()}`;
-    this.hud.callout(`+${bonus}`, at, { color: css });
+    this.hud.callout(fast ? `FAST +${bonus}` : `+${bonus}`, at, { color: css });
     this.hud.flash(css, 0.25, 0.8);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     const b = this.current;
     b.locate(at, tmp);
     this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, color, 30, 0.9);
     // A clear pays out: a weapon you're short of, or a patch-up if you're hurt (or have them all full).
+    // With fast-clears-pay on, only a quick clear does.
+    if (TUNE.fastDrops && !fast) return;
     const hurt = this.hull < CFG.ship.hull;
     const mod = this.loadout.pick();
     const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : mod;

@@ -323,7 +323,7 @@ export class Waves {
       this.rank += THREE.MathUtils.lerp(RANK.up[0], RANK.up[1], k);
       this.state = 'idle';
       this.timer = THREE.MathUtils.lerp(RANK.gapMin, Math.max(RANK.gapMin, this.def!.every), k);
-      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color);
+      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color, this.t <= RANK.fast);
       return;
     }
     const wing = this.wing;

@@ -6,6 +6,7 @@ import { disposeWire, sharedGeo, wire } from './meshes';
 import { CARRIES, type Mod, PICKUP_INFO, type PickupKind, pickupToken, poseToken, tokenAxis } from './powerups';
 import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward } from './sphere';
 import { Waves, type WaveDef } from './waves';
+import { TUNE } from './tuning';
 
 // Enemies live on a body's surface, like the player: unit up `u`, tangent heading `f`, altitude.
 //
@@ -40,7 +41,7 @@ export interface EnemyEvents {
   /** A shot of yours landed without killing. */
   struck?(at: THREE.Vector3): void;
   /** A wave is about to arrive (warn), has arrived (start) or has been wiped out (clear). */
-  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number): void;
+  wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number, fast: boolean): void;
 }
 
 export interface Enemy {
@@ -87,6 +88,8 @@ export interface FireOpts {
   life?: number;
   /** Skip the firing-slot queue (waves). */
   free?: boolean;
+  /** Hardened: only a pierce shot knocks it out. */
+  hard?: boolean;
 }
 
 interface Kind {
@@ -352,15 +355,30 @@ interface EBullet {
   fuse: number;
   prox: number;
   burst: { n: number; speed: number; curve?: number } | null;
+  /** Hardened: only a pierce shot knocks it out. */
+  hard: boolean;
 }
 
 const ORB_COLOR = new THREE.Color(0xffb030);
 const BULLET_COLOR = new THREE.Color(0xff8ad8);
+const HARD_COLOR = new THREE.Color(0xff2a1a);
+
+/**
+ * Hardened fire: the share of shooters on a world of each tier that fire it. It's decided per shooter
+ * (each enemy, turret or flak always fires one kind), so you can tell at a glance which streams your guns can clear.
+ */
+const HARD_SHARE = [0, 0.15, 0.35, 0.6];
+function firesHard(owner: number, tier: number) {
+  const h = (Math.imul(owner, 2654435761) >>> 0) / 4294967296;
+  return h < (HARD_SHARE[Math.min(tier, HARD_SHARE.length - 1)] ?? 0);
+}
 const CANCEL_COLOR = new THREE.Color(0xffff66);
 
 class EnemyBullets {
   readonly mesh: THREE.InstancedMesh;
   readonly orbMesh: THREE.InstancedMesh;
+  /** Hardened bullets: bigger, red, solid. */
+  readonly hardMesh: THREE.InstancedMesh;
   list: EBullet[] = [];
   private nextOrb = 1;
   private pending: EBullet[] = [];
@@ -384,11 +402,18 @@ class EnemyBullets {
     );
     this.orbMesh.count = 0;
     this.orbMesh.frustumCulled = false;
+    this.hardMesh = new THREE.InstancedMesh(
+      new THREE.OctahedronGeometry(0.62, 0),
+      new THREE.MeshBasicMaterial({ color: HARD_COLOR }),
+      max,
+    );
+    this.hardMesh.count = 0;
+    this.hardMesh.frustumCulled = false;
   }
 
   spawn(owner: number, u: THREE.Vector3, f: THREE.Vector3, alt: number, altTarget: number, o: FireOpts) {
     if (this.list.length >= this.max) return;
-    const b = this.pool.pop() ?? { owner: 0, u: new THREE.Vector3(), f: new THREE.Vector3(), alt: 0, altTarget: 0, speed: 0, accel: 0, curve: 0, life: 0, pos: new THREE.Vector3(), orb: 0, fuse: 0, prox: 0, burst: null };
+    const b = this.pool.pop() ?? { owner: 0, u: new THREE.Vector3(), f: new THREE.Vector3(), alt: 0, altTarget: 0, speed: 0, accel: 0, curve: 0, life: 0, pos: new THREE.Vector3(), orb: 0, fuse: 0, prox: 0, burst: null, hard: false };
     b.owner = owner;
     b.u.copy(u);
     b.f.copy(f);
@@ -402,6 +427,7 @@ class EnemyBullets {
     b.orb = b.burst ? this.nextOrb++ : 0;
     b.fuse = o.fuse ?? 0;
     b.prox = o.prox ?? 0;
+    b.hard = !!o.hard && !b.burst;
     if (b.burst) b.life = b.fuse;
     this.list.push(b);
   }
@@ -457,6 +483,7 @@ class EnemyBullets {
 
     let n = 0;
     let m = 0;
+    let h = 0;
     for (let i = 0; i < this.list.length; i++) {
       const b = this.list[i];
       this.dummy.position.copy(b.pos);
@@ -473,8 +500,11 @@ class EnemyBullets {
       const fade = Math.min(1, b.life * 2); // shrink out at end of life
       this.dummy.scale.setScalar(fade);
       this.dummy.updateMatrix();
-      this.mesh.setMatrixAt(n++, this.dummy.matrix);
+      if (b.hard) this.hardMesh.setMatrixAt(h++, this.dummy.matrix);
+      else this.mesh.setMatrixAt(n++, this.dummy.matrix);
     }
+    this.hardMesh.count = h;
+    this.hardMesh.instanceMatrix.needsUpdate = true;
     this.mesh.count = n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.orbMesh.count = m;
@@ -508,13 +538,13 @@ export class EnemyField {
   private nextCancel = 1;
 
   constructor(private scene: THREE.Scene, private particles: Particles, private events: EnemyEvents, private camera: THREE.Camera) {
-    scene.add(this.bullets.mesh, this.bullets.orbMesh);
+    scene.add(this.bullets.mesh, this.bullets.orbMesh, this.bullets.hardMesh);
   }
 
   get count() { return this.enemies.length; }
   get world() { return this.body; }
   get view() { return this.player; }
-  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number) { this.events.wave?.(event, n, at, color); }
+  notifyWave(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number, fast = false) { this.events.wave?.(event, n, at, color, fast); }
 
   /** Roster load: swarmers and fragments count for less than a full enemy. */
   private load() {
@@ -659,8 +689,8 @@ export class EnemyField {
     if (this.roster && this.load() < this.roster.count && Math.random() < dt * E.respawnRate) this.spawnOne();
   }
 
-  /** Player bullet test. Returns the id of the enemy hit (0 for none), skipping `ignore`. */
-  hitTest(pos: THREE.Vector3, ignore?: Set<unknown>) {
+  /** Player bullet test. Returns the id of the enemy hit (0 for none), skipping `ignore`. `pierce`: the shot can knock out hardened bullets. */
+  hitTest(pos: THREE.Vector3, ignore?: Set<unknown>, pierce = false) {
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.age > 0.3 && !ignore?.has(e.id) && pos.distanceTo(e.pos) < e.kind.radius) {
@@ -673,7 +703,8 @@ export class EnemyField {
     const list = this.bullets.list;
     for (let j = list.length - 1; j >= 0; j--) {
       const b = list[j];
-      if (!b.orb && pos.distanceTo(b.pos) < CFG.enemies.shotCancelRadius) {
+      const r = TUNE.tightCancel ? CFG.enemies.shotCancelTight : CFG.enemies.shotCancelRadius;
+      if (!b.orb && (!b.hard || pierce) && pos.distanceTo(b.pos) < r) {
         this.particles.burst(b.pos, CANCEL_COLOR, 6, 5, 0.3);
         this.events.score(10, b.pos);
         this.bullets.removeAt(j);
@@ -778,15 +809,21 @@ export class EnemyField {
     // Mines (dropped, not fired) don't need a slot.
     // Waves are the set-piece: they don't queue for a firing slot.
     if (o.speed > 0 && !o.free && !this.mayFire(e.id)) return;
-    this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, o);
+    this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, this.harden(e.id, o));
     this.events.fired?.(e.pos, !!o.burst);
   }
 
   /** Fire on behalf of something that isn't an enemy (ground turrets). Owner ids < 0 by convention. */
   fireFrom(owner: number, u: THREE.Vector3, dir: THREE.Vector3, alt: number, o: FireOpts) {
     if (!this.mayFire(owner)) return;
-    this.bullets.spawn(owner, u, dir, alt, this.player.alt, o);
+    this.bullets.spawn(owner, u, dir, alt, this.player.alt, this.harden(owner, o));
     if (this.body) this.events.fired?.(this.body.worldPos(u, alt, v1), !!o.burst);
+  }
+
+  /** Moving shots from a shooter that fires hardened bullets come out hardened (mines and orbs never do). */
+  private harden(owner: number, o: FireOpts): FireOpts {
+    if (!TUNE.hardBullets || o.speed <= 0 || o.burst || !this.body || !firesHard(owner, this.body.tier)) return o;
+    return { ...o, hard: true };
   }
 
   /** Bullet cancel: an owner's bullets in flight turn into points. */

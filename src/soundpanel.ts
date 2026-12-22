@@ -1,5 +1,6 @@
 import type { Audio } from './audio';
 import { canFullscreen, toggleFullscreen } from './fullscreen';
+import { saveTuning, TUNE, TUNE_LABELS, type Tuning } from './tuning';
 
 /**
  * The button row, top left: camera, sound (with its panel: effects and music, each with an on/off and a
@@ -16,6 +17,8 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
     <div class="pane">
       <div class="row" data-k="sfx"><span class="tog">FX</span><input type="range" min="0" max="1" step="0.05"></div>
       <div class="row" data-k="music"><span class="tog">MUSIC</span><input type="range" min="0" max="1" step="0.05"></div>
+      <div class="sub">TUNING</div>
+      ${Object.entries(TUNE_LABELS).map(([k, label]) => `<div class="row" data-t="${k}"><span class="tog wide">${label.toUpperCase()}</span></div>`).join('')}
     </div>`;
   document.body.appendChild(el);
   const s = audio.settings;
@@ -50,7 +53,8 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
   if (canFullscreen()) fs.addEventListener('pointerup', () => toggleFullscreen());
   else fs.remove();
   const sync = () => {
-    for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
+    for (const row of el.querySelectorAll<HTMLDivElement>('.row[data-t]')) row.classList.toggle('off', !TUNE[row.dataset.t as keyof Tuning]);
+    for (const row of el.querySelectorAll<HTMLDivElement>('.row[data-k]')) {
       const k = row.dataset.k as 'sfx' | 'music';
       row.classList.toggle('off', !s[`${k}On`]);
       row.querySelector('input')!.value = String(s[`${k}Vol`]);
@@ -58,7 +62,16 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
     btn.classList.toggle('off', s.muted || (!s.sfxOn && !s.musicOn));
   };
   btn.addEventListener('click', () => el.classList.toggle('open'));
-  for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
+  // Difficulty toggles (tuning.ts): on or off, saved, applied straight away.
+  for (const row of el.querySelectorAll<HTMLDivElement>('.row[data-t]')) {
+    const k = row.dataset.t as keyof Tuning;
+    row.querySelector('.tog')!.addEventListener('click', () => {
+      TUNE[k] = !TUNE[k];
+      saveTuning();
+      sync();
+    });
+  }
+  for (const row of el.querySelectorAll<HTMLDivElement>('.row[data-k]')) {
     const k = row.dataset.k as 'sfx' | 'music';
     row.querySelector('.tog')!.addEventListener('click', () => {
       s[`${k}On`] = !s[`${k}On`];
