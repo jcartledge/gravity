@@ -206,7 +206,7 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // A nearly solid dark wall, so inside reads as inside; lines fade with distance for depth.
   // Lines run right round under and behind the ship (the follow camera sits a little back), blaze
   // close by and fade into the distance.
-  const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], solid: true, shade: 0.9, lines: 0.32, skin: 0.02,
+  const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], solid: true, shade: 0.985, lines: 0.32, skin: 0.035,
     far: [40, 300] as [number, number], nearBoost: [2.2, 90] as [number, number] };
   // One tube all the way: the trunk stops exactly where a fork's branches start and picks up exactly where
   // they rejoin, ring for ring (see WarpTunnel). While the two branches still lie on top of each other each
