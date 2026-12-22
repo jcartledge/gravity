@@ -208,20 +208,29 @@ export function buildSlide(crown: Body, axis: THREE.Vector3, p0: THREE.Vector3, 
   // close by and fade into the distance.
   const tube = { radius: R, sides: 32, hoops: 3, near: [-30, -14] as [number, number], solid: true, shade: 0.9, lines: 0.32, skin: 0.02,
     far: [40, 300] as [number, number], nearBoost: [2.2, 90] as [number, number] };
+  // One tube all the way: the trunk stops exactly where a fork's branches start and picks up exactly where
+  // they rejoin, ring for ring (see WarpTunnel). While the two branches still lie on top of each other each
+  // glows at half, so together they look like the trunk they grow out of, and each comes up to full as
+  // they part. The rich branch leans to gold from the moment it starts to part (so you can tell which is
+  // which before the split commits you), and back as it rejoins.
   const trunk = kettle.color.clone().lerp(new THREE.Color(0xffffff), 0.35);
+  const gold = new THREE.Color(0xffc040);
   const tunnels: WarpTunnel[] = [];
   const branches: Slide['branches'] = [];
+  const shape = { ...tube, neck: 1.5, ramp: T.rampDist, fade: [25, 60] as [number, number] };
   let d = 0;
   for (const f of forks) {
-    tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, f.d0 + 20], fade: [25, 1] }));
+    tunnels.push(new WarpTunnel(rail, trunk, { ...shape, range: [d, f.d0] }));
     for (const s of [1, -1]) {
-      const c = s === f.rich ? new THREE.Color(0xffc040) : kettle.color;
-      const t = new WarpTunnel(rail, c, { ...tube, neck: R, ramp: 1, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x), fade: [1, 1] });
+      const t = new WarpTunnel(rail, trunk, { ...shape, range: [f.d0, f.d1], offset: (x) => s * f.w * bump(f, x),
+        // Apart by 2·w·bump: the branches are fully apart once that's about a tube's radius.
+        gain: (x) => 0.5 + 0.5 * THREE.MathUtils.smoothstep((2 * f.w * bump(f, x)) / R, 0, 1),
+        ...(s === f.rich ? { color2: gold, mix: (x: number) => THREE.MathUtils.smoothstep(bump(f, x), 0, 0.35) } : {}) });
       tunnels.push(t);
       branches.push({ fork: f, side: s, tube: t, k: 1 });
     }
-    d = f.d1 - 20;
+    d = f.d1;
   }
-  tunnels.push(new WarpTunnel(rail, trunk, { ...tube, neck: 1.5, ramp: T.rampDist, range: [d, rail.length], fade: [1, 60] }));
+  tunnels.push(new WarpTunnel(rail, trunk, { ...shape, range: [d, rail.length] }));
   return { rail, radius: R, forks, tunnels, branches, coils, arrivalU };
 }
