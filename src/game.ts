@@ -27,7 +27,7 @@ import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Picku
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { Announcer } from './vectortext';
-import { buildSlide, bump, radiusAt, wallDir, wallPoint, type Slide } from './slide';
+import { buildSlide, radiusAt, wallDir, wallPoint, type Slide } from './slide';
 import { spinRings } from './rings';
 import { Rail, newFrame } from './rail';
 import { type Link, type Structure, StructureSystem, windowAxis, HOLE_R, guardMaster, SPECS } from './structures';
@@ -2038,7 +2038,7 @@ export class Game {
 
   /**
    * Through Crown's final gate: the slide home. A long chute back to Kettle by way of Vane, Halo and Mire,
-   * coiling and forking; the rich branch of each fork has powerups in among the rocks.
+   * one long corkscrew, with powerups spaced along it among the rocks and hazards.
    */
   private startSlide() {
     const crown = this.current;
@@ -2081,8 +2081,8 @@ export class Game {
     // Everything sits round the wall: anywhere round the tube, at a height you can reach.
     const anyTh = () => Math.random() * Math.PI * 2;
     const H = (lo: number, hi: number) => THREE.MathUtils.lerp(T.slideHMin + lo, T.slideHMin + hi, Math.random());
-    const gate = (d: number, side: number) => {
-      const pos = wallPoint(sl, d, side, anyTh(), H(2.5, 6.5));
+    const gate = (d: number) => {
+      const pos = wallPoint(sl, d, anyTh(), H(2.5, 6.5));
       const mesh = ringMesh(2.6);
       mesh.position.copy(pos);
       sl.rail.frameAt(d, fr);
@@ -2090,16 +2090,16 @@ export class Game {
       this.scene.add(mesh);
       tr.rings.push({ dist: d, pos, radius: 2.6, passed: false, mesh });
     };
-    const rock = (d: number, side: number) => {
+    const rock = (d: number) => {
       const radius = 1 + Math.random() * 1.8;
-      const pos = wallPoint(sl, d, side, anyTh(), H(-0.5, 4));
+      const pos = wallPoint(sl, d, anyTh(), H(-0.5, 4));
       const mesh = rockMesh(radius);
       mesh.position.copy(pos);
       this.scene.add(mesh);
       tr.rocks.push({ pos, radius, spin: randomUnit(new THREE.Vector3()).multiplyScalar(1 + Math.random() * 2), mesh });
     };
-    const pod = (d: number, side: number, kind: PickupKind) => {
-      const pos = wallPoint(sl, d, side, anyTh(), H(1, 3));
+    const pod = (d: number, kind: PickupKind) => {
+      const pos = wallPoint(sl, d, anyTh(), H(1, 3));
       const info = PICKUP_INFO[kind];
       const pm = pickupMesh(kind);
       const mesh = pm.root;
@@ -2111,44 +2111,30 @@ export class Game {
       tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false });
     };
     const mod = () => this.loadout.pick();
-    // Coils: score gates, a scatter of rocks, and a mod at the end of each.
-    for (const [a, b] of sl.coils) {
-      for (let d = a + 60; d < b - 40; d += 110) gate(d, 0);
-      // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
-      for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2; i++) rock(d + Math.random() * 30, 0);
-      const m = mod();
-      if (m) pod(b - 30, 0, m);
-    }
-    // Hazards. Coils: turrets on the wall, thickening toward the end, and turning barrier rings.
+    // One run along the coil, thickening steadily the further you go: score gates, a scatter of rocks,
+    // turrets on the wall and turning barrier rings, with powerups spaced along it.
     const haz = new TubeHazards(this.scene, this.particles, sl);
     tr.haz = haz;
     const len = sl.rail.length;
-    for (const [a, b] of sl.coils) {
-      const k = a / len;
-      for (let d = a + 50; d < b - 30; d += THREE.MathUtils.lerp(150, 80, k)) {
-        haz.turret(d + Math.random() * 30, 0, anyTh());
-        if (Math.random() < k) haz.turret(d + Math.random() * 30, 0, anyTh());
-      }
-      for (let d = a + 160; d < b - 80; d += THREE.MathUtils.lerp(420, 260, k)) {
-        // Tall bands want threading; low ones can be hopped.
-        const tall = Math.random() < 0.5;
-        haz.barrier(d, 0, tall ? T.slideHMax + 2 : 4.5, THREE.MathUtils.lerp(80, 55, k), (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.lerp(0.3, 0.8, k));
-      }
+    const [a, b] = sl.coil;
+    const at = (d: number) => d / len;
+    for (let d = a + 60; d < b - 40; d += 110) gate(d);
+    // The wall is about three times the old corridor's girth round; twice the rocks (turrets fill the rest).
+    for (let d = a; d < b; d += 1 / 0.025) for (let i = 0; i < 2; i++) rock(d + Math.random() * 30);
+    for (let d = a + 50; d < b - 30; d += THREE.MathUtils.lerp(150, 80, at(d))) {
+      haz.turret(d + Math.random() * 30, anyTh());
+      if (Math.random() < at(d)) haz.turret(d + Math.random() * 30, anyTh());
     }
-    // Forks: the rich side is crowded with rocks round its powerups; the clean side has gates.
-    // With every weapon full, the rich side's weapons are bombs instead.
-    const rich = (): PickupKind => mod() ?? 'bomb';
-    const rewards: PickupKind[][] = [[rich(), rich()], ['hull', 'bomb'], [rich(), 'hull']];
-    sl.forks.forEach((f, i) => {
-      const L = f.d1 - f.d0;
-      for (let d = f.d0 + L * 0.2; d < f.d1 - L * 0.2; d += 1 / 0.09) for (let i = 0; i < 3; i++) rock(d, f.rich);
-      pod(f.d0 + L * 0.42, f.rich, rewards[i][0]);
-      pod(f.d0 + L * 0.62, f.rich, rewards[i][1]);
-      for (const k of [0.3, 0.45, 0.6, 0.75]) gate(f.d0 + L * k, -f.rich);
-      // Neither side's free: a barrier across the rich one, turrets along the clean one.
-      haz.barrier(f.d0 + L * 0.52, f.rich, 4.5, 70, 0.5);
-      for (const k of [0.35, 0.55, 0.7]) haz.turret(f.d0 + L * k, -f.rich, anyTh());
-    });
+    for (let d = a + 160; d < b - 80; d += THREE.MathUtils.lerp(420, 260, at(d))) {
+      const k = at(d);
+      // Tall bands want threading; low ones can be hopped.
+      const tall = Math.random() < 0.5;
+      haz.barrier(d, tall ? T.slideHMax + 2 : 4.5, THREE.MathUtils.lerp(80, 55, k), (Math.random() < 0.5 ? -1 : 1) * THREE.MathUtils.lerp(0.3, 0.8, k));
+    }
+    // Powerups: weapons (bombs once every weapon's full), with hull and a bomb partway, evenly along.
+    const weapon = (): PickupKind => mod() ?? 'bomb';
+    const rewards: PickupKind[] = [weapon(), weapon(), 'hull', weapon(), 'bomb', weapon(), 'hull'];
+    rewards.forEach((kind, i) => pod(THREE.MathUtils.lerp(a, b, (i + 0.7) / (rewards.length + 0.4)), kind));
 
     this.transit = tr;
   }
@@ -2251,6 +2237,7 @@ export class Game {
     while (tr.events?.length && tr.dist >= tr.events[0].at) tr.events.shift()!.fn();
     const fr = tr.rail.frameAt(tr.dist, this.frame);
     for (const t of tr.tunnels) t.update(tr.dist, performance.now() / 1000);
+    if (tr.wall) for (const t of tr.tunnels) t.setFloor(tr.wall.th);
     const right = this.railRight.crossVectors(fr.tan, fr.up).normalize();
 
     this.levelOut = 0;
@@ -2274,8 +2261,7 @@ export class Game {
 
   /**
    * The slide: you ride the inside wall of a wide tube. Steer carries you round it (the view turns with
-   * you, so the wall is always the floor), climb lifts you off it toward the middle. At a fork, the
-   * side of the tube you're on as the branches part is the branch you take.
+   * you, so the wall is always the floor), climb lifts you off it toward the middle.
    */
   private wallRide(tr: Transit, sl: Slide, w: NonNullable<Transit['wall']>, fr: { pos: THREE.Vector3; tan: THREE.Vector3; up: THREE.Vector3 }, right: THREE.Vector3, dt: number) {
     const T = CFG.transfer;
@@ -2296,23 +2282,8 @@ export class Game {
       w.h += (T.slideHMin + 1 - w.h) * kk;
     }
     this.levelOut = lvl;
-    let lane = 0;
-    for (const f of sl.forks) {
-      if (tr.dist <= f.d0 || tr.dist >= f.d1) continue;
-      const off = f.w * bump(f, tr.dist);
-      // Committed once the branches part: the right half of the tube takes the right branch.
-      if (!f.side && off > 4) f.side = Math.cos(w.th) >= 0 ? 1 : -1;
-      if (f.side) lane = f.side * off;
-    }
-    // The branch you didn't take fades away, so the one you're in reads as the tube.
-    for (const br of sl.branches) {
-      const want = br.fork.side && br.fork.side !== br.side ? 0 : 1;
-      if (br.k === want) continue;
-      br.k = want ? 1 : Math.max(0, br.k - dt * 2.5);
-      br.tube.fade(br.k);
-    }
     const n = wallDir(fr, w.th, tmp);
-    this.pos.copy(fr.pos).addScaledVector(right, lane).addScaledVector(n, Math.max(0, R - w.h));
+    this.pos.copy(fr.pos).addScaledVector(n, Math.max(0, R - w.h));
     this.fwd.copy(fr.tan);
     // Near the necks the wall closes in on the line: ease "up" from the wall's to the rail's.
     const wallK = THREE.MathUtils.smoothstep(R, 4, 12);
@@ -2340,18 +2311,7 @@ export class Game {
       tr.oy *= s;
     }
 
-    // The slide's forks: once the branches have parted a little, you're committed to the side you're on.
-    let lane = 0;
-    for (const f of tr.slide?.forks ?? []) {
-      if (tr.dist <= f.d0 || tr.dist >= f.d1) continue;
-      const off = f.w * bump(f, tr.dist);
-      if (!f.side && off > 4) {
-        f.side = tr.ox >= 0 ? 1 : -1;
-        tr.ox -= f.side * off;
-      }
-      if (f.side) lane = f.side * off;
-    }
-    this.pos.copy(fr.pos).addScaledVector(right, tr.ox + lane).addScaledVector(fr.up, tr.oy);
+    this.pos.copy(fr.pos).addScaledVector(right, tr.ox).addScaledVector(fr.up, tr.oy);
     this.fwd.copy(fr.tan);
     this.up.copy(fr.up);
   }
@@ -2441,7 +2401,7 @@ export class Game {
     const b = tr.target;
     for (const r of tr.rocks) this.scene.remove(r.mesh);
     for (const r of tr.rings) this.scene.remove(r.mesh);
-    // The slide stays on the pause map once you're through: the way you came, branches you took.
+    // The slide stays on the pause map once you're through: the way you came.
     if (tr.slide) {
       this.clearTrail();
       this.trail = tr.tunnels.filter((t) => t.group.visible);
@@ -2520,10 +2480,8 @@ export class Game {
         const sl = this.transit.slide, t = b.tube;
         t.d += t.vd * dt;
         t.th += (t.vth / Math.max(4, sl.radius - t.h)) * dt;
-        let side = 0;
-        for (const f of sl.forks) if (t.d > f.d0 && t.d < f.d1) side = f.side;
         const prev = tmp2.copy(b.pos);
-        wallPoint(sl, t.d, side, t.th, t.h, b.pos);
+        wallPoint(sl, t.d, t.th, t.h, b.pos);
         b.vel.copy(b.pos).sub(prev).divideScalar(Math.max(dt, 1e-4));
         b.mesh.position.copy(b.pos);
         orient(b.mesh, this.up, tmp2.copy(b.vel).normalize());
