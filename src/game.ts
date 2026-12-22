@@ -329,7 +329,7 @@ export class Game {
     // reads: a faint rim in the ship's shape does.
     const rim = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri(1.05), 3)),
       new THREE.LineBasicMaterial({ color: 0x66ffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    rim.userData.o = 0.9;
+    rim.userData.o = 0.25;
     rim.renderOrder = 6;
     g.add(rim);
     return g;
