@@ -22,7 +22,6 @@ import { Autopilot, type DemoView } from './autopilot';
 import { toggleFullscreen } from './fullscreen';
 import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
-import { deckFor, type Wing } from './waves';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
 import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
 import { Radar } from './radar';
@@ -1767,13 +1766,11 @@ export class Game {
     if (s.kind === 'anchor') this.anchorDown(s);
     if (s.kind === 'vent') this.ventDown(s);
     if (s.kind === 'key' && s.link) {
-      const before = this.wingMap();
       s.link.open = true;
       this.buildBeacon();
       this.radar.setBody(this.current);
       this.headline(`${s.link.to.name} open`);
       this.radio.say(`${s.link.to.name} open.`);
-      this.announceWings(before);
     }
   }
 
@@ -2806,21 +2803,6 @@ export class Game {
    * hurt; turrets and flak sometimes a repair.
    */
   /** Waves: a squadron that holds station in front of you until it's wiped out. */
-  /** Which wings can turn up on each world right now. */
-  private wingMap() {
-    return new Map(this.bodies.map((b) => [b, new Set(deckFor(b, this.bodies).map((d) => d.wing))]));
-  }
-
-  /** A route opened: say where wings have newly spread to (the nearest first, a couple at most). */
-  private announceWings(before: Map<Body, Set<Wing>>) {
-    const news: { wing: Wing; body: Body; hops: number }[] = [];
-    for (const b of this.bodies) {
-      for (const d of deckFor(b, this.bodies)) if (!before.get(b)?.has(d.wing)) news.push({ wing: d.wing, body: b, hops: d.hops });
-    }
-    news.sort((x, y) => x.hops - y.hops);
-    for (const n of news.slice(0, 2)) this.radio.say(`${n.wing.call} sighted on ${n.body.name}.`);
-  }
-
   private onWave(ev: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number, fast: boolean) {
     if (this.mode !== 'surface') return;
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.

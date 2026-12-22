@@ -658,7 +658,7 @@ export class EnemyField {
       const blink = e.tele && Math.floor(e.age * 20) % 2 === 0;
       e.edges.color.copy(e.flash > 0 || blink ? WHITE : e.base);
 
-      if (canHurt && e.age > 0.5 && e.pos.distanceTo(p.pos) < e.kind.radius + 0.8) {
+      if (canHurt && e.age > 0.5 && e.pos.distanceTo(p.pos) < e.kind.radius + 0.8 && !this.fromBehind(e)) {
         this.events.hurt();
         canHurt = false;
         this.kill(i, false);
@@ -756,6 +756,16 @@ export class EnemyField {
   }
   private playerPrev: THREE.Vector3 | null = null;
   private playerVel = new THREE.Vector3();
+
+  /**
+   * A wave member coming up from behind you (swinging back round to its slot ahead): it passes by rather
+   * than rams you, since you can't see it coming.
+   */
+  private fromBehind(e: Enemy) {
+    if (!e.kind.wave) return false;
+    const p = this.player;
+    return tangentToward(p.u, v1.copy(e.u).sub(p.u), v1).dot(p.f) < 0;
+  }
 
   /** Arc distance to the player along the surface. */
   arc(e: Enemy) {
