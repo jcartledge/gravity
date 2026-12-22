@@ -325,13 +325,6 @@ export class Game {
       m.renderOrder = 5;
       g.add(m);
     }
-    // The world's lines glow and the ground between them is near black, so a dark patch alone barely
-    // reads: a faint rim in the ship's shape does.
-    const rim = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(tri(1.05), 3)),
-      new THREE.LineBasicMaterial({ color: 0x66ffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
-    rim.userData.o = 0.1;
-    rim.renderOrder = 6;
-    g.add(rim);
     return g;
   }
   private shipHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: 0 }));
@@ -361,6 +354,8 @@ export class Game {
 
     this.shipHalo.scale.setScalar(4);
     this.shipMesh.add(this.shipHalo);
+    // Exhaust and sparks draw after the shadow (renderOrder 5), so it never darkens them.
+    this.particles.points.renderOrder = 7;
     this.scene.add(this.shipMesh, this.shadow, this.particles.points, this.beacon);
     this.buildBeacon();
     this.field = new EnemyField(this.scene, this.particles, {
