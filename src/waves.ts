@@ -184,10 +184,6 @@ const W = {
   layerRate: 1.4, // how quickly raiders change altitude
   diveTele: 0.55,
   diveTime: 2.4,
-  leaveRel: 70, // how fast a standing-down raider pulls away from you
-  leaveDist: 95, // ...and how far ahead it gets before it's gone
-  fort: 36, // inside this far of a live key (or Crown's master key), waves stand down
-  backIn: 1.5, // seconds after you leave a fort before the next wave comes in
 };
 
 // Rank: how hard this world's waves are flying, 0..1 between its floor and ceiling (in "wave levels":
@@ -247,7 +243,7 @@ export class Waves {
   }
 
   get members(): Enemy[] {
-    return this.F.enemies.filter((e) => e.kind.wave && e.phase !== 'leave');
+    return this.F.enemies.filter((e) => e.kind.wave);
   }
 
   get rank() { return this.F.world ? this.ranks.get(this.F.world) ?? 0 : 0; }
@@ -258,37 +254,8 @@ export class Waves {
     if (this.state !== 'off') this.rank -= RANK.hit;
   }
 
-  /** Inside a fort's perimeter (a live key or master key), where waves leave you to the ground fight. */
-  private atFort() {
-    const body = this.F.world!;
-    const u = this.F.view.u;
-    for (const s of body.structures) {
-      if (!s.alive || (s.kind !== 'key' && s.kind !== 'master')) continue;
-      if (u.angleTo(s.u) * body.radius < W.fort) return true;
-    }
-    return false;
-  }
-
-  /** The wave peels off and flies away over the horizon; the next comes once you're out of the fort. */
-  private standDown() {
-    for (const e of this.members) {
-      e.phase = 'leave';
-      e.tele = false;
-    }
-    this.salvoTele = 0;
-    this.state = 'idle';
-    this.timer = W.backIn;
-  }
-
   update(dt: number) {
     if (this.state === 'off' || !this.F.world) return;
-    if (this.atFort()) {
-      // Held off while you take on a fort, and back soon after you leave it.
-      if (this.state === 'active') this.standDown();
-      else if (this.state === 'warn') this.state = 'idle';
-      this.timer = Math.max(this.timer, W.backIn);
-      return;
-    }
     if (this.state === 'idle') {
       // No waiting out the arrival grace: they take a few seconds to fly in, and hold fire until it's over.
       this.timer -= dt;
@@ -323,7 +290,7 @@ export class Waves {
       this.rank += THREE.MathUtils.lerp(RANK.up[0], RANK.up[1], k);
       this.state = 'idle';
       this.timer = THREE.MathUtils.lerp(RANK.gapMin, Math.max(RANK.gapMin, this.def!.every), k);
-      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color);
+      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color, this.t <= RANK.fast);
       return;
     }
     const wing = this.wing;
@@ -514,15 +481,6 @@ export class Waves {
     const loc = local(p.u, p.f, body, R, e.u, slotOut);
     const lx = loc.x, ly = loc.y;
 
-    if (e.phase === 'leave') {
-      // Standing down: pull away ahead and over the horizon, then gone.
-      const ahead = tangentToward(e.u, p.f, tD).multiplyScalar(p.speed + W.leaveRel);
-      e.vel.lerp(ahead, damp(2, dt));
-      integrate(e, e.vel, body, dt);
-      F.steer(e, tD.copy(e.vel).normalize(), 5, dt);
-      if (e.u.angleTo(p.u) * R > W.leaveDist) e.phase = 'gone';
-      return;
-    }
     if (e.phase === 'tele') {
       e.t -= dt;
       this.seekSlot(e, desired, R);

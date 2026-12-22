@@ -6,7 +6,7 @@ import { disposeWire, sharedGeo, wire } from './meshes';
 import { damp, moveAlong, tangentToward } from './sphere';
 
 // R-Type-ish additive powerups. Each pickup pushes one level of a mod onto a stack (capped);
-// all mods combine. A hit pops the most recent level instead of costing hull.
+// all mods combine. A hit costs every level of the weapon picked up last instead of costing hull.
 
 export type Mod = 'spread' | 'seek' | 'blast' | 'pierce';
 export type PickupKind = Mod | 'hull' | 'bomb';
@@ -176,9 +176,11 @@ export class Loadout {
     return true;
   }
 
-  /** Lose the most recently gained level. */
-  strip(): Mod | undefined {
-    return this.stack.pop();
+  /** Lose every level of the most recently gained weapon. */
+  stripWeapon(): Mod | undefined {
+    const m = this.stack[this.stack.length - 1];
+    if (m) this.stack = this.stack.filter((s) => s !== m);
+    return m;
   }
 
   clear() { this.stack = []; }

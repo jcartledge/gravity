@@ -50,7 +50,7 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
   if (canFullscreen()) fs.addEventListener('pointerup', () => toggleFullscreen());
   else fs.remove();
   const sync = () => {
-    for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
+    for (const row of el.querySelectorAll<HTMLDivElement>('.row[data-k]')) {
       const k = row.dataset.k as 'sfx' | 'music';
       row.classList.toggle('off', !s[`${k}On`]);
       row.querySelector('input')!.value = String(s[`${k}Vol`]);
@@ -58,7 +58,7 @@ export function setupSoundPanel(audio: Audio, camera?: { get: () => boolean; tog
     btn.classList.toggle('off', s.muted || (!s.sfxOn && !s.musicOn));
   };
   btn.addEventListener('click', () => el.classList.toggle('open'));
-  for (const row of el.querySelectorAll<HTMLDivElement>('.row')) {
+  for (const row of el.querySelectorAll<HTMLDivElement>('.row[data-k]')) {
     const k = row.dataset.k as 'sfx' | 'music';
     row.querySelector('.tog')!.addEventListener('click', () => {
       s[`${k}On`] = !s[`${k}On`];
