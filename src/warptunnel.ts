@@ -11,11 +11,16 @@ import { Rail, newFrame } from './rail';
 const vert = /* glsl */ `
   attribute float aDist;
   attribute vec2 aRound;
+  attribute vec3 aOut;
   varying float vDist;
   varying vec2 vRound;
+  varying float vOutside;
   void main() {
     vDist = aDist;
     vRound = aRound;
+    // Seen from outside the tube here (the camera's on the outward side of the wall): 1.
+    vec3 wp = (modelMatrix * vec4(position, 1.0)).xyz;
+    vOutside = dot(aOut, aOut) > 0.0 ? step(0.0, dot(cameraPosition - wp, mat3(modelMatrix) * aOut)) : 0.0;
     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
   }
 `;
@@ -38,6 +43,7 @@ const frag = /* glsl */ `
   uniform vec3 uWin;
   varying float vDist;
   varying vec2 vRound;
+  varying float vOutside;
   // 4x4 ordered dither: 0..1 thresholds, laid over the screen.
   float bayer(vec2 p) {
     ivec2 q = ivec2(mod(p, 4.0));
@@ -66,10 +72,15 @@ const frag = /* glsl */ `
     // coverage uWin.z, so what's outside shows through, dimmed; the floor stays whole.
     float off = acos(clamp(dot(normalize(vRound), uTh), -1.0, 1.0));
     float cover = mix(1.0, uWin.z, smoothstep(uWin.x, uWin.x + uWin.y, off) * (1.0 - uReveal));
+    // One way: out through the window, but not back in. Where you see the tube from outside (another
+    // stretch of the coil, through the window) the wall is whole and solid, hiding what's in it.
+    float shut = uWin.z < 1.0 ? vOutside * (1.0 - uReveal) : 0.0;
+    cover = mix(cover, 1.0, shut);
     #ifdef SHADE
     // The dark wall writes depth where it's solid, so wireframes outside the tube don't draw over it.
     // In the window it's dithered: a share of pixels solid, the rest open, so things outside show through
     // at that share of their brightness while anything inside the tube draws whole in front.
+    gl_FragColor.a = mix(gl_FragColor.a, max(gl_FragColor.a, uOpacity * ends * far), shut);
     if (gl_FragColor.a < 0.4 || bayer(gl_FragCoord.xy) >= cover) discard;
     #else
     gl_FragColor.a *= cover;
@@ -106,6 +117,7 @@ export class WarpTunnel {
     const n = Math.max(2, Math.ceil(len / STEP));
     const rows: THREE.Vector3[][] = [];
     const dists: number[] = [];
+    const centres: THREE.Vector3[] = [];
     for (let i = 0; i <= n; i++) {
       const d = (i / n) * len;
       rail.frameAt(d, fr);
@@ -121,6 +133,7 @@ export class WarpTunnel {
       }
       rows.push(row);
       dists.push(d);
+      centres.push(fr.pos.clone());
     }
 
     const make = (opacity: number, shade = false, boost = false) => {
@@ -172,6 +185,7 @@ export class WarpTunnel {
     const lg = new THREE.BufferGeometry();
     lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3));
     lg.setAttribute('aDist', new THREE.Float32BufferAttribute(ld, 1));
+    lg.setAttribute('aOut', new THREE.Float32BufferAttribute(new Float32Array(ld.length * 3), 3));
     lg.setAttribute('aRound', new THREE.Float32BufferAttribute(new Float32Array(ld.length * 2).map((_, i) => (i % 2 ? 0 : 1)), 2));
     const lines = new THREE.LineSegments(lg, make(opts.lines ?? 0.9, false, true));
     // Revealed on the pause map, only the lines show (the skin and wall would pile up into a blur).
@@ -180,6 +194,7 @@ export class WarpTunnel {
 
     // Skin: a faint triangle tube.
     const sp: number[] = [];
+    const so: number[] = [];
     const sr: number[] = [];
     const sd: number[] = [];
     const idx: number[] = [];
@@ -190,6 +205,7 @@ export class WarpTunnel {
         sd.push(dists[i]);
         const a = (s / SIDES) * Math.PI * 2;
         sr.push(Math.cos(a), Math.sin(a));
+        so.push(p.x - centres[i].x, p.y - centres[i].y, p.z - centres[i].z);
       }
     }
     for (let i = 0; i < n; i++) {
@@ -205,6 +221,7 @@ export class WarpTunnel {
     sg.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
     sg.setAttribute('aDist', new THREE.Float32BufferAttribute(sd, 1));
     sg.setAttribute('aRound', new THREE.Float32BufferAttribute(sr, 2));
+    sg.setAttribute('aOut', new THREE.Float32BufferAttribute(so, 3));
     sg.setIndex(idx);
     const skin = new THREE.Mesh(sg, make(opts.skin ?? 0.07));
     skin.frustumCulled = false;
