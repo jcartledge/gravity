@@ -21,7 +21,7 @@ export interface DemoView {
   alt: number;
   pos: V3;
   /** tele: winding up an attack (a dasher about to lunge down its heading). */
-  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number; name: string; wave?: boolean }; carry?: unknown }[];
+  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number; name: string }; carry?: unknown }[];
   /** altTarget: the layer a bullet settles on (your altitude when it was fired). */
   enemyBullets: readonly { pos: V3; f: V3; speed: number; altTarget: number }[];
   speed: number;
@@ -211,7 +211,6 @@ export class Autopilot implements Controls {
     // Inside Kettle: the anchors on the chamber wall, then the Lattice on the core.
     const fort = this.nearestOf(v, 'anchor');
     const boss = v.boss;
-    const wave = v.enemies.filter((e) => e.kind.wave);
     if (boss?.gap) {
       // A shock ring's rolling out: get into its gap.
       steer = this.steerToward(v, this.dirTo(v, boss.gap));
@@ -222,9 +221,6 @@ export class Autopilot implements Controls {
       target = boss.target.u;
       this.altTarget = THREE.MathUtils.clamp(boss.target.alt, b.altMin + 0.6, b.altMax - 0.5);
       this.intent = 'lattice';
-    } else if (wave.length && !this.burning) {
-      // A wave holds station in front until it's cleared, so clearing it is the job.
-      steer = this.fightWave(v, wave);
     } else if (boss) {
       // Nothing open: keep it in front, a way off, ready for the next wind-up.
       const d = v.u.angleTo(boss.u) * b.radius;
@@ -334,7 +330,7 @@ export class Autopilot implements Controls {
 
     // Opportunistic: running (nearly) empty, an enemy carrying a powerup close by is worth a detour, while
     // nothing more pressing (a bomb run, the way out) is under way. Once armed, more come naturally.
-    const busy = this.runIn || this.burning || this.intent === 'fighting wave' || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
+    const busy = this.runIn || this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
     this.huntCool -= this.dt;
     if (!busy && v.mods < HUNT_BELOW && this.huntCool <= 0) {
       const c = this.chase(this.nearest(v, v.enemies.filter((e) => e.carry && !this.ignored(e)), CARRIER_RANGE));
@@ -618,34 +614,6 @@ export class Autopilot implements Controls {
     return this.steerToward(v, dir);
   }
 
-  /**
-   * Fight a wave. It keeps pace in front, so no runs and no flying out to come round: sweep the nose
-   * across the squadron onto whichever raider is nearest the line of fire, and match its height (they
-   * may fly a layer above or below yours). Divers are left to the dodge.
-   */
-  private fightWave(v: DemoView, wave: DemoView['enemies']) {
-    const b = v.body;
-    let best: (typeof wave)[number] | null = null, bestA = Infinity;
-    let near: (typeof wave)[number] | null = null, nearD = Infinity;
-    for (const e of wave) {
-      if (e.phase === 'dive' || e.phase === 'tele') continue;
-      rel.copy(e.pos).sub(v.pos);
-      const d = rel.length();
-      if (d < nearD) { nearD = d; near = e; }
-      const ahead = rel.dot(v.f);
-      if (ahead < 4) continue;
-      const a = Math.abs(Math.atan2(rel.dot(right), ahead));
-      if (a < bestA) { bestA = a; best = e; }
-    }
-    this.intent = 'fighting wave';
-    const t = best ?? near;
-    if (!t) return 0;
-    this.altTarget = THREE.MathUtils.clamp(t.alt, b.altMin + 0.6, b.altMax - 0.5);
-    // All of it behind after a hard turn: come round toward the nearest.
-    b.locate(t.pos, n);
-    return this.steerToward(v, this.dirTo(v, n)) * (best ? 0.8 : 1);
-  }
-
   private extending = false;
   /** On the last stretch of a run on a guard: no dodging, pickups or side hunts. */
   private runIn = false;
@@ -785,8 +753,7 @@ export class Autopilot implements Controls {
     for (const e of v.enemies) {
       const last = this.enemyLast.get(e);
       // A dasher winding up, or lunging: take it as coming down its heading at full tilt, and move early.
-      // (A wave's salvo wind-up flags the whole squadron too: that's bullets coming, not a ram.)
-      const lunge = e.phase === 'tele' || e.phase === 'dash';
+      const lunge = e.tele || e.phase === 'dash';
       const vel = lunge ? n.copy(e.f).multiplyScalar(DASH_SPEED)
         : last && this.dt > 0 ? n.copy(e.pos).sub(last).divideScalar(this.dt) : n.set(0, 0, 0);
       seen.set(e, (last ?? new THREE.Vector3()).copy(e.pos));

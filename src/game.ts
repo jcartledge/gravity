@@ -151,7 +151,6 @@ function autoGoal(intent: string): string {
   if (intent.startsWith('route') || intent.startsWith('burn')) return `gate → ${to}`;
   if (intent === 'attacking anchor') return 'anchors';
   if (intent.startsWith('lattice')) return 'lattice';
-  if (intent === 'fighting wave') return 'wave';
   if (intent === 'bombing master key') return 'master key';
   if (intent === 'final gate') return 'final gate';
   if (intent === 'raiding depot') return 'depot';
