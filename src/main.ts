@@ -7,6 +7,7 @@ import { Game } from './game';
 import { starfield } from './fx';
 import { MOBILE } from './config';
 import { Perf } from './perf';
+import { Jolt } from './jolt';
 
 // Phones: full resolution for the lines, but a light glow drawn at 1x underneath (a quarter of the work of
 // a full-resolution one; see the bloom below). Without the screen's own MSAA, which only ever covered the
@@ -36,6 +37,10 @@ if (MOBILE) {
   bloom.setSize = () => size(innerWidth, innerHeight);
 }
 composer.addPass(bloom);
+// Hull hits knock the picture out of register (see jolt.ts); off except while one is going.
+const jolt = new Jolt();
+game.onHullHit = (power) => jolt.hit(power);
+composer.addPass(jolt.pass);
 composer.addPass(new OutputPass());
 
 addEventListener('resize', () => {
@@ -63,6 +68,7 @@ renderer.setAnimationLoop((now: number) => {
   game.tick(dt);
   stars.position.copy(game.camera.position); // stars at infinity
   bloom.strength = GLOW + game.bloomBoost;
+  jolt.update(innerWidth / innerHeight);
   game.settleMatrices();
   // The readout's test modes take parts of the drawing away, to see which part the frame time goes to.
   const mode = perf?.mode ?? 'full';

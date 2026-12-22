@@ -366,7 +366,7 @@ const HARD_COLOR = new THREE.Color(0xff2a1a);
  * Hardened fire: the share of shooters on a world of each tier that fire it. It's decided per shooter
  * (each enemy, turret or flak always fires one kind), so you can tell at a glance which streams your guns can clear.
  */
-const HARD_SHARE = [0, 0.15, 0.35, 0.6];
+const HARD_SHARE = [0, 0.3, 0.5, 0.75];
 function firesHard(owner: number, tier: number) {
   const h = (Math.imul(owner, 2654435761) >>> 0) / 4294967296;
   return h < (HARD_SHARE[Math.min(tier, HARD_SHARE.length - 1)] ?? 0);
@@ -948,7 +948,9 @@ export class EnemyField {
     // A field with prizes (a hollow) keeps that many carriers about: any kind that can carry, while short.
     const short = this.prizes > this.enemies.filter((x) => x.carry).length;
     const need = m ? this.player.need(m) : 0;
-    const carry = m && Math.random() < (short ? need : (CFG.power.drop[kind.name] ?? 0) * need) ? m : null;
+    // Deeper worlds' carriers carry less often (a hollow's prize stock aside).
+    const depth = CFG.power.dropByTier[Math.min(body.tier, CFG.power.dropByTier.length - 1)];
+    const carry = m && Math.random() < (short ? need : (CFG.power.drop[kind.name] ?? 0) * need * depth) ? m : null;
     const repair = !!carry && Math.random() < CFG.power.hullChance;
     const shown: PickupKind | null = carry && (repair && this.player.hurt ? 'hull' : carry);
     const badge = shown ? pickupToken(shown) : null;
