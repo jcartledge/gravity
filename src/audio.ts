@@ -412,8 +412,8 @@ export class Audio {
   /** Rate-limit a sound by name. */
   private ok(name: string, gap: number, prio = 0) {
     if (!this.running || !this.settings.sfxOn) return false;
-    // Busy: drop the small stuff first.
-    if (this.voices > 40 - prio * 12) return false;
+    // Busy: drop the small stuff first, the big booms last.
+    if (this.voices > 28 + prio * 12) return false;
     const now = this.ctx!.currentTime;
     if (now - (this.last.get(name) ?? -1) < gap) return false;
     this.last.set(name, now);
@@ -665,6 +665,47 @@ export class Audio {
     const d = this.out(p, { crush: 6 });
     this.noise(d, { type: 'highpass', f0: 3000, dur: 0.025, vol: 0.12 });
     this.tone(d, { wave: 'square', f0: 900, f1: 600, dur: 0.02, vol: 0.04 });
+  }
+
+  /**
+   * Your shot biting into the boss: a punchy metal crunch, unlike the soft ping of armour. `loss` 0..1 is how
+   * much of the part is gone: the pitch climbs with it, so you can hear it giving. `core` rings as well.
+   */
+  bossHit(loss: number, core: boolean, p: Pos = {}) {
+    if (!this.ok('bosshit', 0.065, 1)) return;
+    const d = this.out(p, { crush: 7, verb: 0.12 });
+    const f = 190 * Math.pow(2, loss * 1.3) * (0.96 + Math.random() * 0.08);
+    this.noise(d, { type: 'bandpass', f0: 2600, f1: 900, q: 1, dur: 0.06, vol: 0.3 });
+    this.tone(d, { wave: 'square', f0: f * 1.6, f1: f, sweep: 0.03, dur: 0.08, vol: 0.13 });
+    this.tone(d, { wave: 'sine', f0: 150, f1: 60, dur: 0.08, vol: 0.35 });
+    if (core) this.fm(d, { f: f * 4, ratio: 1.41, index: 2, dur: 0.16, vol: 0.06 });
+  }
+
+  /** One of the core's lens rings knocked out: a crack and a falling clang, lower each time. */
+  lensCrack(n: number, p: Pos = {}) {
+    if (!this.ok('lens', 0.05, 2)) return;
+    const d = this.out(p, { crush: 9, verb: 0.4 });
+    const f = 620 * Math.pow(2, -n * 0.25);
+    this.noise(d, { type: 'highpass', f0: 4500, f1: 1200, dur: 0.2, vol: 0.3 });
+    this.fm(d, { f, ratio: 2.76, index: 3, dur: 0.5, vol: 0.14 });
+    this.tone(d, { wave: 'sine', f0: 130, f1: 40, dur: 0.25, vol: 0.45 });
+  }
+
+  /** The core staggered: its charge collapses, a power-down slide under a heavy bang. */
+  stagger(p: Pos = {}) {
+    if (!this.ok('stagger', 0.3, 2)) return;
+    const d = this.out(p, { crush: 9, verb: 0.5 });
+    this.noise(d, { type: 'lowpass', f0: 4000, f1: 120, dur: 0.7, vol: 0.45 });
+    this.tone(d, { wave: 'sine', f0: 110, f1: 30, dur: 0.8, vol: 0.7 });
+    for (const det of [-12, 12]) this.tone(d, { wave: 'sawtooth', f0: 1400, f1: 55, sweep: 0.9, dur: 1, vol: 0.1, detune: det });
+  }
+
+  /** The lance has locked: two hard pips. It's stopped following you, so move. */
+  lanceLock() {
+    if (!this.ok('lock', 0.2, 2)) return;
+    const d = this.out({}, { verb: 0.15 });
+    const t = this.ctx!.currentTime;
+    for (const k of [0, 1]) this.tone(d, { wave: 'square', f0: 1320, t: t + k * 0.09, dur: 0.05, hold: 0.02, vol: 0.11 });
   }
 
   /** Something blown up. `size` 0..1 (small enemy .. big structure); `combo` pitches quick chains up. */
@@ -1011,12 +1052,21 @@ export class Audio {
     this.tone(d, { wave: 'sawtooth', f0: f * 1.5, dur, vol: 0.04, attack: 0.3, detune: -8 });
   }
 
+  /** The latest strike's whine, so it can be cut off. */
+  private charging: GainNode | null = null;
+
   /** A strike being called down: a whine that climbs over `T` seconds, then the crack. */
   strikeCharge(T: number, p: Pos = {}) {
-    if (!this.ok('scharge', 0.3)) return;
-    const d = this.out(p, { echo: 0.15 });
+    if (!this.ok('scharge', 0.3, 1)) return;
+    const d = (this.charging = this.out(p, { echo: 0.15 }));
     this.tone(d, { wave: 'sawtooth', f0: 220, f1: 1760, dur: 0.3, sweep: T, vol: 0.12, attack: T });
     this.tone(d, { wave: 'square', f0: 110, f1: 880, dur: 0.3, sweep: T, vol: 0.06, attack: T });
+  }
+
+  /** The charge broken off: the whine stops dead. */
+  chargeCut() {
+    this.charging?.gain.setTargetAtTime(0, this.ctx!.currentTime, 0.02);
+    this.charging = null;
   }
 
   strikeLand(p: Pos = {}) {

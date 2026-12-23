@@ -48,7 +48,7 @@ export class TubeHazards {
   private barriers: Barrier[] = [];
   private time = 0;
 
-  constructor(private scene: THREE.Scene, private particles: Particles, private sl: Slide) {}
+  constructor(private scene: THREE.Scene, private particles: Particles, private sl: Slide, private fired: (at: THREE.Vector3) => void) {}
 
   /** A turret on the wall at distance d, angle th. */
   turret(d: number, th: number) {
@@ -149,6 +149,7 @@ export class TubeHazards {
       this.scene.add(mesh);
       this.shots.push({ pos: t.pos.clone(), vel, life: SHOT_LIFE, mesh });
       this.particles.burst(t.pos, new THREE.Color(SHOT_COLOR), 6, 4, 0.2);
+      this.fired(t.pos);
     }
     for (let i = this.shots.length - 1; i >= 0; i--) {
       const s = this.shots[i];

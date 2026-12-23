@@ -405,7 +405,10 @@ export class Game {
     this.structs = new StructureSystem(this.particles, {
       destroyed: (s, at) => this.onStructureDestroyed(s, at),
       shieldDown: (key) => this.onShieldDown(key),
-      damaged: (s) => { if (s.kind === 'master') this.onMasterHit(s); },
+      damaged: (s) => {
+        if (s.kind === 'master') this.onMasterHit(s);
+        if (s.kind === 'anchor') this.bossStruck(this.current.worldPos(s.u, s.height * 0.6, new THREE.Vector3()), 1 - s.hp / SPECS.anchor.hp, false);
+      },
       shieldHit: (key, at, n, k) => this.onShieldHit(key, at, n, k),
     });
     this.bombSys = new Bombs(this.scene, this.particles);
@@ -1378,8 +1381,10 @@ export class Game {
     const v = tmpA.set(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);
     const d = v.length();
     // Falls off fast past arm's length, and loses its top end with distance.
-    const x = Math.max(0, d - 12) / 28;
-    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.85, gain: k / (1 + x ** 1.6), far: Math.min(1, d / 180) };
+    // In a tunnel everything happens well ahead of you, and the walls carry it: it falls off far more slowly.
+    const tube = !!this.transit;
+    const x = tube ? Math.max(0, d - 30) / 130 : Math.max(0, d - 12) / 28;
+    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.85, gain: k / (1 + x ** 1.6), far: Math.min(1, d / (tube ? 450 : 180)) };
   }
 
   /** A face broken on the way in: a ripple across it, sparks, a kick of FOV. */
@@ -1589,6 +1594,18 @@ export class Game {
     this.lattice = new Lattice(this.scene, core, this.particles, this.latticeHost, at);
   }
 
+  /** A hit on something in the boss fight that hurt it: a hard white spark where it landed, and a crunch. */
+  private bossHitAt = 0;
+  private bossStruck(at: THREE.Vector3, loss: number, core: boolean) {
+    this.audio.bossHit(loss, core, this.at(at, 2.4));
+    // Auto-fire lands dozens a second: a spark every so often reads as a stream of them.
+    const now = performance.now();
+    if (now - this.bossHitAt < 55) return;
+    this.bossHitAt = now;
+    this.blasts.flash(at, 0xffffff, core ? 6 : 4.5, 0.12);
+    this.blasts.shell(at, 0xff2d6a, core ? 4 : 2.6, 0.2);
+  }
+
   /** What the Lattice can ask of the game. */
   private latticeHost = {
     hurt: () => { if (this.invuln <= 0 && this.gameOver <= 0 && this.ghost <= 0) this.hurt(); },
@@ -1597,6 +1614,29 @@ export class Game {
       this.strikes.add(this.fight!.core, u, src, T, r, 0xff3d5a);
     },
     clearStrikes: () => this.strikes.clear(),
+    struck: (at: THREE.Vector3, loss: number, core: boolean) => this.bossStruck(at, loss, core),
+    blocked: (at: THREE.Vector3) => this.audio.shield(0.45, this.at(at, 1.8)),
+    locked: (u: THREE.Vector3) => {
+      const core = this.fight!.core;
+      this.audio.lanceLock();
+      const g = core.worldPos(u, 0.3, new THREE.Vector3());
+      this.blasts.ring(g, core.upAt(u, new THREE.Vector3()), 0xffffff, 12, 0.35);
+    },
+    cracked: (n: number, at: THREE.Vector3) => {
+      this.audio.lensCrack(n, this.at(at, 1.5));
+      this.blasts.flash(at, 0xffffff, 12, 0.2);
+      this.blasts.shell(at, 0xffcf5a, 9, 0.35);
+      this.addShake(0.15);
+    },
+    staggered: (at: THREE.Vector3) => {
+      this.audio.chargeCut();
+      this.audio.stagger(this.at(at, 1.6));
+      this.blasts.flash(at, 0xffffff, 26, 0.35);
+      this.blasts.shell(at, 0xffcf5a, 18, 0.6);
+      this.addShake(0.4);
+      this.slowmo = Math.max(this.slowmo, 0.2);
+      this.bloomBoost = Math.max(this.bloomBoost, 0.3);
+    },
     broke: (at: THREE.Vector3, pts: number, big: boolean) => {
       const c = new THREE.Color(0xff3d5a);
       this.blasts.flash(at, 0xffffff, big ? 40 : 16, 0.4);
@@ -2226,7 +2266,7 @@ export class Game {
     const mod = () => this.loadout.pick();
     // One run along the coil, thickening steadily the further you go: score gates, a scatter of rocks,
     // turrets on the wall and turning barrier rings, with powerups spaced along it.
-    const haz = new TubeHazards(this.scene, this.particles, sl);
+    const haz = new TubeHazards(this.scene, this.particles, sl, (at) => this.audio.enemyShot(false, this.at(at)));
     tr.haz = haz;
     const len = sl.rail.length;
     const [a, b] = sl.coil;
@@ -2486,6 +2526,7 @@ export class Game {
     const tr = this.transit!;
     const rock = tr.rocks[i];
     this.particles.burst(rock.pos, COL.rock, 30, 12);
+    this.audio.kill(THREE.MathUtils.clamp(rock.radius / 8, 0.15, 0.5), 0, this.at(rock.pos, 1.2));
     this.scene.remove(rock.mesh);
     tr.rocks.splice(i, 1);
   }
@@ -2621,7 +2662,8 @@ export class Game {
       } else if (this.transit) {
         const pts = this.transit.haz?.hitTest(p) ?? 0;
         if (pts) {
-          if (pts > 0) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); this.audio.kill(0.45, 0, this.at(p)); }
+          if (pts > 0) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); this.audio.kill(0.5, 0, this.at(p, 1.3)); }
+          else this.audio.tick(this.at(p, 1.3));
           this.splash(null, p, b.blast);
           if (b.pierce > 0) b.pierce--; else hit = true;
         }
@@ -3090,10 +3132,15 @@ export class Game {
       if (d2 < best && tmp.dot(dir) > -0.2 * Math.sqrt(d2)) { best = d2; out.copy(t); found = true; }
     };
     if (this.mode === 'surface') {
-      for (const e of this.field.enemies) consider(e.pos);
       const b = this.current;
+      // The boss's weak points are open only briefly: while one is, missiles go for it over anything else.
+      if (this.lattice && b === this.fight?.core) {
+        for (const at of this.lattice.openPoints()) consider(at);
+        if (found) return true;
+      }
+      for (const e of this.field.enemies) consider(e.pos);
       for (const s of b.structures) {
-        if (s.alive && (s.kind === 'turret' || s.kind === 'depot' || s.kind === 'flak' || s.kind === 'cache')) consider(b.worldPos(s.u, s.height * 0.5, tmp3));
+        if (s.alive && (s.kind === 'turret' || s.kind === 'depot' || s.kind === 'flak' || s.kind === 'cache' || s.kind === 'anchor')) consider(b.worldPos(s.u, s.height * 0.5, tmp3));
       }
     } else if (this.transit) {
       for (const r of this.transit.rocks) consider(r.pos);
@@ -3111,7 +3158,7 @@ export class Game {
       if (this.lattice && body === this.fight?.core) this.lattice.splash(p, r, 1);
     } else if (this.transit) {
       const pts = this.transit.haz?.splash(p, r) ?? 0;
-      if (pts) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); }
+      if (pts) { this.score += pts; this.hud.callout(`+${pts}`, p, { small: true }); this.audio.kill(0.5, 0, this.at(p, 1.3)); }
       const rocks = this.transit.rocks;
       for (let j = rocks.length - 1; j >= 0; j--) {
         if (rocks[j].pos.distanceTo(p) < r + rocks[j].radius) { this.score += 50; this.hud.callout('+50', rocks[j].pos, { small: true }); this.destroyRock(j); }

@@ -122,6 +122,14 @@ const GROUPS: Group[] = [
       ['strike', async () => { audio.strikeCharge(1.4); await wait(1.4); audio.strikeLand(); }],
       ['line of three', async () => { audio.strikeCharge(1.2); await wait(1.2); audio.strikeLand(); await wait(0.4); audio.strikeLand({ pan: 0.3 }); await wait(0.4); audio.strikeLand({ pan: -0.3 }); }],
     ] },
+    { id: 'bossHit', name: 'Boss hit', when: 'Shots biting into an anchor or one of the Lattice\'s open weak points. Climbs as the part gives.', vars: [
+      ['arm / node, worn down', async () => { for (let i = 0; i < 20; i++) { audio.bossHit(i / 20, false); await wait(0.08); } }],
+      ['core, worn down', async () => { for (let i = 0; i < 20; i++) { audio.bossHit(i / 20, true); await wait(0.08); } }],
+    ] },
+    { id: 'lance', name: 'Lance', when: 'The core\'s attack: charge, lock, land; or broken off by hitting the core.', vars: [
+      ['lands', async () => { audio.strikeCharge(3.1); await wait(1.95); audio.lanceLock(); await wait(1.15); audio.strikeLand(); }],
+      ['staggered', async () => { audio.strikeCharge(3.1); await wait(1.4); audio.lensCrack(0); await wait(0.4); audio.lensCrack(1); await wait(0.4); audio.chargeCut(); audio.stagger(); }],
+    ] },
     { id: 'riser', name: 'Core riser', when: 'The Crucible flipping inside out to show the core (4.5s).', vars: [['riser', () => audio.riser(4.5)]] },
   ] },
 ];

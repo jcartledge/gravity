@@ -16,7 +16,9 @@ import { moveAlong, turn, tangentToward, orient, damp } from './sphere';
  *    parts and four nodes show; a shock ring rolls out across the ground. Fly through its gap. Each lost
  *    node: the shell stays down for less, the ring rolls faster, with fewer and narrower gaps.
  * 3. Core. Lance: the core comes down and charges while a target ring follows you, then a pillar lands
- *    on it. Hit it hard enough while it charges and it staggers, wide open. Weaker, it fires two.
+ *    on it. Two ways out: once it locks, the ring stops following, so turn away; or hit the core hard
+ *    enough any time before it lands and the charge breaks (its three lens triangles go out one by one as
+ *    you do) and it staggers, wide open. Weaker, it fires two.
  */
 
 type V3 = THREE.Vector3;
@@ -28,6 +30,16 @@ export interface LatticeHost {
   /** The core's strike: a ring closes on `u` and a pillar from `src` lands there after T. */
   strike(u: V3, src: V3, T: number, r: number): void;
   clearStrikes(): void;
+  /** A shot bit into an open part at `at`. `loss` 0..1: how much of the part is gone. */
+  struck(at: V3, loss: number, core: boolean): void;
+  /** A shot glanced off armour. */
+  blocked(at: V3): void;
+  /** The lance has locked on `u`: it no longer follows you. */
+  locked(u: V3): void;
+  /** Lens triangle `n` (0..2) knocked out of the lance's charge. */
+  cracked(n: number, at: V3): void;
+  /** The charge is broken and the core is wide open. */
+  staggered(at: V3): void;
   /** A part breaks (sound, shake, score). */
   broke(at: V3, pts: number, big: boolean): void;
   /** A charge-up sound lasting T. */
@@ -60,20 +72,29 @@ const GOLD = new THREE.Color(0xffcf5a);
 
 /** Local unit, and the hit points of each weak point. */
 const S = 1.6;
-const HP = { tip: 20, node: 40, core: 160 };
+const HP = { tip: 20, node: 40, core: 340 };
 const PTS = { tip: 1500, node: 2000, core: 10000 };
-/** Damage a charging core must take to stagger. */
-const STAGGER = 45;
+/**
+ * Damage a charging core must take to stagger, and how much more each time after. Your bare guns do 25 a
+ * second, and the core is down in reach for about the last two seconds of a full charge.
+ */
+const STAGGER = 26;
+const STAGGER_MORE = 6;
+/** Seconds between the lance locking and landing: time to see it, turn, and be clear. The second of a pair is quicker. */
+const LOCK = 1.15;
+const LOCK_AGAIN = 0.95;
 /** How far in front of you it holds station. */
 const AHEAD = 36;
 
 interface Part {
   g: THREE.Group;
   mat: THREE.LineBasicMaterial;
+  fill: THREE.MeshBasicMaterial;
   /** World position and hit radius. */
   pos: V3;
   r: number;
   hp: number;
+  max: number;
   alive: boolean;
   /** Takes damage (glowing) or shrugs shots off. */
   open: boolean;
@@ -118,7 +139,8 @@ const GEO = {
 function makePart(geo: THREE.BufferGeometry, r: number, hp = 0): Part {
   const g = wire(geo, COOL, 0);
   const mat = (g.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial;
-  return { g, mat, pos: new THREE.Vector3(), r, hp, alive: true, open: false, flash: 0 };
+  const fill = (g.children[0] as THREE.Mesh).material as THREE.MeshBasicMaterial;
+  return { g, mat, fill, pos: new THREE.Vector3(), r, hp, max: hp, alive: true, open: false, flash: 0 };
 }
 
 export class Lattice {
@@ -152,6 +174,8 @@ export class Lattice {
   private cool = 3;
   private fireCd = 2;
   private t = 0;
+  /** Times it's been staggered: each takes more than the last. */
+  private staggers = 0;
   private debris: { o: THREE.Object3D; v: V3; spin: V3; life: number }[] = [];
   private beams: THREE.Mesh[] = [];
   private lanes: THREE.LineSegments[] = [];
@@ -399,8 +423,8 @@ export class Lattice {
       };
       this.host.charge(warn, this.center);
     } else {
-      const warn = Math.max(1.4, 2.8 - coreLost * 1.4);
-      this.attack = { k: 'lance', t: 0, warn, lock: warn - 0.7, dmg: 0, tgt: P.u.clone(), locked: false, again: coreLost > 0.5 };
+      const warn = Math.max(2.1, 3.1 - coreLost * 1.2);
+      this.attack = { k: 'lance', t: 0, warn, lock: warn - LOCK, dmg: 0, tgt: P.u.clone(), locked: false, again: coreLost > 0.5 };
       this.host.charge(warn, this.center);
     }
   }
@@ -490,16 +514,20 @@ export class Lattice {
         const lead = this.place(P.u, P.f, 0, P.speed * (A.warn - A.t) * 0.9, new THREE.Vector3());
         A.tgt.lerp(lead, damp(4, dt)).normalize();
       }
-      if (!A.locked && A.dmg >= STAGGER) {
+      if (A.t < A.warn && A.dmg >= this.staggerAt) {
         this.attack = { k: 'stagger', t: 0 };
+        this.staggers++;
         this.target.visible = false;
+        this.host.clearStrikes(); // locked or not, it doesn't land
         this.host.shout('STAGGER');
+        this.host.staggered(this.core.pos);
         this.particles.burst(this.core.pos, WHITE, 120, 24, 0.8);
         return;
       }
       if (!A.locked && A.t >= A.lock) {
         A.locked = true;
         this.host.strike(A.tgt, this.core.pos.clone(), A.warn - A.lock, 6);
+        this.host.locked(A.tgt);
       }
       this.target.visible = !A.locked;
       if (!A.locked) {
@@ -509,8 +537,10 @@ export class Lattice {
         (this.target.material as THREE.LineBasicMaterial).opacity = 0.5 + 0.5 * Math.sin(A.t * 12);
       }
       if (A.t > A.warn + 0.6) {
-        if (A.again) this.attack = { ...A, t: A.warn * 0.4, lock: A.warn - 0.5, again: false, locked: false, dmg: 0, tgt: P.u.clone() };
-        else this.endAttack(Math.max(1.2, 2.6 - coreLost * 1.2));
+        if (A.again) {
+          this.attack = { ...A, t: A.warn * 0.35, lock: A.warn - LOCK_AGAIN, again: false, locked: false, dmg: 0, tgt: P.u.clone() };
+          this.host.charge(A.warn * 0.65, this.center);
+        } else this.endAttack(Math.max(1.2, 2.6 - coreLost * 1.2));
       }
     } else if (A.k === 'stagger') {
       if (A.t > 3) this.endAttack(1.5);
@@ -573,6 +603,8 @@ export class Lattice {
     const tint = (p: Part, base: THREE.Color) => {
       p.flash = Math.max(0, p.flash - dt * 6);
       p.mat.color.copy(p.open ? HOT : base).lerp(WHITE, p.flash);
+      // The faces light up too, strobing under steady fire: edges alone hardly show a hit.
+      p.fill.color.copy(HOT).lerp(WHITE, 0.4).multiplyScalar(p.flash * (Math.sin(t * 70) > 0 ? 0.9 : 0.25));
     };
 
     // Arms: a curve from the body out to the tip, idle in the face plane or reaching down to a lane.
@@ -631,7 +663,7 @@ export class Lattice {
     }
 
     // Core: the triangles lock into a lens while a lance charges.
-    const lance = A?.k === 'lance' && !A.locked;
+    const lance = A?.k === 'lance' && A.t < A.warn;
     const stag = A?.k === 'stagger';
     const charge = A?.k === 'lance' ? Math.min(1, A.t / A.warn) : 0;
     this.triHolders.forEach((h, i) => {
@@ -644,17 +676,21 @@ export class Lattice {
         h.rotation.y += dt * (0.5 - i * 0.15) * (1 + coreLost);
         h.rotation.z += dt * 0.4;
       }
-      (this.tris[i].material as THREE.LineBasicMaterial).color.copy(lance || stag ? HOT : this.stage === 2 ? GOLD : COOL);
+      const m = this.tris[i].material as THREE.LineBasicMaterial;
+      m.color.copy(lance || stag ? HOT : this.stage === 2 ? GOLD : COOL);
+      // Triangles knocked out of the lens go dark (outermost first): how close the charge is to breaking.
+      m.opacity = stag || (A?.k === 'lance' && this.cracks(A.dmg) > 2 - i) ? 0.12 : 0.9;
     });
     this.core.g.rotation.x += dt * 0.6;
     this.core.g.rotation.y += dt * 0.9;
     this.core.open = this.stage === 2 && (lance || stag);
     this.core.pos.copy(this.center);
     tint(this.core, this.stage === 2 ? GOLD : COOL);
+    this.core.g.scale.setScalar(1.5 * (1 + 0.18 * this.core.flash));
     const gm = this.coreGlow.material as THREE.MeshBasicMaterial;
     this.coreGlow.scale.setScalar((1 + charge * 1.2 + 0.06 * Math.sin(t * 6)) * (stag ? 1.8 : 1));
     gm.opacity = 0.25 + charge * 0.5 + (stag ? 0.4 : 0);
-    gm.color.copy(lance || stag ? HOT : COOL);
+    gm.color.copy(lance || stag ? HOT : COOL).lerp(WHITE, this.core.flash * 0.6);
   }
 
   private updateDebris(dt: number) {
@@ -700,9 +736,10 @@ export class Lattice {
       if (p.distanceTo(part.pos) > part.r) continue;
       if (!part.open) {
         if (Math.random() < 0.3) this.particles.burst(p, COOL, 3, 6, 0.25);
+        this.host.blocked(p);
         return 'block';
       }
-      this.damage(part, dmg);
+      this.damage(part, dmg, p);
       return 'hit';
     }
     return null;
@@ -713,16 +750,30 @@ export class Lattice {
     for (const part of this.parts()) if (part.open && p.distanceTo(part.pos) < r + part.r) this.damage(part, dmg);
   }
 
-  private damage(part: Part, dmg: number) {
+  private get staggerAt() { return STAGGER + STAGGER_MORE * this.staggers; }
+
+  /** Lens triangles out (0..3) for `dmg` done to this charge. */
+  private cracks(dmg: number) { return Math.min(3, Math.floor((dmg / this.staggerAt) * 3)); }
+
+  /** `at`: where the shot landed, if it was a shot. */
+  private damage(part: Part, dmg: number, at: V3 = part.pos) {
     const A = this.attack;
     if (part === this.core) {
       if (A?.k === 'stagger') dmg *= 2;
-      if (A?.k === 'lance') A.dmg += dmg;
+      if (A?.k === 'lance') {
+        const was = this.cracks(A.dmg);
+        A.dmg += dmg;
+        // (The third is the stagger itself.)
+        for (let n = was; n < Math.min(2, this.cracks(A.dmg)); n++) this.host.cracked(n, part.pos);
+      }
     }
     part.hp -= dmg;
     part.flash = 1;
-    if (Math.random() < 0.3) this.particles.burst(part.pos, HOT, 4, 8, 0.3);
-    if (part.hp > 0) return;
+    if (Math.random() < 0.5) this.particles.burst(at, HOT, 5, 12, 0.3);
+    if (part.hp > 0) {
+      this.host.struck(at, 1 - part.hp / part.max, part === this.core);
+      return;
+    }
     if (this.arms.some((a) => a.tip === part)) this.armDown(this.arms.find((a) => a.tip === part)!);
     else if (this.nodes.includes(part)) this.nodeDown(part);
     else if (part === this.core) this.coreDown();
@@ -781,6 +832,11 @@ export class Lattice {
   }
 
   // ------------------------------------------------------------------ for the autopilot and HUD
+
+  /** Where its open weak points are, for homing missiles. */
+  *openPoints(): Generator<V3> {
+    for (const part of this.parts()) if (part.open) yield part.pos;
+  }
 
   /** The open part nearest `from`: where to go and how high, or null if nothing's open. */
   openTarget(from: V3): { u: V3; alt: number } | null {
