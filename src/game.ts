@@ -78,6 +78,8 @@ interface Ring {
   radius: number;
   passed: boolean;
   mesh: THREE.Group;
+  /** In the slide: angle round the tube and height off the wall. */
+  at?: { th: number; h: number };
 }
 
 interface Transit {
@@ -111,7 +113,7 @@ interface Transit {
   tunnels: WarpTunnel[];
   slide?: Slide;
   /** Powerups floating in the slide: fly through to take. */
-  pods?: { pos: THREE.Vector3; kind: PickupKind; mesh: THREE.Object3D; pm: PickupMesh; age: number; taken: boolean }[];
+  pods?: { pos: THREE.Vector3; kind: PickupKind; mesh: THREE.Object3D; pm: PickupMesh; age: number; taken: boolean; at?: { d: number; th: number; h: number } }[];
 }
 
 const WHITE_TEXT = new THREE.Color(0xffffff);
@@ -514,19 +516,25 @@ export class Game {
       get mods() { return g.loadout.stack.length; },
       get bombImpact() { return g.bombSys.impact; },
       get hazards() {
-        const own = g.strikes.list.filter((x) => x.body === g.current);
-        return g.lattice && g.mode === 'surface' ? [...own, ...g.lattice.hazards({ u: g.u })] : own;
+        // (On the core, the Lattice says how to get out of the way: see boss.)
+        return g.strikes.list.filter((x) => x.body === g.current && x.body !== g.fight?.core);
       },
       get boss() {
         const L = g.lattice;
         if (!L || g.mode !== 'surface' || L.stage >= 3) return null;
-        return { u: L.u, target: L.openTarget(g.pos), gap: L.gapPoint({ u: g.u }) };
+        return { u: L.u, target: L.openTarget(g.pos, g.f), evade: L.evade({ u: g.u, f: g.f }) };
       },
       get launch() { return g.launchState(); },
       get transit() {
         const tr = g.transit;
         if (!tr) return null;
-        const wall = tr.wall && tr.haz ? { th: tr.wall.th, h: tr.wall.h, barrier: tr.haz.nextBarrier(tr.dist, tr.speed) } : null;
+        let goal: { ahead: number; th: number; h: number; pod: boolean } | null = null;
+        if (tr.wall) {
+          // The next thing worth flying through: a powerup in reach before any ring.
+          for (const o of tr.pods ?? []) if (!o.taken && o.at && o.at.d > tr.dist && o.at.d < tr.dist + 330 && (!goal || o.at.d < tr.dist + goal.ahead)) goal = { ahead: o.at.d - tr.dist, th: o.at.th, h: o.at.h, pod: true };
+          if (!goal) for (const o of tr.rings) if (!o.passed && o.at && o.dist > tr.dist && (!goal || o.dist < tr.dist + goal.ahead)) goal = { ahead: o.dist - tr.dist, th: o.at.th, h: o.at.h, pod: false };
+        }
+        const wall = tr.wall && tr.haz ? { th: tr.wall.th, h: tr.wall.h, goal, barrier: tr.haz.nextBarrier(tr.dist, tr.speed) } : null;
         // On the slide, sideways and up are the ship's own (it rides round the wall).
         if (wall) return { pos: g.pos, tan: g.frame.tan, up: g.up, right: g.dvRight.crossVectors(g.frame.tan, g.up).normalize(), rocks: tr.rocks, rings: tr.rings, wall };
         return { pos: g.pos, tan: g.frame.tan, up: g.frame.up, right: g.railRight, rocks: tr.rocks, rings: tr.rings, wall };
@@ -2235,13 +2243,14 @@ export class Game {
     const anyTh = () => Math.random() * Math.PI * 2;
     const H = (lo: number, hi: number) => THREE.MathUtils.lerp(T.slideHMin + lo, T.slideHMin + hi, Math.random());
     const gate = (d: number) => {
-      const pos = wallPoint(sl, d, anyTh(), H(2.5, 6.5));
+      const th = anyTh(), h = H(2.5, 6.5);
+      const pos = wallPoint(sl, d, th, h);
       const mesh = ringMesh(2.6);
       mesh.position.copy(pos);
       sl.rail.frameAt(d, fr);
       orient(mesh, fr.up, fr.tan);
       this.scene.add(mesh);
-      tr.rings.push({ dist: d, pos, radius: 2.6, passed: false, mesh });
+      tr.rings.push({ dist: d, pos, radius: 2.6, passed: false, mesh, at: { th, h } });
     };
     const rock = (d: number) => {
       const radius = 1 + Math.random() * 1.8;
@@ -2252,7 +2261,8 @@ export class Game {
       tr.rocks.push({ pos, radius, spin: randomUnit(new THREE.Vector3()).multiplyScalar(1 + Math.random() * 2), mesh });
     };
     const pod = (d: number, kind: PickupKind) => {
-      const pos = wallPoint(sl, d, anyTh(), H(1, 3));
+      const th = anyTh(), h = H(1, 3);
+      const pos = wallPoint(sl, d, th, h);
       const info = PICKUP_INFO[kind];
       const pm = pickupMesh(kind);
       const mesh = pm.root;
@@ -2261,7 +2271,7 @@ export class Game {
       mesh.add(glow);
       mesh.position.copy(pos);
       this.scene.add(mesh);
-      tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false });
+      tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false, at: { d, th, h } });
     };
     const mod = () => this.loadout.pick();
     // One run along the coil, thickening steadily the further you go: score gates, a scatter of rocks,
@@ -2526,7 +2536,7 @@ export class Game {
     const tr = this.transit!;
     const rock = tr.rocks[i];
     this.particles.burst(rock.pos, COL.rock, 30, 12);
-    this.audio.kill(THREE.MathUtils.clamp(rock.radius / 8, 0.15, 0.5), 0, this.at(rock.pos, 1.2));
+    this.audio.rockBoom(THREE.MathUtils.clamp(rock.radius / 6, 0.15, 0.5), this.at(rock.pos, 1.2));
     this.scene.remove(rock.mesh);
     tr.rocks.splice(i, 1);
   }

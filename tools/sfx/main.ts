@@ -37,6 +37,10 @@ const GROUPS: Group[] = [
       ['combo chain ×6', async () => { for (let i = 0; i < 6; i++) { audio.kill(0.15, i); await wait(0.25); } }],
       ['far off', () => audio.kill(0.35, 0, { far: 0.8, gain: 0.6 })],
     ] },
+    { id: 'rockBoom', name: 'Tunnel rock', when: 'A rock blown up in a warp or the slide: a muffled thud.', vars: [
+      ['small', () => audio.rockBoom(0.15)],
+      ['big', () => audio.rockBoom(0.5)],
+    ] },
     { id: 'tick', name: 'Tick', when: 'Your shot lands on something that doesn\'t die yet.', vars: [
       ['one', () => audio.tick()],
       ['burst of hits', async () => { for (let i = 0; i < 6; i++) { audio.tick({ pan: (i % 2 ? 0.3 : -0.3) }); await wait(0.09); } }],

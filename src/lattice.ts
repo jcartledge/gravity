@@ -838,53 +838,73 @@ export class Lattice {
     for (const part of this.parts()) if (part.open) yield part.pos;
   }
 
-  /** The open part nearest `from`: where to go and how high, or null if nothing's open. */
-  openTarget(from: V3): { u: V3; alt: number } | null {
-    let best: Part | null = null, bd = Infinity;
-    for (const part of this.parts()) {
+  /**
+   * The open part to shoot at from `from`, heading `f`: the one on the near side (its armour hides the
+   * far ones) and nearest the line of fire, leaning to one already worn down, and kept until it closes or breaks (hopping between them, shots land on neither).
+   * Null if nothing's open.
+   */
+  private aimAt: Part | null = null;
+  openTarget(from: V3, f: V3): { u: V3; alt: number } | null {
+    const kept = this.aimAt?.alive && this.aimAt.open ? this.aimAt : null;
+    let best = kept, bd = Infinity;
+    if (!kept) for (const part of this.parts()) {
       if (!part.open) continue;
-      const d = part.pos.distanceTo(from);
+      const away = v1.copy(part.pos).sub(from);
+      const d = away.length() * 0.1 + away.normalize().angleTo(f) + 0.3 * (part.hp / part.max);
       if (d < bd) { bd = d; best = part; }
     }
+    this.aimAt = best;
     if (!best) return null;
     const u = new THREE.Vector3();
     const alt = this.body.locate(best.pos, u);
     return { u, alt };
   }
 
-  /** Ground danger: lane points ahead of a furrow, the target ring, a rolling shock ring where you are. */
-  hazards(P: { u: V3 }): { u: V3; r: number }[] {
+  /**
+   * For the autopilot: the way to fly right now to be missed by the attack under way, or null when you're
+   * already clear (or there's time yet, better spent shooting).
+   *
+   * Furrow and quake ride along with the boss, and the boss keeps pace with you, swinging round to stay in
+   * front of your nose. So turning one way slides you the *other* way across its lanes and gaps: to get to a
+   * gap on the right, fly left. Once there, pointing back at the boss holds you there.
+   */
+  evade(P: { u: V3; f: V3 }): V3 | null {
     const A = this.attack;
-    const out: { u: V3; r: number }[] = [];
-    if (!A) return out;
-    if (A.k === 'furrow') {
-      for (let i = 0; i < A.arms.length; i++) {
-        for (let z = 10; z <= 150; z += 7) out.push({ u: this.laneU(this.face, A.xs[i], z, new THREE.Vector3()), r: 3.5 });
-      }
-    } else if (A.k === 'lance' && !A.locked) out.push({ u: A.tgt.clone(), r: 7 });
-    else if (A.k === 'quake') {
-      const b = this.body;
-      const dist = this.u.angleTo(P.u) * b.radius;
-      const me = this.local(this.face, P.u);
-      const bearing = Math.atan2(me.x, me.z);
-      const inGap = A.gaps.some((g) => Math.abs(Math.atan2(Math.sin(bearing - g), Math.cos(bearing - g))) < A.gw / 2);
-      if (!inGap && A.r.some((r) => r > 0 && dist - r < 25 && dist > r)) out.push({ u: P.u.clone(), r: 6 });
-    }
-    return out;
-  }
-
-  /** For the autopilot in a quake: the middle of the nearest gap, as a ground point at your distance. */
-  gapPoint(P: { u: V3 }): V3 | null {
-    const A = this.attack;
-    if (A?.k !== 'quake') return null;
+    if (!A) return null;
     const b = this.body;
+    if (A.k === 'lance') {
+      // The strike stays where it locked. It takes well under a second to clear, so keep shooting till then:
+      // that may yet break it.
+      const left = A.warn - A.t;
+      if (!A.locked || left > 0.65 || left < 0) return null;
+      const across = v1.crossVectors(P.f, P.u).normalize();
+      const off = v2.copy(P.u).sub(A.tgt).dot(across);
+      return across.clone().multiplyScalar(off < 0 ? -1 : 1);
+    }
+    if (A.k === 'stagger') return null;
+    const side = new THREE.Vector3().crossVectors(this.face, this.u).normalize().negate();
     const me = this.local(this.face, P.u);
+    if (A.k === 'furrow') {
+      // The beams set off from the boss and pass you a moment after they fire.
+      const left = A.warn + (A.fire * (me.z - 10)) / 140 - A.t;
+      if (left < -0.15) return null;
+      const lanes = A.xs.filter((_, i) => A.arms[i]?.tip.alive);
+      const CLEAR = 4;
+      if (lanes.every((x) => Math.abs(me.x - x) > CLEAR)) return null;
+      // Nearest strip of ground between or outside the lanes.
+      let to = Infinity;
+      for (const x of lanes) for (const c of [x - CLEAR - 0.5, x + CLEAR + 0.5]) {
+        if (lanes.every((o) => Math.abs(c - o) > CLEAR) && Math.abs(c - me.x) < Math.abs(to - me.x)) to = c;
+      }
+      const need = to - me.x;
+      if (!isFinite(need) || left > 0.75 + Math.abs(need) / 6) return null;
+      return side.multiplyScalar(-Math.sign(need));
+    }
+    const dist = this.u.angleTo(P.u) * b.radius;
+    if (A.t >= A.warn && A.r.every((r) => r > dist + 1.5)) return null; // it's gone by
     const bearing = Math.atan2(me.x, me.z);
-    const g = A.gaps.reduce((p, q) => (Math.abs(Math.atan2(Math.sin(q - bearing), Math.cos(q - bearing))) < Math.abs(Math.atan2(Math.sin(p - bearing), Math.cos(p - bearing))) ? q : p));
-    const dist = Math.max(30, this.u.angleTo(P.u) * b.radius);
-    const side = v1.crossVectors(this.face, this.u).normalize().negate();
-    const dir = v2.copy(this.face).multiplyScalar(Math.cos(g)).addScaledVector(side, Math.sin(g));
-    const th = dist / b.radius;
-    return this.u.clone().multiplyScalar(Math.cos(th)).addScaledVector(dir, Math.sin(th)).normalize();
+    const off = A.gaps.map((g) => Math.atan2(Math.sin(g - bearing), Math.cos(g - bearing))).reduce((p, q) => (Math.abs(q) < Math.abs(p) ? q : p));
+    if (Math.abs(off) < A.gw * 0.25) return null;
+    return side.multiplyScalar(Math.cos(bearing)).addScaledVector(this.face, -Math.sin(bearing)).multiplyScalar(-Math.sign(off));
   }
 }

@@ -742,6 +742,29 @@ export class Audio {
     }
   }
 
+  /**
+   * A rock blown up in a tunnel: really muffled, a dull thud as if through a thick wall. Everything goes through
+   * a steep lowpass, so there's no crack or fizz, just the thump and a bit of rumble rolling on.
+   */
+  rockBoom(size: number, p: Pos = {}) {
+    if (!this.ok('rock', 0.05, 1)) return;
+    const ctx = this.ctx!;
+    const out = this.out(p, { verb: 0.12 });
+    // Two in a row: 24 dB an octave.
+    const lp = [0, 1].map(() => {
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.value = 340 - size * 100;
+      f.Q.value = 0.6;
+      return f;
+    });
+    lp[0].connect(lp[1]).connect(out);
+    const pv = 0.85 + Math.random() * 0.3;
+    this.noise(lp[0], { type: 'lowpass', f0: 500 * pv, f1: 70, attack: 0.012, hold: 0.05, dur: 0.5 + size * 0.5, vol: 0.6 });
+    this.tone(lp[0], { wave: 'triangle', f0: 150 * pv, f1: 45, sweep: 0.18, attack: 0.008, dur: 0.35, vol: 0.38 });
+    this.tone(lp[0], { wave: 'sine', f0: 85 * pv, f1: 32, attack: 0.008, dur: 0.6 + size * 0.4, vol: 0.45 });
+  }
+
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
   bigBoom(p: Pos = {}, chord: number[] = [220, 261.6, 329.6]) {
     if (!this.ok('bigboom', 0.2, 2)) return;

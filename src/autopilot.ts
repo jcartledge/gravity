@@ -30,8 +30,8 @@ export interface DemoView {
   /** Powerup levels carried (out of CFG.power.cap). */
   mods: number;
   bombImpact: V3;
-  /** On the core: the Lattice's ground point, its open weak point (if any) and, in a quake, the gap to fly for. */
-  boss: null | { u: V3; target: { u: V3; alt: number } | null; gap: V3 | null };
+  /** On the core: the Lattice's ground point, its open weak point (if any), and the way to fly to be missed by its attack (if it matters yet). */
+  boss: null | { u: V3; target: { u: V3; alt: number } | null; evade: V3 | null };
   /** Strikes coming down: ground spots (surface directions) and their radius. */
   hazards: readonly { u: V3; r: number }[];
   launch: { state: 'none' | 'locked' | 'ready'; link: Link | null };
@@ -42,8 +42,8 @@ export interface DemoView {
     right: V3;
     rocks: readonly { pos: V3; radius: number }[];
     rings: readonly { pos: V3; passed: boolean }[];
-    /** On the slide: angle round the tube, height off the wall, and the next barrier (gap where it'll be on arrival). */
-    wall: null | { th: number; h: number; barrier: null | { ahead: number; gap: number; gapHalf: number; height: number } };
+    /** On the slide: angle round the tube, height off the wall, the next powerup or ring, and the next barrier (gap where it'll be on arrival). */
+    wall: null | { th: number; h: number; goal: null | { ahead: number; th: number; h: number; pod: boolean }; barrier: null | { ahead: number; gap: number; gapHalf: number; height: number } };
   };
 }
 
@@ -211,16 +211,15 @@ export class Autopilot implements Controls {
     // Inside Kettle: the anchors on the chamber wall, then the Lattice on the core.
     const fort = this.nearestOf(v, 'anchor');
     const boss = v.boss;
-    if (boss?.gap) {
-      // A shock ring's rolling out: get into its gap.
-      steer = this.steerToward(v, this.dirTo(v, boss.gap));
-      this.intent = 'lattice · gap';
-    } else if (boss?.target) {
-      // A weak point's open and down in the band: a run at it, at its height.
-      steer = this.attack(v, boss.target.u);
-      target = boss.target.u;
-      this.altTarget = THREE.MathUtils.clamp(boss.target.alt, b.altMin + 0.6, b.altMax - 0.5);
-      this.intent = 'lattice';
+    // In the thick of the boss's attack: nothing else gets a say in the steering.
+    const pressed = !!boss && (!!boss.evade || !!boss.target);
+    if (boss && pressed) {
+      // A weak point's open and down in the band: at its height, nose on it. (Straight at it, no swinging out
+      // for a run: it keeps pace in front.) If its attack is about to land, out of the way comes first.
+      if (boss.target) this.altTarget = THREE.MathUtils.clamp(boss.target.alt, b.altMin + 0.6, b.altMax - 0.5);
+      steer = this.steerToward(v, boss.evade ? want.copy(boss.evade) : this.dirTo(v, boss.target!.u));
+      this.extending = false;
+      this.intent = boss.evade ? 'lattice · evading' : 'lattice';
     } else if (boss) {
       // Nothing open: keep it in front, a way off, ready for the next wind-up.
       const d = v.u.angleTo(boss.u) * b.radius;
@@ -330,7 +329,7 @@ export class Autopilot implements Controls {
 
     // Opportunistic: running (nearly) empty, an enemy carrying a powerup close by is worth a detour, while
     // nothing more pressing (a bomb run, the way out) is under way. Once armed, more come naturally.
-    const busy = this.runIn || this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
+    const busy = pressed || this.runIn || this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
     this.huntCool -= this.dt;
     if (!busy && v.mods < HUNT_BELOW && this.huntCool <= 0) {
       const c = this.chase(this.nearest(v, v.enemies.filter((e) => e.carry && !this.ignored(e)), CARRIER_RANGE));
@@ -347,7 +346,7 @@ export class Autopilot implements Controls {
     }
 
     // Pickups nearby beat everything except burning.
-    if (!this.burning && !this.runIn) {
+    if (!this.burning && !this.runIn && !pressed) {
       const p = this.chase(this.nearest(v, v.pickups.filter((x) => !this.ignored(x)), 45));
       if (p) {
         b.locate(p.pos, n);
@@ -361,7 +360,14 @@ export class Autopilot implements Controls {
     // avoidance gets the last word on steering and sets a height floor that dodging can't undercut.
     // Committed to a run on a guard: no hopping or swerving off the line; low, so auto-fire hits it.
     if (this.runIn) this.altTarget = b.altMin + 0.6;
-    else steer = this.dodge(v, steer);
+    else {
+      // (Pressed by the boss: hop bullets, but hold the line.)
+      const aim = this.altTarget;
+      const s = this.dodge(v, steer);
+      if (!pressed) steer = s;
+      // Its weak points are open for a moment only: with a clear shot at one, stay on its level.
+      else if (boss?.target && !boss.evade) this.altTarget = aim;
+    }
     // Bombs it needs for the key (or the master key) are spoken for; any over that can clear a hot spot.
     const ring = b.ring?.armed && b.ring.master.alive ? b.ring.master : null;
     this.panicBomb(v, (key ?? ring)?.hp ?? 0);
@@ -371,7 +377,7 @@ export class Autopilot implements Controls {
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     // Snappier while hopping off a layer: the last half-unit matters as much as the first.
-    this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 ? 1.6 : 0.6), -1, 1);
+    this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 || pressed ? 1.6 : 0.6), -1, 1);
   }
 
   private panicCd = 0;
@@ -795,6 +801,15 @@ export class Autopilot implements Controls {
 
   // ---------------------------------------------------------------- transit
 
+  /** How fast it's going round the slide's wall (rad/s), from the angle last frame. */
+  private thRate = 0;
+  private lastTh: number | null = null;
+  /** Sideways push to swing round the slide from angle `th` to `to`, easing off early so it doesn't overshoot. */
+  private swing(th: number, to: number) {
+    const at = th + this.thRate * 0.25;
+    return THREE.MathUtils.clamp(Math.atan2(Math.sin(to - at), Math.cos(to - at)) * 6, -4, 4);
+  }
+
   /** Strafe: dodge rocks that are about to hit, otherwise thread the gates. */
   private flyTransit(v: DemoView) {
     const t = v.transit!;
@@ -815,10 +830,25 @@ export class Autopilot implements Controls {
     }
     this.intent = goal ? 'gate' : 'cruise';
 
+    // In the slide, go by angle round the tube (across it is no guide: the wall curves up and away). Powerups
+    // first, then rings. A swing right round takes about a second.
+    const bar = t.wall?.barrier;
+    const g = t.wall?.goal;
+    if (t.wall) {
+      const d = t.wall.th - (this.lastTh ?? t.wall.th);
+      this.thRate = this.dt > 0 ? d / this.dt : 0;
+      this.lastTh = t.wall.th;
+    } else this.lastTh = null;
+    if (t.wall && g) {
+      tx = this.swing(t.wall.th, g.th);
+      ty = (g.h - t.wall.h) * 1.5;
+      this.intent = g.pod ? 'pickup' : 'gate';
+    }
+
     for (const rock of t.rocks) {
       rel.copy(rock.pos).sub(t.pos);
       const ahead = rel.dot(t.tan);
-      if (ahead < 0 || ahead > 45) continue;
+      if (ahead < 0 || ahead > (t.wall ? 65 : 45)) continue;
       const x = rel.dot(t.right);
       const y = rel.dot(t.up);
       const miss = Math.hypot(x, y);
@@ -832,15 +862,14 @@ export class Autopilot implements Controls {
     }
 
     // Slide barriers come first: hop a low band, else swing round to where its gap will be.
-    const bar = t.wall?.barrier;
-    if (t.wall && bar && bar.ahead < 420) {
+    // (Unless there's something to pick up well before the barrier, with time to come round for its gap after.)
+    if (t.wall && bar && bar.ahead < 200 && !(g && g.ahead < bar.ahead - 110)) {
       const hop = bar.height < CFG.transfer.slideHMax - 0.5;
-      const miss = Math.atan2(Math.sin(bar.gap - t.wall.th), Math.cos(bar.gap - t.wall.th));
       if (hop) {
         ty = (bar.height + 1.5 - t.wall.h) * 2;
-        if (this.intent !== 'evading') tx = 0;
+        if (this.intent !== 'evading' && !g) tx = 0;
       } else {
-        tx = THREE.MathUtils.clamp(miss * 6, -2, 2) * 2;
+        tx = this.swing(t.wall.th, bar.gap);
         ty = (2 - t.wall.h) * 0.5;
       }
       this.intent = 'gate';
