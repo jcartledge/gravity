@@ -153,6 +153,7 @@ function autoGoal(intent: string): string {
   if (intent.startsWith('route') || intent.startsWith('burn')) return `gate → ${to}`;
   if (intent === 'attacking anchor') return 'anchors';
   if (intent.startsWith('lattice')) return 'lattice';
+  if (intent === 'fighting wave') return 'wave';
   if (intent === 'bombing master key') return 'master key';
   if (intent === 'final gate') return 'final gate';
   if (intent === 'raiding depot') return 'depot';
@@ -512,6 +513,7 @@ export class Game {
       get enemies() { return g.field.enemies; },
       get enemyBullets() { return g.field.bullets.list; },
       get pickups() { return g.pickups.list; },
+      wants: (k) => k === 'hull' ? g.hull < CFG.ship.hull : k === 'bomb' ? g.bombs < CFG.bomb.max : g.loadout.need(k) > 0,
       get bombs() { return g.bombs; },
       get mods() { return g.loadout.stack.length; },
       get bombImpact() { return g.bombSys.impact; },

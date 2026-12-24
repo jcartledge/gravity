@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Body } from './body';
 import { CFG } from './config';
 import type { Controls } from './input';
+import type { PickupKind } from './powerups';
 import { keyShielded, type Link, type Structure, windowAxis } from './structures';
 import { tangentToward } from './sphere';
 
@@ -21,11 +22,13 @@ export interface DemoView {
   alt: number;
   pos: V3;
   /** tele: winding up an attack (a dasher about to lunge down its heading). */
-  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number; name: string }; carry?: unknown }[];
+  enemies: readonly { pos: V3; f: V3; alt: number; tele?: boolean; phase?: string; kind: { radius: number; name: string; wave?: boolean }; carry?: unknown }[];
   /** altTarget: the layer a bullet settles on (your altitude when it was fired). */
   enemyBullets: readonly { pos: V3; f: V3; speed: number; altTarget: number }[];
   speed: number;
-  pickups: readonly { pos: V3 }[];
+  pickups: readonly { pos: V3; alt: number; age: number; keep: boolean; kind: PickupKind }[];
+  /** Would picking one of these up do any good right now? */
+  wants(k: PickupKind): boolean;
   bombs: number;
   /** Powerup levels carried (out of CFG.power.cap). */
   mods: number;
@@ -79,6 +82,22 @@ const STALL = 120;
 const CARRIER_RANGE = 70;
 /** It only goes hunting with fewer powerups than this. */
 const HUNT_BELOW = 2;
+/**
+ * With fewer powerups than this, a wave is worth fighting: a quick clear pays out a weapon, and the next one
+ * doesn't come until this one's gone. Better armed than that, it gets on with the job.
+ */
+const WAVE_BELOW = 3;
+/** One wave at a time, once it's this close: seen through until it's clear, or it's taken this long. */
+const WAVE_NEAR = 80;
+const WAVE_GIVEUP = 16;
+/** Clear inside this many seconds and it paid out, so on to the next; otherwise back to the job for a while. */
+const WAVE_PAID = 7;
+const WAVE_REST = 12;
+/** A wave with this few left gets finished off, resting or not. */
+const WAVE_FINISH = 2;
+/** Pickups: how far off one's worth going for, and the time to spare it wants before it blinks out. */
+const PICKUP_RANGE = 130;
+const PICKUP_SPARE = 0.3;
 /** How long it fights in a hollow (after its powerups) before heading back out. */
 const HOLLOW_TIME = 45;
 /** Chasing one carrier or pickup longer than this means circling it: give it up for a while. */
@@ -189,6 +208,7 @@ export class Autopilot implements Controls {
     // Right of the heading, by local up (which is -u inside a hollow).
     right.crossVectors(v.f, b.upAt(v.u, rel)).normalize();
     this.altTarget = (b.altMin + b.altMax) * 0.5;
+    const fight = this.takeOnWave(v);
     this.runIn = false;
 
     const key = this.nearestKey(v);
@@ -233,6 +253,10 @@ export class Autopilot implements Controls {
       b.locate(v.bombImpact, ground);
       this.bomb = v.bombs > 0 && ground.angleTo(fort.u) * b.radius < CFG.bomb.radius * 0.55;
       this.intent = `attacking ${fort.kind}`;
+    } else if (fight.length) {
+      // Short of powerups with a wave up: clear it. It holds station in front, so it's the quickest way to a
+      // weapon there is, and the job can wait a few seconds.
+      steer = this.fightWave(v, fight);
     } else if (exit && (!prize || this.time > HOLLOW_TIME)) {
       // In a hollow with its powerups taken (or time's up): back to the hole, skimming the floor to drop in.
       steer = this.steerToward(v, this.dirTo(v, exit.u));
@@ -329,10 +353,11 @@ export class Autopilot implements Controls {
 
     // Opportunistic: running (nearly) empty, an enemy carrying a powerup close by is worth a detour, while
     // nothing more pressing (a bomb run, the way out) is under way. Once armed, more come naturally.
-    const busy = pressed || this.runIn || this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
+    const busy = pressed || fight.length > 0 || this.runIn || this.burning || this.intent.startsWith('bombing') || this.intent.startsWith('diving') || this.intent.startsWith('out');
     this.huntCool -= this.dt;
     if (!busy && v.mods < HUNT_BELOW && this.huntCool <= 0) {
-      const c = this.chase(this.nearest(v, v.enemies.filter((e) => e.carry && !this.ignored(e)), CARRIER_RANGE));
+      const c = this.chase(this.nearest(v, v.enemies.filter((e) => e.carry && !this.ignored(e)), CARRIER_RANGE * (this.hunting ? 1 : 0.8)));
+      this.hunting = !!c;
       if (c) {
         b.locate(c.pos, n);
         steer = this.attack(v, n);
@@ -347,13 +372,15 @@ export class Autopilot implements Controls {
 
     // Pickups nearby beat everything except burning.
     if (!this.burning && !this.runIn && !pressed) {
-      const p = this.chase(this.nearest(v, v.pickups.filter((x) => !this.ignored(x)), 45));
+      const p = this.bestPickup(v);
       if (p) {
         b.locate(p.pos, n);
-        // Like a ground target: too close and off to the side, fly on and come round rather than circle it.
-        steer = this.attack(v, n);
+        steer = this.collectRun(v, n);
+        // At its height too: flying over the top of one doesn't take it.
+        this.altTarget = THREE.MathUtils.clamp(p.alt, b.altMin + 0.3, b.altMax - 0.3);
+        target = n;
         this.intent = 'pickup';
-      }
+      } else this.going = null;
     }
 
     // Bullets first, then structures: a post is a certain hit, a bullet only a likely one, so structure
@@ -364,7 +391,10 @@ export class Autopilot implements Controls {
       // (Pressed by the boss: hop bullets, but hold the line.)
       const aim = this.altTarget;
       const s = this.dodge(v, steer);
-      if (!pressed) steer = s;
+      // (Nearly on a powerup: hop, but don't swerve off it.)
+      const taking = this.going && target && !this.wide && v.u.angleTo(target) * b.radius < 18;
+      if (taking && v.alt - aim < 2 && aim - v.alt < 2) this.altTarget = aim;
+      if (!pressed && !taking) steer = s;
       // Its weak points are open for a moment only: with a clear shot at one, stay on its level.
       else if (boss?.target && !boss.evade) this.altTarget = aim;
     }
@@ -377,7 +407,7 @@ export class Autopilot implements Controls {
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     // Snappier while hopping off a layer: the last half-unit matters as much as the first.
-    this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 || pressed ? 1.6 : 0.6), -1, 1);
+    this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 || pressed || fight.length > 0 || this.going ? 1.6 : 0.6), -1, 1);
   }
 
   private panicCd = 0;
@@ -618,6 +648,110 @@ export class Autopilot implements Controls {
       return 0;
     }
     return this.steerToward(v, dir);
+  }
+
+  /** The wave to fight, if it's on: empty when there's none up, it's well enough armed, or there's a job to finish. */
+  private takeOnWave(v: DemoView) {
+    const wave = v.enemies.filter((e) => e.kind.wave);
+    this.waveCool -= this.dt;
+    if (!wave.length) {
+      if (this.onWave && this.waveAge > WAVE_PAID) this.waveCool = WAVE_REST;
+      this.onWave = false;
+      this.waveAge = 0;
+      return wave;
+    }
+    this.waveAge += this.dt;
+    if (this.onWave) {
+      this.waveT += this.dt;
+      if (this.waveT > WAVE_GIVEUP) { this.onWave = false; this.waveCool = WAVE_REST; }
+    } else if (!v.boss && !this.runIn && !this.burning && !this.intent.startsWith('bombing') && v.mods < WAVE_BELOW
+      && (this.waveCool <= 0 || (wave.length <= WAVE_FINISH && this.waveT < WAVE_GIVEUP))
+      && wave.some((e) => e.pos.distanceTo(v.pos) < WAVE_NEAR)) {
+      this.onWave = true;
+      this.waveT = 0;
+    }
+    return this.onWave ? wave : [];
+  }
+  private onWave = false;
+  private waveAge = 0;
+  private waveT = 0;
+  private waveCool = 0;
+
+  /**
+   * Fight a wave. It keeps pace in front, so no runs and no flying out to come round: sweep the nose across
+   * the squadron onto whichever raider is nearest the line of fire (staying with it till it's gone), and
+   * match its height. Divers are left to the dodge.
+   */
+  private fightWave(v: DemoView, wave: DemoView['enemies']) {
+    const b = v.body;
+    this.extending = false;
+    this.intent = 'fighting wave';
+    let best = null as DemoView['enemies'][number] | null, bestA = Infinity;
+    for (const e of wave) {
+      rel.copy(e.pos).sub(v.pos);
+      const ahead = rel.dot(v.f), side = rel.dot(right);
+      // Off to the side or behind costs most; then distance; the one it's on already gets a head start.
+      const a = Math.abs(Math.atan2(side, ahead)) + rel.length() * 0.01 - (e === this.prey ? 0.15 : 0) + (e.phase === 'dive' ? 0.6 : 0);
+      if (a < bestA) { bestA = a; best = e; }
+    }
+    this.prey = best;
+    if (!best) return 0;
+    this.altTarget = THREE.MathUtils.clamp(best.alt, b.altMin + 0.6, b.altMax - 0.5);
+    b.locate(best.pos, n);
+    // The squadron swings as you turn, so aim ahead of its drift across the nose.
+    const dir = this.dirTo(v, n);
+    const a = Math.atan2(dir.dot(right), dir.dot(v.f));
+    const rate = best === this.preyWas && this.dt > 0 ? THREE.MathUtils.clamp((a - this.preyA) / this.dt, -2, 2) : 0;
+    this.preyWas = best;
+    this.preyA = a;
+    this.preyRate += (rate - this.preyRate) * Math.min(1, this.dt * 8);
+    return (a + this.preyRate * 0.15) * 4.5;
+  }
+  private hunting = false;
+  private prey: object | null = null;
+  private preyWas: object | null = null;
+  private preyA = 0;
+  private preyRate = 0;
+
+  /** Bearing (right positive) and distance along the ground to a surface point, and about how long to reach it. */
+  private reach(v: DemoView, u: V3) {
+    const d = this.dirTo(v, u);
+    const bearing = Math.atan2(d.dot(right), d.dot(v.f));
+    const dist = v.u.angleTo(u) * v.body.radius;
+    const r = v.speed / CFG.ship.turnRate;
+    // Inside the circle it turns: it can't be steered onto from here, only by flying on and coming round.
+    const x = Math.abs(dist * Math.sin(bearing)), y = dist * Math.cos(bearing);
+    const inside = Math.hypot(x - r, y) < r - CFG.power.collectRadius;
+    const t = dist / v.speed + (Math.abs(bearing) * 0.6) / CFG.ship.turnRate + (inside ? 2.2 : 0);
+    return { bearing, dist, inside, t };
+  }
+
+  /** The pickup to go for: soonest reached, of those it can use and can get to before they blink out. */
+  private going: object | null = null;
+  private bestPickup(v: DemoView) {
+    let best: DemoView['pickups'][number] | null = null, bestT = Infinity;
+    for (const p of v.pickups) {
+      if (this.ignored(p) || !v.wants(p.kind)) continue;
+      v.body.locate(p.pos, n);
+      const { dist, t } = this.reach(v, n);
+      if (dist > PICKUP_RANGE || (!p.keep && t + PICKUP_SPARE > CFG.power.life - p.age)) continue;
+      const cost = t - (p === this.going ? 0.7 : 0);
+      if (cost < bestT) { bestT = cost; best = p; }
+    }
+    if (best && best !== this.going) this.wide = false;
+    this.going = best;
+    return best;
+  }
+
+  /** Fly through a pickup: straight at it if the turn's there to be made, else out wide first and come round. */
+  private wide = false;
+  private collectRun(v: DemoView, u: V3) {
+    const { bearing, dist, inside } = this.reach(v, u);
+    const r = v.speed / CFG.ship.turnRate;
+    if (inside) this.wide = true;
+    else if (dist > r * 2.1 || Math.abs(bearing) < 0.5) this.wide = false;
+    this.extending = false;
+    return this.wide ? 0 : this.steerToward(v, this.dirTo(v, u)) * 2;
   }
 
   private extending = false;
