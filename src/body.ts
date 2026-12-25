@@ -162,6 +162,11 @@ export class Body {
     return this.inverted ? this.radius - alt : this.radius + alt;
   }
 
+  /** Distance along the ground between two surface directions. */
+  arc(a: THREE.Vector3, b: THREE.Vector3) {
+    return a.angleTo(b) * this.radius;
+  }
+
   worldPos(u: THREE.Vector3, alt: number, out: THREE.Vector3) {
     return out.copy(u).multiplyScalar(this.orbit(alt)).add(this.center);
   }

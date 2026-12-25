@@ -242,7 +242,7 @@ export class Autopilot implements Controls {
       this.intent = boss.evade ? 'lattice · evading' : 'lattice';
     } else if (boss) {
       // Nothing open: keep it in front, a way off, ready for the next wind-up.
-      const d = v.u.angleTo(boss.u) * b.radius;
+      const d = b.arc(v.u, boss.u);
       steer = d > 70 ? this.steerToward(v, this.dirTo(v, boss.u)) : 0;
       this.intent = 'lattice · waiting';
     } else if (fort) {
@@ -251,7 +251,7 @@ export class Autopilot implements Controls {
       target = fort.u;
       this.altTarget = b.altMin + 0.6;
       b.locate(v.bombImpact, ground);
-      this.bomb = v.bombs > 0 && ground.angleTo(fort.u) * b.radius < CFG.bomb.radius * 0.55;
+      this.bomb = v.bombs > 0 && b.arc(ground, fort.u) < CFG.bomb.radius * 0.55;
       this.intent = `attacking ${fort.kind}`;
     } else if (fight.length) {
       // Short of powerups with a wave up: clear it. It holds station in front, so it's the quickest way to a
@@ -261,7 +261,7 @@ export class Autopilot implements Controls {
       // In a hollow with its powerups taken (or time's up): back to the hole, skimming the floor to drop in.
       steer = this.steerToward(v, this.dirTo(v, exit.u));
       target = exit.u;
-      if (v.u.angleTo(exit.u) * b.radius < 35) this.altTarget = b.altMin;
+      if (b.arc(v.u, exit.u) < 35) this.altTarget = b.altMin;
       this.intent = `out → ${exit.to.name}`;
     } else if (prize) {
       b.locate(prize.pos, n);
@@ -272,7 +272,7 @@ export class Autopilot implements Controls {
     } else if (b.ring?.cleared) {
       // Crown's ring is down: up into the final gate on the pole.
       steer = this.steerToward(v, this.dirTo(v, b.ring.axis));
-      if (v.u.angleTo(b.ring.axis) * b.radius < 40) this.altTarget = b.altMax + 4;
+      if (b.arc(v.u, b.ring.axis) < 40) this.altTarget = b.altMax + 4;
       this.burning = true;
       this.intent = 'final gate';
     } else if (b.ring?.armed && b.ring.master.alive && keyShielded(b.ring.master)) {
@@ -302,7 +302,7 @@ export class Autopilot implements Controls {
       // The hatch is open and what's under it hasn't been seen: line up and skim the floor over the hole.
       steer = this.attack(v, hollow.u);
       target = hollow.u;
-      if (v.u.angleTo(hollow.u) * b.radius < 35 && !this.extending) this.altTarget = b.altMin;
+      if (b.arc(v.u, hollow.u) < 35 && !this.extending) this.altTarget = b.altMin;
       this.intent = `diving → ${hollow.to.name}`;
     } else if (hollow?.hatch?.alive && v.bombs > 0) {
       steer = this.bombRun(v, hollow.hatch);
@@ -392,7 +392,7 @@ export class Autopilot implements Controls {
       const aim = this.altTarget;
       const s = this.dodge(v, steer);
       // (Nearly on a powerup: hop, but don't swerve off it.)
-      const taking = this.going && target && !this.wide && v.u.angleTo(target) * b.radius < 18;
+      const taking = this.going && target && !this.wide && b.arc(v.u, target) < 18;
       if (taking && v.alt - aim < 2 && aim - v.alt < 2) this.altTarget = aim;
       if (!pressed && !taking) steer = s;
       // Its weak points are open for a moment only: with a clear shot at one, stay on its level.
@@ -433,7 +433,7 @@ export class Autopilot implements Controls {
     b.locate(v.bombImpact, ground);
     for (const s of b.structures) {
       if (!s.alive || (s.kind !== 'turret' && s.kind !== 'flak')) continue;
-      if (ground.angleTo(s.u) * b.radius < R + s.radius) value += 3;
+      if (b.arc(ground, s.u) < R + s.radius) value += 3;
     }
     if (value < PANIC_VALUE) return;
     this.bomb = true;
@@ -445,11 +445,11 @@ export class Autopilot implements Controls {
     const b = v.body;
     // Bombs land well ahead (further on light worlds): leave room to line up behind that lead.
     b.locate(v.bombImpact, ground);
-    const steer = this.attack(v, s.u, ground.angleTo(v.u) * b.radius);
+    const steer = this.attack(v, s.u, b.arc(ground, v.u));
     // Fly over it rather than round it, low enough for a short, accurate drop.
     this.altTarget = Math.min(b.altMax - 0.5, s.height + 2.5);
     // Compare along the surface: the predicted impact may be on its top, well above ground.
-    this.bomb = ground.angleTo(s.u) * b.radius < CFG.bomb.radius * 0.55;
+    this.bomb = b.arc(ground, s.u) < CFG.bomb.radius * 0.55;
     return steer;
   }
 
@@ -638,7 +638,7 @@ export class Autopilot implements Controls {
   private attack(v: DemoView, u: V3, lead = 0) {
     const dir = this.dirTo(v, u);
     const bearing = Math.abs(Math.atan2(dir.dot(right), dir.dot(v.f)));
-    const dist = v.u.angleTo(u) * v.body.radius;
+    const dist = v.body.arc(v.u, u);
     const turnR = v.speed / CFG.ship.turnRate;
     if (this.extending) {
       if (dist > turnR * 2.6 + lead) this.extending = false;
@@ -717,7 +717,7 @@ export class Autopilot implements Controls {
   private reach(v: DemoView, u: V3) {
     const d = this.dirTo(v, u);
     const bearing = Math.atan2(d.dot(right), d.dot(v.f));
-    const dist = v.u.angleTo(u) * v.body.radius;
+    const dist = v.body.arc(v.u, u);
     const r = v.speed / CFG.ship.turnRate;
     // Inside the circle it turns: it can't be steered onto from here, only by flying on and coming round.
     const x = Math.abs(dist * Math.sin(bearing)), y = dist * Math.cos(bearing);

@@ -811,7 +811,7 @@ export class Game {
     this.updateBeacons();
     if (this.finalGate && this.won <= 0) {
       const g = this.finalGate;
-      const horiz = this.u.angleTo(g.axis) * b.radius;
+      const horiz = b.arc(this.u, g.axis);
       if (!gate) b.worldPos(g.axis, g.alt, this.pullAt);
       this.charge = Math.max(this.charge, THREE.MathUtils.clamp(1 - horiz / 45, 0, 1) * THREE.MathUtils.smoothstep(this.alt, g.alt - 6, g.alt - g.r * 0.5));
       if (horiz < g.r + CFG.transfer.gateReach && Math.abs(this.alt - g.alt) < g.r) {
@@ -831,7 +831,7 @@ export class Game {
     // Holes through the shell: skim the floor over an open one and you drop through.
     const hole = this.nearestHole(b);
     this.updateHoles(dt, hole);
-    if (hole && this.alt < b.altMin + 2.2 && this.u.angleTo(hole.u) * b.radius < HOLE_R + 1) {
+    if (hole && this.alt < b.altMin + 2.2 && b.arc(this.u, hole.u) < HOLE_R + 1) {
       this.startDive(hole);
       return;
     }
@@ -1139,7 +1139,7 @@ export class Game {
     for (const h of b.holes) {
       const m = h.mesh;
       if (!m) continue;
-      const d = this.u.angleTo(h.u) * b.radius;
+      const d = b.arc(this.u, h.u);
       const low = 1 - THREE.MathUtils.smoothstep(this.alt, b.altMin + 2.2, b.altMin + 9);
       const k = h === near ? THREE.MathUtils.clamp(1 - d / 30, 0, 1) * low : 0;
       const vis = 1 - THREE.MathUtils.smoothstep(d, 50, 110);
@@ -1383,7 +1383,7 @@ export class Game {
     const b = this.current;
     for (const s of b.structures) {
       if (!s.alive || (s.kind !== 'turret' && s.kind !== 'flak')) continue;
-      if (this.u.angleTo(s.u) * b.radius < 45) return true;
+      if (b.arc(this.u, s.u) < 45) return true;
     }
     return false;
   }
@@ -1502,7 +1502,7 @@ export class Game {
     this.audio.strikeLand(this.at(g, 1.3));
     if (b !== this.current || this.mode !== 'surface') return;
     // A column: height doesn't save you, only getting out from under it.
-    if (this.u.angleTo(s.u) * b.radius < s.r && this.canBeHurt) this.hurt();
+    if (b.arc(this.u, s.u) < s.r && this.canBeHurt) this.hurt();
   }
 
   private anchorDown(s: Structure) {
@@ -2217,7 +2217,7 @@ export class Game {
       wall: { th: -Math.PI / 2, h: T.slideHMin + 1, vth: 0, vh: 0 } };
     // Nothing standing where you come out on the chamber wall.
     for (const st of into.structures) {
-      if (!st.alive || st.kind === 'anchor' || st.u.angleTo(sl.arrivalU) * into.radius > 22) continue;
+      if (!st.alive || st.kind === 'anchor' || into.arc(st.u, sl.arrivalU) > 22) continue;
       st.alive = false;
       into.group.remove(st.mesh);
     }
