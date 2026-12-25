@@ -210,6 +210,15 @@ export class Game {
   private up = new THREE.Vector3();
   private hull: number = CFG.ship.hull;
   private lives: number = CFG.ship.lives;
+  /** The game's lost or won: nothing new should start until the next one. */
+  private get ended() { return this.gameOver > 0 || this.won > 0; }
+  /** Flying free on a world: not on a rail, and not being turned over onto the core. */
+  private get flying() { return this.mode === 'surface' && this.phase !== 'flip'; }
+  /** You have a ship to fly: the game isn't over and you're not out of body after losing one. */
+  private get alive() { return this.gameOver <= 0 && this.ghost <= 0; }
+  /** Something touching you now would cost you. */
+  private get canBeHurt() { return this.invuln <= 0 && this.alive; }
+
   /** Counts down after the last life is lost; the world resets when it runs out. */
   private gameOver = 0;
   /** When the game ended (wall clock), and whether "press any key" is up yet. */
@@ -460,7 +469,7 @@ export class Game {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) {
         this.debugKey(e.code);
-        if (this.gameOver <= 0 && this.won <= 0) this.loadUp();
+        if (!this.ended) this.loadUp();
         return;
       }
       if (e.shiftKey) return;
@@ -721,8 +730,8 @@ export class Game {
     const body = this.mode === 'surface' ? this.current : null;
     const inside = (p: THREE.Vector3) => !!body && !!this.structs.inside(body, p);
     this.bombSys.update(dt, body, inside, (at) => this.explode(at));
-    if (this.mode === 'surface' && this.phase !== 'flip') {
-      this.field.update(dt, this.invuln <= 0);
+    if (this.flying) {
+      this.field.update(dt, this.canBeHurt);
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
     for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k.kind, k.amount);
@@ -828,7 +837,7 @@ export class Game {
     }
 
     // Flying into structures hurts (pylons are walls you go round or over).
-    if (this.invuln <= 0 && this.structs.inside(b, this.pos, 0.7)) this.hurt();
+    if (this.canBeHurt && this.structs.inside(b, this.pos, 0.7)) this.hurt();
 
     // Bombs: drop with K, impact predicted on the ground.
     this.bombCd -= dt;
@@ -1451,7 +1460,7 @@ export class Game {
     // On the core, the Lattice runs the fight (its lance comes down as a strike).
     // In the Crucible, strikes are called down where you're heading, more often as the anchors fall.
     const b = this.current;
-    const ok = this.mode === 'surface' && this.gameOver <= 0 && this.ghost <= 0 && (b === F.chamber || b === F.core) && this.phase !== 'flip';
+    const ok = this.flying && this.alive && (b === F.chamber || b === F.core);
     this.strikeCd -= dt;
     if (this.lattice && this.phase === 'core') this.lattice.update(dt, { u: this.u, f: this.f, alt: this.alt, speed: this.speed, pos: this.pos, live: ok && this.current === F.core });
     if (ok && this.phase === 'anchors' && this.strikeCd <= 0) {
@@ -1493,7 +1502,7 @@ export class Game {
     this.audio.strikeLand(this.at(g, 1.3));
     if (b !== this.current || this.mode !== 'surface') return;
     // A column: height doesn't save you, only getting out from under it.
-    if (this.u.angleTo(s.u) * b.radius < s.r && this.invuln <= 0) this.hurt();
+    if (this.u.angleTo(s.u) * b.radius < s.r && this.canBeHurt) this.hurt();
   }
 
   private anchorDown(s: Structure) {
@@ -1610,7 +1619,7 @@ export class Game {
 
   /** What the Lattice can ask of the game. */
   private latticeHost = {
-    hurt: () => { if (this.invuln <= 0 && this.gameOver <= 0 && this.ghost <= 0) this.hurt(); },
+    hurt: () => { if (this.canBeHurt) this.hurt(); },
     shout: (text: string) => this.shout(text),
     strike: (u: THREE.Vector3, src: THREE.Vector3, T: number, r: number) => {
       this.strikes.add(this.fight!.core, u, src, T, r, 0xff3d5a);
@@ -2025,7 +2034,7 @@ export class Game {
   /** Test jump: open every route (keys and guards gone), land on Crown by its ring, or go straight down the slide. */
   /** Test jump: straight onto the chamber wall inside Kettle, every route open; `core` skips to phase 2. */
   private debugFight(core: boolean) {
-    if (this.transit || this.won > 0 || this.gameOver > 0 || this.phase !== 'off') return;
+    if (this.transit || this.ended || this.phase !== 'off') return;
     const F = this.fight!;
     for (const b of this.bodies) for (const l of b.links) l.open = true;
     this.clearField();
@@ -2067,7 +2076,7 @@ export class Game {
 
   /** Test jump: straight onto a world by name, every route open, nothing else changed. */
   private debugPlanet(name: string) {
-    if (this.transit || this.won > 0 || this.gameOver > 0 || this.phase !== 'off') return;
+    if (this.transit || this.ended || this.phase !== 'off') return;
     const b = this.bodies.find((o) => o.name === name);
     if (!b || b === this.current) return;
     for (const o of this.bodies) for (const l of o.links) l.open = true;
@@ -2086,7 +2095,7 @@ export class Game {
   }
 
   private debugJump(slide: boolean) {
-    if (this.transit || this.won > 0 || this.gameOver > 0) return;
+    if (this.transit || this.ended) return;
     for (const b of this.bodies) {
       for (const l of b.links) {
         l.open = true;
@@ -2400,7 +2409,7 @@ export class Game {
     }
 
     if (inp.fire) this.fireTransit(fr.tan, this.up, tmp3.crossVectors(fr.tan, this.up).normalize(), railSpeed);
-    if (tr.haz && tr.wall && tr.haz.update(dt, tr.dist, this.pos, tr.wall.th, tr.wall.h, fr.tan, railSpeed, tr.dist / len) && this.invuln <= 0) this.hurt();
+    if (tr.haz && tr.wall && tr.haz.update(dt, tr.dist, this.pos, tr.wall.th, tr.wall.h, fr.tan, railSpeed, tr.dist / len) && this.canBeHurt) this.hurt();
     this.transitThings(tr, dt);
   }
 
@@ -2499,7 +2508,7 @@ export class Game {
       const rock = tr.rocks[i];
       rock.mesh.rotation.x += rock.spin.x * dt;
       rock.mesh.rotation.y += rock.spin.y * dt;
-      if (this.invuln <= 0 && this.pos.distanceTo(rock.pos) < rock.radius + 0.8) {
+      if (this.canBeHurt && this.pos.distanceTo(rock.pos) < rock.radius + 0.8) {
         this.hurt();
         this.destroyRock(i);
       }
@@ -3154,7 +3163,7 @@ export class Game {
     const sh = this.shadow;
     const tr = this.transit;
     const slide = tr?.slide && tr.wall ? tr : null;
-    sh.visible = (this.mode === 'surface' || slide !== null) && this.gameOver <= 0 && this.ghost <= 0;
+    sh.visible = (this.mode === 'surface' || slide !== null) && this.alive;
     if (!sh.visible) return;
     // Lit from a little behind: the shadow leads you slightly. Straight down, it'd drop off the bottom of the
     // chase view high in the band; with this lead it slides from under the ship to a ship-length below it.
@@ -3292,7 +3301,7 @@ export class Game {
     const surfLook = (S.up + S.lookDown) / Math.tan(aimDown) - S.back;
     const lookAhead = lerp(surfLook, T.lookAhead, w), lookDown = lerp(S.lookDown, T.lookDown, w);
     // Top-down: only on a surface (transits keep the chase cam), eased in and out.
-    this.topBlend += ((this.topDown && this.mode === 'surface' && this.phase !== 'flip' ? 1 : 0) - this.topBlend) * damp(3, dt);
+    this.topBlend += ((this.topDown && this.flying ? 1 : 0) - this.topBlend) * damp(3, dt);
     const tb = THREE.MathUtils.smootherstep(this.topBlend, 0, 1);
     const Tp = C.top;
     const desired = tmp.copy(this.fwd).multiplyScalar(-lerp(back, Tp.back, tb)).addScaledVector(this.up, lerp(up, Tp.up, tb));
