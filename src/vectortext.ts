@@ -84,7 +84,7 @@ export function textMesh(text: string, size: number, color: THREE.ColorRepresent
   return { mesh, width };
 }
 
-interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number; size: number; life: number }
+interface Shout { mesh: THREE.LineSegments; width: number; age: number; slot: number; size: number; life: number; lens: number }
 
 /**
  * Announcements about you ("SPREAD PLUS ONE", "HULL DAMAGE"): wireframe letters held in front of the
@@ -112,7 +112,7 @@ export class Announcer {
     this.scene.add(mesh);
     // Older lines step up; the new one takes the bottom line.
     for (const s of this.list) s.slot++;
-    this.list.push({ mesh, width, age: 0, slot: 0, size: h, life });
+    this.list.push({ mesh, width, age: 0, slot: 0, size: h, life, lens: 0 });
   }
 
   /** Pin to the camera. `dt` is game time (they hold while paused); `visible` hides them (the pause map). */
@@ -135,7 +135,9 @@ export class Announcer {
       (s.mesh.material as THREE.LineBasicMaterial).opacity = fade;
       s.mesh.visible = visible;
       // Narrow screens: shrink to fit.
-      const fit = Math.min(1, (halfW * 1.8) / s.width);
+      // And if the lens narrows while a line's up (the pull-out once the game's over), it holds its size on screen.
+      if (!s.lens || halfH > s.lens) s.lens = halfH;
+      const fit = Math.min(halfH / s.lens, (halfW * 1.8) / s.width);
       s.mesh.scale.setScalar(fit);
       const line = s.size * 2 * fit;
       y += line / 2;

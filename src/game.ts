@@ -597,10 +597,15 @@ export class Game {
   /** The worlds to frame: the outer ones (worlds nested inside another are hidden in it anyway). */
   private sysWorlds: Body[] = [];
   private fovBase = -1;
-  /** 0 normal camera .. 1 right out in the system view. */
+  /** 0 normal camera .. 1 right out in the system view: paused, or (much slower) once the game's over. */
   private sysWeight() {
-    return THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
+    const over = this.gameOver > 0 ? THREE.MathUtils.smootherstep(this.overT, Game.OVER_HOLD, Game.OVER_HOLD + Game.OVER_OUT) : 0;
+    return Math.max(over, THREE.MathUtils.smoothstep(this.pauseK, 0, 1));
   }
+  /** Real seconds since the game was over: the shot holds over the wreck, then moves right out to the system view. */
+  private overT = 0;
+  private static readonly OVER_HOLD = 2.5;
+  private static readonly OVER_OUT = 7;
   togglePause() {
     if (this.gameOver > 0) return;
     this.paused = !this.paused;
@@ -692,8 +697,11 @@ export class Game {
 
     if (this.gameOver > 0) {
       // Wreck is gone: hold the camera on the spot while the world carries on.
-      // Then "press any key", and the view holds high over the wreck until someone does (autopilot too).
+      // Then "press any key", and the view pulls out to the whole system until someone does (autopilot too).
       this.gameOver -= this.realDt;
+      this.overT += this.realDt;
+      // The target strip and callouts belong to the world left behind (hidden as they are when paused).
+      if (this.overT > Game.OVER_HOLD) document.getElementById('hud')!.classList.add('paused');
       this.invuln = 1;
       const waited = (performance.now() - this.gameOverAt) / 1000;
       if (waited > Game.CONTINUE_AFTER && !this.continueShown) {
@@ -2818,6 +2826,7 @@ export class Game {
         this.tfx.hideCharge();
         this.gameOver = CFG.ship.gameOverTime;
         this.gameOverAt = performance.now();
+        this.overT = 0;
         this.continueShown = false;
         this.ghost = this.ghostLen = CFG.ship.gameOverTime;
         this.ghostFinal = true;
@@ -2902,6 +2911,7 @@ export class Game {
     this.shownKey = '';
     this.placeAtStart();
     this.gameOver = 0;
+    document.getElementById('hud')!.classList.remove('paused');
     this.hull = CFG.ship.hull;
     this.lives = CFG.ship.lives;
     this.score = 0;
@@ -3430,7 +3440,7 @@ export class Game {
       const at = sysAt.copy(c).addScaledVector(N, H + (top - c.y));
       // A slow drift while you hang there: the camera sways a little off centre (still looking at the
       // middle, so the worlds shift against each other) and the view turns very slowly.
-      const t = this.pauseT;
+      const t = this.gameOver > 0 ? this.overT : this.pauseT;
       at.x += Math.sin(t * 0.21) * ext * 0.07;
       at.z += Math.sin(t * 0.17 + 1.2) * ext * 0.07;
       // Up the screen: the way to the world you're warping to, or the way you're flying.
@@ -3606,7 +3616,7 @@ export class Game {
   private updateHud(dt: number) {
     if (this.mode === 'surface') {
       const b = this.current;
-      this.hud.update(dt, {
+      this.hud.update(this.realDt, {
         bodyName: b.name,
         bodyInfo: '',
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
@@ -3615,7 +3625,7 @@ export class Game {
       });
     } else {
       const tr = this.transit!;
-      this.hud.update(dt, {
+      this.hud.update(this.realDt, {
         bodyName: `${tr.kind === 'hole' ? (tr.target.inverted ? '↓' : '↑') : '→'} ${tr.target.name}`,
         bodyInfo: '',
         alt: 0, altMin: 0, altMax: 1,
