@@ -1,0 +1,35 @@
+// What the replay check plays. `at` is a frame (60 a second). O hands the ship to the autopilot.
+const O = (at) => ({ at, key: 'KeyO' });
+const MIN = 3600;
+
+/** Shift+number: jump to a world fully loaded. */
+const jump = (at, n) => ({ at, key: `Digit${n}`, shift: true });
+/** Lose this many ships in a row, from frame `at`, with time between for the out-of-body view. */
+const deaths = (at, n) => Array.from({ length: n }, (_, i) => ({ at: at + i * 400, lose: 9 }));
+
+export const scenarios = [
+  // Ordinary play.
+  { name: 'start-a', seed: 1, frames: 2.5 * MIN, steps: [O(1)] },
+  { name: 'start-b', seed: 2, frames: 2.5 * MIN, steps: [O(1)] },
+  { name: 'by-hand', seed: 3, frames: MIN, steps: [{ at: 1, hold: 'KeyA' }, { at: 60, release: 'KeyA' }, { at: 80, hold: 'KeyS' }, { at: 140, key: 'Space' },
+    { at: 200, release: 'KeyS' }, { at: 260, hold: 'KeyD' }, { at: 300, hold: 'KeyW' }, { at: 420, release: 'KeyD' }, { at: 700, release: 'KeyW' }] },
+  { name: 'halo', seed: 4, frames: 2 * MIN, steps: [jump(5, 2), O(6)] },
+  { name: 'mire-hollow', seed: 5, frames: 2.5 * MIN, steps: [jump(5, 3), O(6)] },
+  { name: 'hollow-out', seed: 6, frames: 2.5 * MIN, steps: [jump(5, 4), O(6)] },
+  { name: 'vane', seed: 7, frames: 2 * MIN, steps: [jump(5, 5), O(6)] },
+  // Crown to the end: the master key, the final gate, the slide, the fight, and the new game after it.
+  { name: 'master-key', seed: 8, frames: 3.5 * MIN, steps: [jump(5, 6), O(6), { at: 60, arm: true }] },
+  { name: 'master-key-from-afar', seed: 9, frames: MIN, steps: [O(1), { at: 60, arm: true }, jump(300, 6), O(301)] },
+  { name: 'slide-into-fight', seed: 10, frames: 1.5 * MIN, steps: [jump(5, 7), O(6)] },
+  { name: 'fight', seed: 11, frames: 2.5 * MIN, steps: [jump(5, 8), O(6)] },
+  { name: 'core-to-win', seed: 12, frames: 1.5 * MIN, steps: [jump(5, 9), O(6), { at: 900, skipStage: true }, { at: 1500, skipStage: true }, { at: 2100, skipStage: true }] },
+  // Losing ships, the end of the game, and starting again.
+  { name: 'game-over', seed: 13, frames: 1.5 * MIN, steps: [O(1), ...deaths(300, 3), { at: 1130, key: 'KeyA' }, { at: 1700, key: 'KeyA' }, O(1701)] },
+  { name: 'death-in-warp', seed: 14, frames: MIN, steps: [{ at: 5, startTransit: 'Mire' }, O(6), ...deaths(120, 3), { at: 1500, key: 'KeyA' }] },
+  { name: 'death-in-slide', seed: 15, frames: MIN, steps: [jump(5, 7), O(6), ...deaths(200, 3), { at: 1700, key: 'KeyA' }] },
+  { name: 'death-in-fight', seed: 16, frames: MIN, steps: [jump(5, 9), O(6), ...deaths(600, 3), { at: 2100, key: 'KeyA' }, O(2101)] },
+  { name: 'restart-anywhere', seed: 17, frames: 1.2 * MIN, steps: [O(1), { at: 200, key: 'KeyR' }, { at: 260, startTransit: 'Mire' }, { at: 400, key: 'KeyR' },
+    jump(600, 7), { at: 900, key: 'KeyR' }, jump(1100, 8), { at: 1500, key: 'KeyR' }, jump(1700, 9), { at: 1800, key: 'KeyR' }, jump(2000, 9), { at: 2600, key: 'KeyR' }, O(2601)] },
+  { name: 'pause', seed: 18, frames: MIN, steps: [O(1), { at: 200, key: 'KeyP' }, { at: 400, key: 'KeyP' }, { at: 500, startTransit: 'Mire' }, { at: 600, key: 'KeyP' }, { at: 700, key: 'KeyP' }, O(701)] },
+  { name: 'jumps', seed: 19, frames: MIN, steps: [...[2, 3, 4, 5, 6, 1].map((n, i) => jump(5 + i * 200, n)), { at: 1300, key: 'KeyC', shift: true }, { at: 1600, key: 'KeyK', shift: true }, { at: 1900, key: 'KeyR' }, { at: 2000, key: 'KeyJ', shift: true }] },
+];
