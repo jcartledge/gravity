@@ -93,6 +93,10 @@ const WAVE_GIVEUP = 16;
 /** Clear inside this many seconds and it paid out, so on to the next; otherwise back to the job for a while. */
 const WAVE_PAID = 7;
 const WAVE_REST = 12;
+/** Sweeping a wave across the guns: how hard it banks, the longest one way, and how close the wave has to be. */
+const SWEEP = 0.8;
+const SWEEP_MAX = 1;
+const SWEEP_NEAR = 60;
 /** A wave with this few left gets finished off, resting or not. */
 const WAVE_FINISH = 2;
 /** Pickups: how far off one's worth going for, and the time to spare it wants before it blinks out. */
@@ -147,6 +151,14 @@ const rv = new THREE.Vector3();
 const miss = new THREE.Vector3();
 /** Fastest the autopilot's steering can change, per second (full left to full right in a third of a second). */
 const STEER_RATE = 6;
+/**
+ * Banked one way this long without coming onto what it's after, it's chasing its tail: break off, fly level a
+ * moment to open up some room, then come at it again.
+ */
+const BANK_MAX = 1.3;
+const BANK_BREAK = 0.7;
+/** Steering round structures the same way this long: orbiting a cluster. */
+const ORBIT_MAX = 2.2;
 /** Height off a bullet's layer that it passes clear (its hit radius plus the ship). */
 const HOP_CLEAR = 1.8;
 /** Panic bomb: enemy bullets within PANIC_RANGE that count as heavy fire, and what a drop must be worth. */
@@ -383,6 +395,8 @@ export class Autopilot implements Controls {
       } else this.going = null;
     }
 
+    if (!pressed) steer = this.breakBank(steer);
+
     // Bullets first, then structures: a post is a certain hit, a bullet only a likely one, so structure
     // avoidance gets the last word on steering and sets a height floor that dodging can't undercut.
     // Committed to a run on a guard: no hopping or swerving off the line; low, so auto-fire hits it.
@@ -409,6 +423,28 @@ export class Autopilot implements Controls {
     // Snappier while hopping off a layer: the last half-unit matters as much as the first.
     this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 || pressed || fight.length > 0 || this.going ? 1.6 : 0.6), -1, 1);
   }
+
+  /** Stuck in a bank? Break it (see BANK_MAX). Goes by the stick as flown, so a dodge that's holding it over counts. */
+  private breakBank(steer: number) {
+    if (this.breakT > 0) {
+      this.breakT -= this.dt;
+      return 0;
+    }
+    const way = Math.abs(this.out) > 0.25 ? Math.sign(this.out) : 0;
+    this.bankT = way && way === this.bankWay ? this.bankT + this.dt : 0;
+    this.bankWay = way;
+    // (Coming off it already?)
+    if (this.bankT < BANK_MAX || steer * way < 0.25) return steer;
+    this.bankT = 0;
+    this.breakT = BANK_BREAK;
+    return 0;
+  }
+  /** How long it's been steered round structures one way. */
+  private avoidT = 0;
+  private avoidWay = 0;
+  private bankT = 0;
+  private bankWay = 0;
+  private breakT = 0;
 
   private panicCd = 0;
 
@@ -678,40 +714,46 @@ export class Autopilot implements Controls {
   private waveCool = 0;
 
   /**
-   * Fight a wave. It keeps pace in front, so no runs and no flying out to come round: sweep the nose across
-   * the squadron onto whichever raider is nearest the line of fire (staying with it till it's gone), and
-   * match its height. Divers are left to the dodge.
+   * Fight a wave the way you would a Galaga challenge stage: hold the guns still, near enough, and let them
+   * sweep across the shots. The squadron holds station off your nose, so banking one way drags all of it
+   * across the line of fire the other way. So: bank toward whichever side has raiders left on it, and once
+   * they've all gone by, bank back. Never after the one on the edge: that only takes it along with you.
    */
   private fightWave(v: DemoView, wave: DemoView['enemies']) {
     const b = v.body;
     this.extending = false;
     this.intent = 'fighting wave';
-    let best = null as DemoView['enemies'][number] | null, bestA = Infinity;
+    // How far the squadron reaches to either side of the nose, and the raider nearest it.
+    let lo = Infinity, hi = -Infinity, near = Infinity;
+    let best = null as DemoView['enemies'][number] | null;
     for (const e of wave) {
-      rel.copy(e.pos).sub(v.pos);
-      const ahead = rel.dot(v.f), side = rel.dot(right);
-      // Off to the side or behind costs most; then distance; the one it's on already gets a head start.
-      const a = Math.abs(Math.atan2(side, ahead)) + rel.length() * 0.01 - (e === this.prey ? 0.15 : 0) + (e.phase === 'dive' ? 0.6 : 0);
-      if (a < bestA) { bestA = a; best = e; }
+      // Divers and stragglers coming back round aren't part of the sweep.
+      if (e.phase === 'dive' || e.phase === 'return') continue;
+      b.locate(e.pos, n);
+      const d = this.dirTo(v, n);
+      const a = Math.atan2(d.dot(right), d.dot(v.f));
+      lo = Math.min(lo, a);
+      hi = Math.max(hi, a);
+      // Match the height of the next one due across the guns.
+      const due = a * this.sweep > -0.03 ? Math.abs(a) : Math.abs(a) + 1;
+      if (due < near) { near = due; best = e; }
     }
-    this.prey = best;
     if (!best) return 0;
     this.altTarget = THREE.MathUtils.clamp(best.alt, b.altMin + 0.6, b.altMax - 0.5);
+    // Still on its way in: head for it.
     b.locate(best.pos, n);
-    // The squadron swings as you turn, so aim ahead of its drift across the nose.
-    const dir = this.dirTo(v, n);
-    const a = Math.atan2(dir.dot(right), dir.dot(v.f));
-    const rate = best === this.preyWas && this.dt > 0 ? THREE.MathUtils.clamp((a - this.preyA) / this.dt, -2, 2) : 0;
-    this.preyWas = best;
-    this.preyA = a;
-    this.preyRate += (rate - this.preyRate) * Math.min(1, this.dt * 8);
-    return (a + this.preyRate * 0.15) * 4.5;
+    if (best.pos.distanceTo(v.pos) > SWEEP_NEAR) return this.steerToward(v, this.dirTo(v, n)) * 1.6;
+    this.sweepT += this.dt;
+    const left = this.sweep > 0 ? hi : -lo; // the furthest still to come
+    if (left < -0.05 || (this.sweepT > SWEEP_MAX && (this.sweep > 0 ? -lo : hi) > 0)) {
+      this.sweep = -this.sweep;
+      this.sweepT = 0;
+    }
+    return this.sweep * SWEEP;
   }
+  private sweep = 1;
+  private sweepT = 0;
   private hunting = false;
-  private prey: object | null = null;
-  private preyWas: object | null = null;
-  private preyA = 0;
-  private preyRate = 0;
 
   /** Bearing (right positive) and distance along the ground to a surface point, and about how long to reach it. */
   private reach(v: DemoView, u: V3) {
@@ -814,8 +856,13 @@ export class Autopilot implements Controls {
     if (floor > -Infinity) this.altTarget = Math.max(this.altTarget, floor);
     if (Math.abs(push) > 0.3) {
       // Commit to that side until well clear, so the next frame doesn't pick the other one.
-      this.avoidDir = Math.sign(push);
+      const way = Math.sign(push);
+      this.avoidT = way === this.avoidWay ? this.avoidT + this.dt : 0;
+      this.avoidWay = way;
+      this.avoidDir = way;
       this.avoidHold = 0.5;
+      // But not for good: among a cluster there's always another coming round, and it'd orbit the lot. Choose afresh.
+      if (this.avoidT > ORBIT_MAX) { this.avoidDir = 0; this.avoidT = 0; }
       return steer * 0.25 + push;
     }
     if (this.avoidHold > 0) {
