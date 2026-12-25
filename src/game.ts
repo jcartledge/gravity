@@ -1541,10 +1541,7 @@ export class Game {
     this.strikes.clear();
     this.flipT = 0;
     this.flipFrom = this.current.orbit(this.alt);
-    this.field.clear();
-    this.clearBullets();
-    this.bombSys.clear();
-    this.pickups.clear();
+    this.clearField();
     this.hud.pointers([]);
     this.invuln = Math.max(this.invuln, 99);
     this.audio.riser(Game.FLIP);
@@ -1920,14 +1917,11 @@ export class Game {
 
   /** Everything on the surface stops when you leave it, by warp or by hole. */
   private leaveSurface(target: Body) {
-    this.pickups.clear();
+    this.clearField();
     this.charge = 0;
     this.mode = 'transit';
     this.hud.pointers([]);
     this.beacon.visible = false;
-    this.field.clear();
-    this.clearBullets();
-    this.bombSys.clear();
     this.radar.setBody(target);
     this.tfx.hideCharge();
     this.lastWin = 'none';
@@ -2037,10 +2031,7 @@ export class Game {
     if (this.transit || this.won > 0 || this.gameOver > 0 || this.phase !== 'off') return;
     const F = this.fight!;
     for (const b of this.bodies) for (const l of b.links) l.open = true;
-    this.field.clear();
-    this.clearBullets();
-    this.bombSys.clear();
-    this.pickups.clear();
+    this.clearField();
     this.current = F.chamber;
     F.chamber.visited = true;
     this.u.copy(F.anchors[0].u).applyAxisAngle(new THREE.Vector3(1, 0, 0), 60 / F.chamber.radius);
@@ -2088,10 +2079,7 @@ export class Game {
     const b = this.bodies.find((o) => o.name === name);
     if (!b || b === this.current) return;
     for (const o of this.bodies) for (const l of o.links) l.open = true;
-    this.field.clear();
-    this.clearBullets();
-    this.bombSys.clear();
-    this.pickups.clear();
+    this.clearField();
     this.current = b;
     b.visited = true;
     this.mode = 'surface';
@@ -2124,10 +2112,7 @@ export class Game {
     }
     const crown = this.bodies.find((o) => o.ring)!;
     const ring = crown.ring!;
-    this.field.clear();
-    this.clearBullets();
-    this.bombSys.clear();
-    this.pickups.clear();
+    this.clearField();
     this.current = crown;
     crown.visited = true;
     // Just off the pole, at the top of the band (where the final gate floats), or out by the ring.
@@ -2563,8 +2548,6 @@ export class Game {
   private arrive() {
     const tr = this.transit!;
     const b = tr.target;
-    for (const r of tr.rocks) this.scene.remove(r.mesh);
-    for (const r of tr.rings) this.scene.remove(r.mesh);
     // The slide stays on the pause map once you're through: the way you came.
     if (tr.slide) {
       this.clearTrail();
@@ -2624,6 +2607,14 @@ export class Game {
   private addBullet(b: Bullet) {
     this.scene.add(b.mesh);
     this.bullets.push(b);
+  }
+
+  /** Everything loose on the world you're leaving: enemies and their shots, yours, bombs and pickups. */
+  private clearField() {
+    this.field.clear();
+    this.clearBullets();
+    this.bombSys.clear();
+    this.pickups.clear();
   }
 
   private clearBullets() {
@@ -2884,18 +2875,12 @@ export class Game {
     this.clearTrail();
     this.shouts.clear();
     if (this.transit) {
-      const tr = this.transit;
-      for (const r of tr.rocks) this.scene.remove(r.mesh);
-      for (const r of tr.rings) this.scene.remove(r.mesh);
-      this.disposeTransit(tr);
+      this.disposeTransit(this.transit);
       this.transit = null;
     }
     this.tfx.hideCharge();
     this.tfx.hideCapture();
-    this.field.clear();
-    this.clearBullets();
-    this.bombSys.clear();
-    this.pickups.clear();
+    this.clearField();
     this.blasts.clear();
 
     this.current = this.loadWorld();
