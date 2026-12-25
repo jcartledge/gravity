@@ -1,0 +1,122 @@
+# Architecture
+
+How the code fits together, and what its short names mean. The comments at the top of each file cover the detail. Future ideas are in `IDEAS.md`.
+
+Gravity is a browser game: TypeScript, three.js and Vite. Shapes are built in code and sound is synthesised live, so there are no asset files. Pushing to `main` deploys to GitHub Pages. There are no automated tests; `npm run build` type-checks.
+
+## The frame
+
+`main.ts` owns the renderer and the loop. Each frame it calls:
+
+1. `game.tick(dt)`, which applies the pause easing and then calls `game.update(dt)`. That moves everything, then the camera, music and HUD.
+2. `game.settleMatrices()`, which replaces three.js's own matrix pass. Worlds you aren't near only update every third frame.
+3. `composer.render()`: scene, bloom, hull-hit jolt, output. The radar is drawn on top.
+
+`dt` is capped at 1/30 s, and `update` scales it again for slow motion. Use `realDt` for anything that shouldn't slow down. Phones are capped at 60 fps in `main.ts`.
+
+## Position on a world
+
+This is the idea everything else rests on. Anything on a world is stored as:
+
+- `u`: unit vector from the world's centre to the thing (where it is)
+- `f`: unit vector along the surface, at right angles to `u` (where it's heading)
+- `alt`: height above the surface
+
+`sphere.ts` moves and turns `u` and `f`. `Body` converts them to world space (`worldPos`, `locate`, `upAt`). Distance along the ground is the angle between two `u`s times the radius.
+
+Some worlds are **inverted**: you fly on the inside of the shell. `u` still points outward, but altitude is measured inward and up is `-u`. Use `body.orbit(alt)`, `body.upAt(u)` and `body.sign` rather than `radius + alt` or `u`, and both cases work.
+
+All of this assumes a sphere. A world of another shape would need its own version of it.
+
+## Game state
+
+`Game` in `game.ts` holds the ship and the rules, and connects the other systems. What's happening now is spread over several fields, so check a new feature against each of them:
+
+| Field | Meaning |
+| --- | --- |
+| `mode` | `surface` (flying on `current`) or `transit` (on a rail between worlds) |
+| `transit` | The trip in progress. `kind` is `warp`, `hole` or `slide` |
+| `phase` | The fight inside Kettle: `off`, `anchors`, `flip` (turning over onto the core), `core`, `dying` |
+| `ghost` | Seconds left of the out-of-body view after losing a ship. `ghostFinal`: no return |
+| `gameOver`, `won` | Above 0 once the game is lost or the stage is cleared |
+| `invuln` | Above 0 while nothing can hurt you |
+| `demo` | The autopilot is flying |
+| `paused` | Paused. `pauseK` eases it in and out |
+
+`reset()` starts a new game. It rebuilds the worlds but keeps the same `Game`, so any new per-game field must be reset there too.
+
+`beats` is a list of functions to run after a delay in game time. Use it instead of `setTimeout`, so pausing and slow motion work.
+
+## Where things live
+
+| Area | Files |
+| --- | --- |
+| Rules, ship, weapons, camera | `game.ts` |
+| Tuning numbers | `config.ts` (`CFG`); per-enemy numbers are in `enemies.ts` |
+| Worlds and surface maths | `world.ts` (the layout), `body.ts`, `sphere.ts`, `rings.ts` |
+| Things on the ground | `structures.ts`, `bombs.ts` |
+| Enemies and boss | `enemies.ts`, `waves.ts`, `lattice.ts` (the boss), `strikes.ts` |
+| Pickups and weapon levels | `powerups.ts` |
+| Travel between worlds | `rail.ts`, `warptunnel.ts`, `slide.ts`, `tubehazards.ts`, `transferfx.ts` |
+| Route markers in the sky | `routes.ts`, `satellites.ts` |
+| Looks | `meshes.ts` (`wire()` makes the line style), `fx.ts`, `blasts.ts`, `jolt.ts` |
+| Screen | `hud.ts`, `radar.ts`, `vectortext.ts`, `soundpanel.ts`, `fullscreen.ts` |
+| Sound | `audio.ts` (effects), `music.ts`, `radio.ts` (voice) |
+| Controls | `input.ts`, written to by `touch.ts`, `mouse.ts` and `gamepad.ts`; `autopilot.ts` stands in for it |
+| Performance readout | `perf.ts` |
+| Sound and voice labs, mockups | `tools/` |
+
+Only `main.ts` and `perf.ts` import `game.ts`. Other systems report back through callbacks that `Game` passes in (`EnemyEvents`, `StructEvents`, `LatticeHost`). Keep it that way.
+
+Some code looks worlds up by name, such as the music choice in `game.ts` and each wing's `home` in `waves.ts`. Search for the name before renaming a world.
+
+## Glossary: the game
+
+| Term | Meaning |
+| --- | --- |
+| body, world | A planet, or the inside of one (`Body`) |
+| band | The range of altitudes you can fly in. Heavier worlds have a thinner one |
+| tier | How deep into the system a world is, from 0. Affects difficulty and drops |
+| shell, interior | The world around this one, and the world inside it |
+| hollow | The world inside Mire. Comments also use it for any interior |
+| chamber, Crucible | The inside of Kettle, where the last fight starts |
+| core | The small world at the centre of the chamber, where the last fight ends |
+| anchor | One of the masts in the chamber that protect the core |
+| Lattice | The boss on the core. Also the name of Vane's wing, which is unrelated |
+| link, route | A one-way connection between worlds. Opened by bombing its key |
+| key, guards | What locks a route, and the turrets holding up its shield |
+| window, gate | The area facing a linked world, and the hoop over it that you fly through |
+| hatch, hole | The lid over a way through a shell, and the way through |
+| beacon, master | On Crown: one marker per route, and the master key they unlock |
+| final gate, slide | Opened by the master key; the long tube from Crown into Kettle |
+| depot, cache | Shoot or bomb for bombs, or for a weapon |
+| mod, loadout, pod | A weapon type, the levels you hold, and the small craft beside you that fire them. On the slide, a pod is a pickup to fly through |
+| carrier | An enemy that will drop the pickup shown over it |
+| wave, wing | A squadron that flies with you, and the type of squadron (each world has one) |
+| rank | How hard a world's waves are now, from 0 to 1. Rises as you clear them quickly |
+| roster | A world's ordinary enemies: how many, and the mix |
+
+## Glossary: short names in code
+
+| Name | Meaning |
+| --- | --- |
+| `u`, `f`, `alt` | Position, heading and height on a world (above) |
+| `vAlt` | Climb speed |
+| `pos`, `fwd`, `up` | The ship in world space |
+| `b` | Usually a `Body`; in bullet code, a bullet |
+| `s`, `e`, `l` | A structure, an enemy, a link |
+| `tr`, `fr` | The current `transit`, and the rail's position and directions at this point |
+| `ox`, `oy`, `vx`, `vy` | In a warp: offset from the rail, and its speed |
+| `th`, `h` | On the slide: angle round the tube, and height off its wall |
+| `F` | In `game.ts`, the fight inside Kettle; in `waves.ts`, the enemy field |
+| `S`, `T`, `E` | Usually a section of `CFG`: ship, transfer, enemies |
+| `k` | A 0 to 1 progress or strength, or a scale factor |
+| `cd` | Cooldown, in seconds |
+| `tele` | An enemy is warning that it's about to attack |
+| `tmp`, `tmp2`, `v1`... | Shared scratch vectors, reused to avoid garbage. Never keep a reference to one |
+
+## Testing by hand
+
+- `1`–`6` jump to Kettle, Halo, Mire, the Hollow, Vane and Crown; `7` the slide, `8` the chamber, `9` the core. Hold Shift to arrive fully armed. `0` on the core breaks the Lattice's current stage.
+- `O` toggles the autopilot, which also starts after 5 seconds without input.
+- Add `#perf` to the URL for the frame readout, or `#kettle` / `#core` to start in the last fight.
