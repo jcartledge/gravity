@@ -174,6 +174,9 @@ const W = {
   holdRel: 32, // fastest a raider moves relative to you while holding
   enterRel: 75,
   returnRel: 100,
+  passWide: 13, // how wide of you it swings when it comes back round from behind
+  passAhead: 12, // ...until it's this far in front
+  passSpeed: 85, // ...and how fast it overtakes
   lostDist: 18, // further than this from its slot, a holding raider breaks to catch up
   jink: 16, // sideways kick when sidestepping your line of fire
   nerve: [2.5, 3.5], // seconds before a raider will sidestep again
@@ -520,7 +523,10 @@ export class Waves {
       if (e.t <= 0 || ly < -10) e.phase = 'return';
       return;
     } else {
-      const d = this.seekSlot(e, desired, R);
+      // Coming back round from behind: out to one side and past you first, then in to its slot.
+      // (Level with you and already wide, it's clear to cut in.)
+      const passing = e.phase === 'return' && ly < W.passAhead && (ly < -2 || Math.abs(lx) < W.passWide * 0.8);
+      const d = passing ? this.passBy(e, desired, R, lx, ly) : this.seekSlot(e, desired, R);
       // Swung out of place by a hard turn: break and race back round rather than trail behind you.
       if (e.phase === 'hold' && d > W.lostDist) e.phase = 'return';
       if (e.phase === 'enter') maxRel = W.enterRel;
@@ -551,12 +557,6 @@ export class Waves {
       }
     }
     if (nAlign) acc.addScaledVector(tE.divideScalar(nAlign).sub(e.vel), W.align);
-
-    // Coming back round, give your ship a wide berth rather than ramming it from behind.
-    if (e.phase === 'return' && Math.abs(lx) < 8 && Math.abs(ly) < 10) {
-      const right = rightAt(p.u, p.f, body, tD);
-      acc.addScaledVector(tangentToward(e.u, right, tD), (lx >= 0 ? 1 : -1) * 40);
-    }
 
     // A lazy sidestep when it finds itself in your sights, and then not again for a while.
     e.n -= dt;
@@ -597,6 +597,17 @@ export class Waves {
         if (F.inRange(e)) F.fire(e, e.f, { speed: 0, fuse: 6, prox: 4.5, burst: { n: 5, speed: 10 }, free: true });
       }
     }
+  }
+
+  /** Head past the ship, wide on the side it's already on. Catching up from well back is at full speed; close behind, it's out sideways before it draws level. */
+  private passBy(e: Enemy, desired: THREE.Vector3, R: number, lx: number, ly: number) {
+    const p = this.F.view;
+    const wide = Math.max(W.passWide, Math.abs(lx));
+    const out = ly < -W.passWide * 1.3 ? 1 : THREE.MathUtils.clamp(Math.abs(lx) / (W.passWide * 0.85), 0.15, 1);
+    const right = rightAt(p.u, p.f, this.F.world!, tC);
+    desired.addScaledVector(tangentToward(e.u, right, tD), Math.sign(lx || 1) * (wide - Math.abs(lx)) * 6);
+    desired.addScaledVector(tangentToward(e.u, p.f, tD), W.passSpeed * out);
+    return R; // nowhere near its slot yet
   }
 
   /** Add the slot spring to `desired`; returns the distance to the slot. */

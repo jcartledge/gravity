@@ -64,6 +64,8 @@ export interface Enemy {
   base: THREE.Color;
   /** The weapon this one will drop, rolled at spawn; the pickup rides overhead until then. */
   carry: Mod | null;
+  /** A wave member that's been behind you and isn't clear ahead yet: it can't ram you. */
+  passing?: boolean;
   /** Rolled at spawn: while you're hurt, this carrier holds a repair instead of its weapon. */
   repair: boolean;
   /** What its badge shows right now (and what it will drop). */
@@ -521,6 +523,9 @@ export interface Roster {
 }
 
 /** All enemies and enemy bullets on the current body. */
+/** How far ahead of you a wave member has to get, coming from behind, before it can ram you again. */
+const PASS_CLEAR = 10;
+
 export class EnemyField {
   enemies: Enemy[] = [];
   readonly bullets = new EnemyBullets(CFG.enemies.maxBullets);
@@ -658,7 +663,7 @@ export class EnemyField {
       const blink = e.tele && Math.floor(e.age * 20) % 2 === 0;
       e.edges.color.copy(e.flash > 0 || blink ? WHITE : e.base);
 
-      if (canHurt && e.age > 0.5 && e.pos.distanceTo(p.pos) < e.kind.radius + 0.8 && !this.fromBehind(e)) {
+      if (canHurt && e.age > 0.5 && !this.fromBehind(e) && e.pos.distanceTo(p.pos) < e.kind.radius + 0.8) {
         this.events.hurt();
         canHurt = false;
         this.kill(i, false);
@@ -759,12 +764,16 @@ export class EnemyField {
 
   /**
    * A wave member coming up from behind you (swinging back round to its slot ahead): it passes by rather
-   * than rams you, since you can't see it coming.
+   * than rams you, since you can't see it coming. That holds until it's well out in front again: one that's
+   * just overtaken is still on top of you.
    */
   private fromBehind(e: Enemy) {
     if (!e.kind.wave) return false;
     const p = this.player;
-    return tangentToward(p.u, v1.copy(e.u).sub(p.u), v1).dot(p.f) < 0;
+    const ahead = tangentToward(p.u, v1.copy(e.u).sub(p.u), v1).dot(p.f) * this.arc(e);
+    if (ahead < 0 || e.phase === 'return') e.passing = true;
+    else if (ahead > PASS_CLEAR) e.passing = false;
+    return !!e.passing;
   }
 
   /** Arc distance to the player along the surface. */

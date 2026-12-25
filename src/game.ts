@@ -139,13 +139,10 @@ const sysAt = new THREE.Vector3();
 const sysHead = new THREE.Vector3();
 const WHITE_C = new THREE.Color(0xffffff);
 
-/**
- * The autopilot's intent as the AUTO tag shows it: goals only (manoeuvres like evading show plain
- * AUTO), and nothing that gives away the hatch or the hollow under it.
- */
 /** Bombs in each of a hollow's bomb drops. */
 const HOLLOW_BOMBS = 2;
 
+/** The autopilot's intent as the AUTO tag shows it: goals only (manoeuvres like evading show plain AUTO). */
 function autoGoal(intent: string): string {
   const to = intent.split('→')[1]?.trim() ?? '';
   if (intent.startsWith('bombing key')) return `bomb key → ${to}`;
@@ -156,6 +153,8 @@ function autoGoal(intent: string): string {
   if (intent === 'fighting wave') return 'wave';
   if (intent === 'bombing master key') return 'master key';
   if (intent === 'final gate') return 'final gate';
+  if (intent === 'bombing hatch') return 'hatch';
+  if (intent.startsWith('diving') || intent.startsWith('out')) return to;
   if (intent === 'raiding depot') return 'depot';
   if (intent === 'hunting carrier') return 'powerups';
   if (intent === 'waiting on bombs') return 'bombs';
@@ -918,7 +917,7 @@ export class Game {
   /**
    * Horizon pointers to goal-level targets on this world: keys, open gates, holes, Crown's master
    * key and final gate, Kettle's anchors and the Lattice, a hollow's powerup carriers, bombs and the way out, a bomb supply.
-   * No enemies, depots or repairs. A hidden hatch only gets a small one once you're near it.
+   * No enemies, depots or repairs.
    */
   private updatePointers() {
     const b = this.current;
@@ -947,8 +946,7 @@ export class Game {
       for (const k of keys) marks.push({ u: k.u, color: k.link!.to.color, label: `key → ${k.link!.to.name}` });
       for (const g of gates) marks.push({ u: g.u, color: g.l.to.color, label: `→ ${g.l.to.name}` });
       for (const h of b.holes) {
-        // The hatch stays a find: a small marker, and only once you're near it.
-        if (h.hatch?.alive) { if (dist(h.u) * b.radius < CFG.hatchSpot) marks.push({ u: h.u, color: h.to.color, label: '', minor: true }); }
+        if (h.hatch?.alive) marks.push({ u: h.u, color: h.to.color, label: `hatch → ${h.to.name}` });
         else if (h.open) marks.push({ u: h.u, color: h.to.color, label: `↓ ${h.to.name}` });
       }
       // Always marked: sealed, in the key's own warm white, dimmed (grey vanished against Crown's red).
