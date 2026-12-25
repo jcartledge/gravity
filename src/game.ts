@@ -2034,7 +2034,7 @@ export class Game {
   /** Test jump: open every route (keys and guards gone), land on Crown by its ring, or go straight down the slide. */
   /** Test jump: straight onto the chamber wall inside Kettle, every route open; `core` skips to phase 2. */
   private debugFight(core: boolean) {
-    if (this.transit || this.ended || this.phase !== 'off') return;
+    if (!this.startJump()) return;
     const F = this.fight!;
     for (const b of this.bodies) for (const l of b.links) l.open = true;
     this.clearField();
@@ -2053,6 +2053,20 @@ export class Game {
     }
     F.shield.visible = false;
     this.startFlip();
+  }
+
+  /**
+   * Whether a test jump can go from here (not from a warp, or once the game's over). Out of the fight inside
+   * Kettle, the worlds are built afresh, so the fight's whole again next time.
+   */
+  private startJump() {
+    if (this.transit || this.ended) return false;
+    if (this.phase === 'off') return true;
+    this.stopFight();
+    this.current = this.loadWorld();
+    this.shownKey = '';
+    this.invuln = 0;
+    return true;
   }
 
   /** The test-jump keys (see the constructor). */
@@ -2076,9 +2090,8 @@ export class Game {
 
   /** Test jump: straight onto a world by name, every route open, nothing else changed. */
   private debugPlanet(name: string) {
-    if (this.transit || this.ended || this.phase !== 'off') return;
-    const b = this.bodies.find((o) => o.name === name);
-    if (!b || b === this.current) return;
+    if (this.current.name === name || !this.startJump()) return;
+    const b = this.bodies.find((o) => o.name === name)!;
     for (const o of this.bodies) for (const l of o.links) l.open = true;
     this.clearField();
     this.current = b;
@@ -2095,7 +2108,7 @@ export class Game {
   }
 
   private debugJump(slide: boolean) {
-    if (this.transit || this.ended) return;
+    if (!this.startJump()) return;
     for (const b of this.bodies) {
       for (const l of b.links) {
         l.open = true;
@@ -2860,17 +2873,24 @@ export class Game {
     this.current.worldPos(this.u, this.alt, this.pos);
   }
 
+  /** Drop the fight inside Kettle where it stands, with whatever was about to happen in it. */
+  private stopFight() {
+    this.beats = [];
+    this.phase = 'off';
+    this.strikes.clear();
+    this.lattice?.dispose();
+    this.lattice = null;
+  }
+
   /** Out of lives: everything back to how a new game starts. */
   private reset() {
     this.musicReset = true;
     this.ghost = 0;
     this.ghostFinal = false;
     this.won = 0;
-    this.beats = [];
-    this.phase = 'off';
-    this.strikes.clear();
-    this.lattice?.dispose();
-    this.lattice = null;
+    this.masterWave = false;
+    if (this.paused) this.togglePause();
+    this.stopFight();
     this.clearTrail();
     this.shouts.clear();
     if (this.transit) {
