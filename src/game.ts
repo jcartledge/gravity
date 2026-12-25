@@ -401,7 +401,7 @@ export class Game {
         try { localStorage.setItem('gravity.cam', this.topDown ? 'top' : 'follow'); } catch { /* private mode */ }
       },
     });
-    this.enterField(this.current, this.current.roster);
+    this.enterField(this.current);
     this.pickups = new Pickups(this.scene, this.particles, this.camera);
     this.shouts = new Announcer(this.scene);
     this.structs = new StructureSystem(this.particles, {
@@ -1576,16 +1576,13 @@ export class Game {
     if (k < 1) return;
     // On the core.
     this.phase = 'core';
-    this.current = core;
     this.alt = altEnd;
     this.vAlt = 0;
     core.worldPos(this.u, this.alt, this.pos);
     core.upAt(this.u, this.up);
-    this.invuln = CFG.ship.respawnInvuln;
     this.strikeCd = 4;
-    this.radar.setBody(core);
-    this.buildBeacon();
-    this.enterField(core, core.roster);
+    this.invuln = 0; // the turn-over's cover ends; landing gives its own
+    this.enterWorld(core);
     const g = core.worldPos(this.u, 0.2, new THREE.Vector3());
     this.blasts.ring(g, this.u, core.color, 60, 1.4);
     this.blasts.ring(g, this.u, 0xffffff, 30, 0.9, 0.1);
@@ -2032,17 +2029,12 @@ export class Game {
     const F = this.fight!;
     for (const b of this.bodies) for (const l of b.links) l.open = true;
     this.clearField();
-    this.current = F.chamber;
-    F.chamber.visited = true;
     this.u.copy(F.anchors[0].u).applyAxisAngle(new THREE.Vector3(1, 0, 0), 60 / F.chamber.radius);
     tangentToward(this.u, F.anchors[0].u, this.f);
     this.alt = 6;
     F.chamber.worldPos(this.u, this.alt, this.pos);
-    this.buildBeacon();
-    this.radar.setBody(F.chamber);
     this.bombs = CFG.bomb.max;
-    this.enterField(F.chamber, F.chamber.roster);
-    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
+    this.enterWorld(F.chamber);
     this.startFight();
     if (!core) return;
     for (const a of F.anchors) {
@@ -2081,8 +2073,6 @@ export class Game {
     for (const o of this.bodies) for (const l of o.links) l.open = true;
     this.clearField();
     this.current = b;
-    b.visited = true;
-    this.mode = 'surface';
     // Somewhere on the world, heading off along it.
     this.u.set(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
     tangentToward(this.u, new THREE.Vector3(0, 1, 0), this.f);
@@ -2090,11 +2080,8 @@ export class Game {
     this.vAlt = 0;
     b.worldPos(this.u, this.alt, this.pos);
     this.updateBeacons();
-    this.buildBeacon();
-    this.radar.setBody(b);
     this.bombs = CFG.bomb.max;
-    this.enterField(b, b.roster);
-    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
+    this.enterWorld(b);
     this.headline(b.name, b.color);
   }
 
@@ -2123,15 +2110,11 @@ export class Game {
     this.alt = slide ? crown.altMax - 1.7 : 6;
     crown.worldPos(this.u, this.alt, this.pos);
     this.updateBeacons();
-    this.buildBeacon();
-    this.radar.setBody(crown);
     this.bombs = CFG.bomb.max;
     if (slide) {
+      this.buildBeacon();
       this.startSlide();
-      return;
-    }
-    this.enterField(crown, crown.roster);
-    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
+    } else this.enterWorld(crown);
   }
 
   /**
@@ -2153,10 +2136,24 @@ export class Game {
     }
   }
 
+  /**
+   * You're on `b` from here, by whatever way you came: its gates, radar and enemies start, with a moment's cover
+   * to get your bearings. Place the ship (u, f, alt, pos) first: the enemies come in around it.
+   */
+  private enterWorld(b: Body) {
+    this.current = b;
+    b.visited = true;
+    this.mode = 'surface';
+    this.buildBeacon();
+    this.radar.setBody(b);
+    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
+    this.enterField(b);
+  }
+
   /** Start a world's enemies (a hollow's carrying what's left of its powerups); a hollow's bomb drops are laid out. */
-  private enterField(b: Body, roster: Body['roster']) {
+  private enterField(b: Body) {
     this.field.system = this.bodies;
-    this.field.enter(b, roster, this.playerView, b.prizes);
+    this.field.enter(b, b.roster, this.playerView, b.prizes);
     // Bomb drops: restocked every time you come in.
     for (const u of b.bombSpots) this.pickups.spawn(b, b.worldPos(u, (b.altMin + b.altMax) * 0.5, new THREE.Vector3()), 'bomb', true, HOLLOW_BOMBS);
   }
@@ -2559,9 +2556,6 @@ export class Game {
     this.transit = null;
     this.clearBullets();
 
-    this.current = b;
-    b.visited = true;
-    this.mode = 'surface';
     this.alt = THREE.MathUtils.clamp(b.locate(this.pos, this.u), b.altMin, b.altMax);
     tangentToward(this.u, this.fwd, this.f);
     this.speed = tr.speed;
@@ -2570,12 +2564,8 @@ export class Game {
     this.vAlt = THREE.MathUtils.clamp(this.fwd.dot(b.upAt(this.u, tmp)) * tr.speed, -CFG.ship.maxClimbSpeed, CFG.ship.maxClimbSpeed);
     b.worldPos(this.u, this.alt, this.pos);
 
-    this.buildBeacon();
-    this.radar.setBody(b);
     this.bombs = Math.max(this.bombs, CFG.bomb.minOnArrival);
-    // Same cover as a fresh ship: a moment to get your bearings before anything can hurt you.
-    this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
-    this.enterField(b, b.roster);
+    this.enterWorld(b);
     this.tfx.hideCapture();
     if (tr.kind === 'slide') {
       this.startFight();
@@ -2893,7 +2883,7 @@ export class Game {
     this.bombs = CFG.bomb.start;
     this.charge = 0;
     this.loadout.clear();
-    this.invuln = CFG.ship.respawnInvuln;
+    this.invuln = 0;
     this.lastWin = 'none';
     this.stranded = 0;
     // Juice, cooldowns and the ship's look start fresh too; the autopilot forgets its old route.
@@ -2903,10 +2893,7 @@ export class Game {
     this.shipCond = 1;
     this.autopilot = new Autopilot();
 
-    this.beacon.visible = true;
-    this.buildBeacon();
-    this.radar.setBody(this.current);
-    this.enterField(this.current, this.current.roster);
+    this.enterWorld(this.current);
     this.headline(this.current.name, this.current.color);
     this.radio.say(this.current.name);
   }
