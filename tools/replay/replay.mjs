@@ -35,8 +35,17 @@ const list = scenarios.filter((s) => !only.length || only.includes(s.name));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const ORIGIN = 'http://replay.test';
 
+/** three.js names every object with a random id: count instead, so making a mesh doesn't shift the game's own dice. */
+const countIds = {
+  name: 'count-ids',
+  transform(code) {
+    if (!code.includes('function generateUUID() {')) return null;
+    return { code: code.replace('function generateUUID() {', "function generateUUID() { return 'id' + (globalThis.__ids = (globalThis.__ids ?? 0) + 1);"), map: null };
+  },
+};
+
 async function bundle(from, to) {
-  await build({ root: from, configFile: join(from, 'vite.config.ts'), logLevel: 'error', build: { outDir: to, emptyOutDir: true, minify: false } });
+  await build({ root: from, configFile: join(from, 'vite.config.ts'), logLevel: 'error', plugins: [countIds], build: { outDir: to, emptyOutDir: true, minify: false } });
   return to;
 }
 
@@ -90,7 +99,13 @@ function compare(a, b) {
     if (a.frames[i] === b.frames[i]) continue;
     const x = JSON.parse(a.frames[i] ?? '{}'), y = JSON.parse(b.frames[i] ?? '{}');
     const diff = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k]));
-    return { frame: i, diff: diff.map((k) => `${k}: ${JSON.stringify(x[k])} → ${JSON.stringify(y[k])}`) };
+    // Long lists (the log): only from where they part.
+    const show = (v, w) => {
+      const from = Array.isArray(v) && Array.isArray(w) && v.length > 8 ? v.findIndex((e, j) => JSON.stringify(e) !== JSON.stringify(w[j])) : 0;
+      const text = JSON.stringify(from > 0 ? v.slice(from) : v) ?? 'nothing';
+      return (from > 0 ? '… ' : '') + (text.length > 160 ? `${text.slice(0, 160)}…` : text);
+    };
+    return { frame: i, diff: diff.map((k) => `${k}: ${show(x[k], y[k])} → ${show(y[k], x[k])}`) };
   }
   return null;
 }
