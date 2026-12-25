@@ -92,12 +92,16 @@ export function run({ frames, steps }) {
     startTransit: (s) => g.startTransit(g.bodies.find((b) => b.name === s.startTransit)),
     skipStage: () => g.lattice?.skipStage(),
   };
+  const failures = [];
   const out = [record()];
   const seen = new Set();
   const queue = [...steps];
   for (let i = 0; i < frames; i++) {
     while (queue.length && queue[0].at <= i) {
       const s = queue.shift();
+      // `expect` steps check the last frame's record.
+      const last = s.expect && JSON.parse(out.at(-1));
+      for (const [k, want] of Object.entries(s.expect ?? {})) if (JSON.stringify(last[k]) !== JSON.stringify(want)) failures.push(`frame ${i}: ${k} is ${JSON.stringify(last[k])}, not ${JSON.stringify(want)}`);
       for (const k of Object.keys(s)) act[k]?.(s);
     }
     R.now += 1000 / 60;
@@ -107,5 +111,5 @@ export function run({ frames, steps }) {
     seen.add(g.transit ? `${g.transit.kind}>${g.transit.target.name}` : g.current.name);
     out.push(record());
   }
-  return { frames: out, methods, called: [...called], summary: `score ${g.score}, lives ${g.lives}, ${[...seen].join(' ')}` };
+  return { failures, frames: out, methods, called: [...called], summary: `score ${g.score}, lives ${g.lives}, ${[...seen].join(' ')}` };
 }

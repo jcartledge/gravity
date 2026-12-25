@@ -32,4 +32,15 @@ export const scenarios = [
     jump(600, 7), { at: 900, key: 'KeyR' }, jump(1100, 8), { at: 1500, key: 'KeyR' }, jump(1700, 9), { at: 1800, key: 'KeyR' }, jump(2000, 9), { at: 2600, key: 'KeyR' }, O(2601)] },
   { name: 'pause', seed: 18, frames: MIN, steps: [O(1), { at: 200, key: 'KeyP' }, { at: 400, key: 'KeyP' }, { at: 500, startTransit: 'Mire' }, { at: 600, key: 'KeyP' }, { at: 700, key: 'KeyP' }, O(701)] },
   { name: 'jumps', seed: 19, frames: MIN, steps: [...[2, 3, 4, 5, 6, 1].map((n, i) => jump(5 + i * 200, n)), { at: 1300, key: 'KeyC', shift: true }, { at: 1600, key: 'KeyK', shift: true }, { at: 1900, key: 'KeyR' }, { at: 2000, key: 'KeyJ', shift: true }] },
+  // Restarting clears everything: a pause, and a wave waiting on Crown.
+  { name: 'restart-paused', seed: 20, frames: 900, steps: [{ at: 60, arm: true }, { at: 120, expect: { masterWave: true } }, { at: 130, key: 'KeyP' }, { at: 200, key: 'KeyR' },
+    { at: 280, expect: { paused: false, pauseK: 0, masterWave: false, phase: 'off', world: 'Kettle', lives: 3, score: 0 } }] },
+  // Test jumps out of the fight, from each part of it, leave none of it behind and can go back in.
+  { name: 'jump-out-of-fight', seed: 21, frames: 3600, steps: [
+    jump(5, 8), { at: 200, expect: { phase: 'anchors', world: 'Crucible' } },
+    jump(201, 2), { at: 260, expect: { phase: 'off', world: 'Halo' } },
+    jump(261, 9), { at: 300, expect: { phase: 'flip' } }, jump(301, 1), { at: 700, expect: { phase: 'off', world: 'Kettle', lattice: null } },
+    jump(701, 9), { at: 1100, expect: { phase: 'core', world: 'Core' } }, jump(1101, 7), { at: 1110, expect: { phase: 'off', mode: 'transit', lattice: null } },
+    { at: 1111, key: 'KeyR' }, jump(1200, 9), { at: 1600, skipStage: true }, jump(1650, 8), { at: 1700, expect: { phase: 'anchors', world: 'Crucible', lattice: null } },
+    { at: 1701, key: 'KeyC', shift: true }, { at: 1800, expect: { phase: 'off', world: 'Crown' } }] },
 ];

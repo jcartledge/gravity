@@ -2,7 +2,7 @@
 
 How the code fits together, and what its short names mean. The comments at the top of each file cover the detail. Future ideas are in `IDEAS.md`.
 
-Gravity is a browser game: TypeScript, three.js and Vite. Shapes are built in code and sound is synthesised live, so there are no asset files. Pushing to `main` deploys to GitHub Pages. There are no automated tests; `npm run build` type-checks.
+Gravity is a browser game: TypeScript, three.js and Vite. Shapes are built in code and sound is synthesised live, so there are no asset files. Pushing to `main` deploys to GitHub Pages. `npm run build` type-checks, and `npm run replay` checks that a change hasn't altered how the game plays (see Testing).
 
 ## The frame
 
@@ -42,6 +42,14 @@ All of this assumes a sphere. A world of another shape would need its own versio
 | `invuln` | Above 0 while nothing can hurt you |
 | `demo` | The autopilot is flying |
 | `paused` | Paused. `pauseK` eases it in and out |
+
+Use the named checks rather than testing the fields again: `ended`, `flying`, `alive` and `canBeHurt`.
+
+Changes of place go through a few functions, whatever caused them:
+
+- `clearField()` removes enemies, shots, bombs and pickups. `leaveSurface()` calls it on the way into a transit.
+- `enterWorld(body)` starts a world once the ship has been placed on it: gates, radar, enemies, a moment's cover.
+- `stopFight()` drops the fight inside Kettle.
 
 `reset()` starts a new game. It rebuilds the worlds but keeps the same `Game`, so any new per-game field must be reset there too.
 
@@ -100,6 +108,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 
 | Name | Meaning |
 | --- | --- |
+| `arc` | Distance along the ground: `body.arc(a, b)` |
 | `u`, `f`, `alt` | Position, heading and height on a world (above) |
 | `vAlt` | Climb speed |
 | `pos`, `fwd`, `up` | The ship in world space |
@@ -115,8 +124,14 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | `tele` | An enemy is warning that it's about to attack |
 | `tmp`, `tmp2`, `v1`... | Shared scratch vectors, reused to avoid garbage. Never keep a reference to one |
 
-## Testing by hand
+## Testing
 
-- `1`–`6` jump to Kettle, Halo, Mire, the Hollow, Vane and Crown; `7` the slide, `8` the chamber, `9` the core. Hold Shift to arrive fully armed. `0` on the core breaks the Lattice's current stage.
+`npm run replay -- main` plays about 20 seeded games on `main` and on your working tree, and compares them frame by frame. A refactor should come out the same. If a change is meant to alter play, it shows where the games part. It takes about a minute, and half that once `main`'s games are cached. It can't judge looks or sound.
+
+Scenarios are in `tools/replay/scenarios.mjs`. An `expect` step states something that must stay true, which is the way to pin down a fixed bug.
+
+By hand:
+
+- `1`–`6` jump, from anywhere but a transit, to Kettle, Halo, Mire, the Hollow, Vane and Crown; `7` the slide, `8` the chamber, `9` the core. Hold Shift to arrive fully armed. `0` on the core breaks the Lattice's current stage.
 - `O` toggles the autopilot, which also starts after 5 seconds without input.
 - Add `#perf` to the URL for the frame readout, or `#kettle` / `#core` to start in the last fight.

@@ -2,7 +2,8 @@
 //
 //   npm run replay             compare the working tree with HEAD
 //   npm run replay -- main     compare it with another commit or branch
-//   npm run replay -- main slide death    only these scenarios
+//   npm run replay -- main halo vane                  only these scenarios
+//   npm run replay -- main --ignore=score,juice       leave out fields that are meant to differ (see page.mjs)
 //
 // Builds both versions, plays the same seeded games on each in a headless browser (the autopilot flies,
 // with scripted keys and hits), and compares them frame by frame. A pure refactor should match exactly.
@@ -11,6 +12,9 @@
 // difference, even when a player couldn't tell.
 //
 // The other commit's games are kept in node_modules/.cache/replay, so only the first comparison with it plays them.
+//
+// Some scenarios also state what should be true (`expect`), checked on the working tree only: those hold even when
+// the game is meant to change.
 //
 // Needs Playwright with a Chromium: `npm i --no-save playwright && npx playwright install chromium`.
 
@@ -27,7 +31,9 @@ import { install, run } from './page.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const { chromium } = createRequire(import.meta.url)('playwright');
-const [ref = 'HEAD', ...only] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const ignore = args.filter((a) => a.startsWith('--ignore=')).flatMap((a) => a.slice(9).split(','));
+const [ref = 'HEAD', ...only] = args.filter((a) => !a.startsWith('--'));
 const unknown = only.filter((n) => !scenarios.some((s) => s.name === n));
 if (unknown.length) throw new Error(`No such scenario: ${unknown.join(', ')}. There are: ${scenarios.map((s) => s.name).join(', ')}`);
 const list = scenarios.filter((s) => !only.length || only.includes(s.name));
@@ -98,7 +104,8 @@ function compare(a, b) {
   for (let i = 0; i < n; i++) {
     if (a.frames[i] === b.frames[i]) continue;
     const x = JSON.parse(a.frames[i] ?? '{}'), y = JSON.parse(b.frames[i] ?? '{}');
-    const diff = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k]));
+    const diff = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => JSON.stringify(x[k]) !== JSON.stringify(y[k]) && !ignore.includes(k));
+    if (!diff.length) continue;
     // Long lists (the log): only from where they part.
     const show = (v, w) => {
       const from = Array.isArray(v) && Array.isArray(w) && v.length > 8 ? v.findIndex((e, j) => JSON.stringify(e) !== JSON.stringify(w[j])) : 0;
@@ -147,6 +154,10 @@ try {
         }
         for (const m of b.called) seen.add(m);
         all = b.methods;
+        if (b.failures.length) {
+          failed = true;
+          console.log(`FAIL  ${j.s.name}: ${b.failures.join('; ')}`);
+        }
         const d = compare(a, b);
         if (d) {
           failed = true;
@@ -163,5 +174,5 @@ try {
 } finally {
   rmSync(tmp, { recursive: true, force: true });
 }
-console.log(failed ? `\nPlays differently from ${ref}.` : `\nPlays the same as ${ref}.`);
+console.log(failed ? `\nPlays differently from ${ref}, or a check failed.` : `\nPlays the same as ${ref}.`);
 process.exitCode = failed ? 1 : 0;
