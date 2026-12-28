@@ -493,7 +493,7 @@ export class Game {
     return {
       get u() { return g.u; }, get f() { return g.f; }, get speed() { return g.speed; },
       get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; },
-      need: (m: Mod) => g.loadout.need(m),
+      need: (m: Mod) => g.loadout.need(m), get dry() { return g.loadout.dry > 0; },
     };
   })();
 
@@ -512,7 +512,7 @@ export class Game {
       get enemies() { return g.field.enemies; },
       get enemyBullets() { return g.field.bullets.list; },
       get pickups() { return g.pickups.list; },
-      get wavePay() { return g.field.waves.pay; },
+      get wavePay() { return g.loadout.dry > 0 ? 0 : g.field.waves.pay; },
       wants: (k) => k === 'hull' ? g.hull < CFG.ship.hull : k === 'bomb' ? g.bombs < CFG.bomb.max : g.loadout.need(k) > 0,
       get bombs() { return g.bombs; },
       get mods() { return g.loadout.stack.length; },
@@ -684,6 +684,7 @@ export class Game {
     this.fireCd -= dt;
     this.seekCd -= dt;
     this.invuln -= dt;
+    if (this.mode === 'surface') this.loadout.dry = Math.max(0, this.loadout.dry - dt);
 
     for (let i = this.beats.length - 1; i >= 0; i--) {
       const bt = this.beats[i];
@@ -2950,10 +2951,12 @@ export class Game {
     if (this.mode !== 'surface') return;
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
     if (ev !== 'clear') return;
+    // Just caught a spilt weapon: no new one yet, however quick (so it isn't called fast), but a repair still can.
+    const dry = this.loadout.dry > 0;
     const bonus = 500 * n;
     this.score += bonus;
     const css = `#${new THREE.Color(color).getHexString()}`;
-    this.hud.callout(fast ? `FAST +${bonus}` : `+${bonus}`, at, { color: css });
+    this.hud.callout(fast && !dry ? `FAST +${bonus}` : `+${bonus}`, at, { color: css });
     this.hud.flash(css, 0.25, 0.8);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     const b = this.current;
@@ -2964,8 +2967,9 @@ export class Game {
     if (!fast) return;
     const hurt = this.hull < CFG.ship.hull;
     const mod = this.loadout.pick();
-    const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : mod;
-    if (kind) this.pickups.spawn(b, at, kind);
+    const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : dry ? null : mod;
+    if (!kind) return;
+    this.pickups.spawn(b, at, kind);
   }
 
   /** Throw a level of each of these weapons out ahead, to alternate sides (surface only: a warp has nowhere for them to go). */

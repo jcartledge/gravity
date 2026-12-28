@@ -26,6 +26,8 @@ export interface PlayerView {
   hurt: boolean;
   /** How much you still want a weapon (1 none of it .. 0 full): carriers of a full one carry nothing. */
   need(m: Mod): number;
+  /** No new weapons on offer for now (just after catching a spilt one). */
+  dry: boolean;
 }
 
 export interface EnemyEvents {
@@ -969,7 +971,7 @@ export class EnemyField {
     const need = m ? this.player.need(m) : 0;
     // Deeper worlds' carriers carry less often (a hollow's prize stock aside).
     const depth = CFG.power.dropByTier[Math.min(body.tier, CFG.power.dropByTier.length - 1)];
-    const carry = m && Math.random() < (short ? need : (CFG.power.drop[kind.name] ?? 0) * need * depth) ? m : null;
+    const carry = m && Math.random() < (short ? need : this.player.dry ? 0 : (CFG.power.drop[kind.name] ?? 0) * need * depth) ? m : null;
     const repair = !!carry && Math.random() < CFG.power.hullChance;
     const shown: PickupKind | null = carry && (repair && this.player.hurt ? 'hull' : carry);
     const badge = shown ? pickupToken(shown) : null;

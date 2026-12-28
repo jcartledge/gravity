@@ -191,16 +191,21 @@ export class Loadout {
   /** Weapon types this ship has lost, the latest last. */
   private lost: Mod[] = [];
 
+  /** Seconds left with no new weapons on offer, after a rescue. Those already out there still count. */
+  dry = 0;
+
   /** Add a level that spilled out and was caught. */
   rescue(m: Mod) {
     const had = this.level(m);
     if (!this.add(m)) return false;
     if (!had) this.rescued.add(m);
+    this.dry = CFG.power.dryAfterRescue;
     return true;
   }
 
   /** A hit's taken weapon `m`: does a level of it spill out? */
   spills(m: Mod) {
+    this.dry = 0; // hit again: no more waiting
     this.lost = [...this.lost.filter((x) => x !== m), m];
     return !this.rescued.delete(m);
   }
@@ -216,6 +221,7 @@ export class Loadout {
     this.clear();
     this.rescued.clear();
     this.lost = [];
+    this.dry = 0;
   }
 }
 

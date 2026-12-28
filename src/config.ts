@@ -86,6 +86,7 @@ export const CFG = {
     // ship lost: the last `shipSpill` weapon types it had. A rescued level lost again before you add to it is gone.
     spill: { life: 5, speed: 150, drag: 1.5, grace: 0.6, angle: [0.1, 0.24] }, // seconds, u/s, per second, seconds, rad off your heading
     shipSpill: 2,
+    dryAfterRescue: 10, // seconds after catching one with no new weapons on offer: waves don't pay one, new enemies don't carry one
     magnetRadius: 6, // pickups only pull in once you're close: fly through the fight to get them
     magnetSpeed: 40,
     collectRadius: 2.4,
