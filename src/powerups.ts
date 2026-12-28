@@ -172,6 +172,7 @@ export class Loadout {
   /** Add a level: none past a full weapon, or once the build is at the cap (it only changes when you're hit). */
   add(m: Mod) {
     if (this.need(m) <= 0) return false;
+    this.rescued.delete(m); // built on: worth spilling again
     this.stack.push(m);
     return true;
   }
@@ -184,6 +185,38 @@ export class Loadout {
   }
 
   clear() { this.stack = []; }
+
+  /** Weapons down to a single level that was rescued after a hit: lose one of these and it's gone. */
+  private rescued = new Set<Mod>();
+  /** Weapon types this ship has lost, the latest last. */
+  private lost: Mod[] = [];
+
+  /** Add a level that spilled out and was caught. */
+  rescue(m: Mod) {
+    const had = this.level(m);
+    if (!this.add(m)) return false;
+    if (!had) this.rescued.add(m);
+    return true;
+  }
+
+  /** A hit's taken weapon `m`: does a level of it spill out? */
+  spills(m: Mod) {
+    this.lost = [...this.lost.filter((x) => x !== m), m];
+    return !this.rescued.delete(m);
+  }
+
+  /** The ship's gone: the weapon types it lost last, up to `n`, and a clean slate for the next one. */
+  shipLost(n: number) {
+    const out = this.lost.slice(-n);
+    this.reset();
+    return out;
+  }
+
+  reset() {
+    this.clear();
+    this.rescued.clear();
+    this.lost = [];
+  }
 }
 
 interface Pickup {
@@ -193,6 +226,10 @@ interface Pickup {
   f: THREE.Vector3;
   alt: number;
   age: number;
+  /** Seconds it lasts. */
+  life: number;
+  /** Knocked off you by a hit: it flies on at this speed (slowing), and can't be caught for the first moment. */
+  spilt: number;
   /** Never expires (bomb supply). */
   keep: boolean;
   /** Bombs it holds (bomb pickups; default: whatever the supply drop was for). */
@@ -218,8 +255,18 @@ export class Pickups {
     this.scene.add(mesh);
     this.list.push({
       kind, body, u: u.clone(), f: tangentToward(u, new THREE.Vector3(0, 1, 0), new THREE.Vector3()),
-      alt, age: 0, keep, amount, pos: at.clone(), mesh, pm,
+      alt, age: 0, life: CFG.power.life, spilt: 0, keep, amount, pos: at.clone(), mesh, pm,
     });
+  }
+
+  /** A level of a weapon thrown out ahead of the ship at `u` heading `f`, `yaw` off to one side. */
+  spill(body: Body, u: THREE.Vector3, f: THREE.Vector3, alt: number, kind: Mod, yaw: number) {
+    const S = CFG.power.spill;
+    this.spawn(body, body.worldPos(u, alt, new THREE.Vector3()), kind);
+    const p = this.list[this.list.length - 1];
+    p.f.copy(f).applyAxisAngle(body.upAt(u, tmpUp), yaw);
+    p.spilt = S.speed;
+    p.life = S.life;
   }
 
   clear() {
@@ -233,15 +280,19 @@ export class Pickups {
   /** Animate, attract toward the player, and return what was collected this frame. */
   update(dt: number, player: { pos: THREE.Vector3; u: THREE.Vector3; alt: number } | null) {
     const P = CFG.power;
-    const got: { kind: PickupKind; amount?: number }[] = [];
+    const got: { kind: PickupKind; amount?: number; spilt: boolean }[] = [];
     for (let i = this.list.length - 1; i >= 0; i--) {
       const p = this.list[i];
       p.age += dt;
       const b = p.body;
-      if (player) {
+      if (p.spilt) {
+        moveAlong(p.u, p.f, p.spilt * dt, b.orbit(p.alt));
+        p.spilt = Math.max(0.01, p.spilt * Math.exp(-P.spill.drag * dt)); // (never 0: that's how it's told apart)
+      }
+      if (player && !(p.spilt && p.age < P.spill.grace)) {
         const d = p.pos.distanceTo(player.pos);
         if (d < P.collectRadius) {
-          got.push({ kind: p.kind, amount: p.amount });
+          got.push({ kind: p.kind, amount: p.amount, spilt: p.spilt > 0 });
           this.particles.burst(p.pos, new THREE.Color(PICKUP_INFO[p.kind].color), 30, 10, 0.6);
           this.remove(i);
           continue;
@@ -249,6 +300,7 @@ export class Pickups {
         if (d < P.magnetRadius) {
           // Glide along the surface toward the player and match their altitude.
           tangentToward(p.u, tmp.copy(player.u), p.f);
+          if (p.spilt) p.spilt = 0.01;
           const pull = P.magnetSpeed * (1 - d / P.magnetRadius) + 4;
           moveAlong(p.u, p.f, pull * dt, b.orbit(p.alt));
           p.alt += (player.alt - p.alt) * damp(4, dt);
@@ -257,7 +309,7 @@ export class Pickups {
       b.worldPos(p.u, p.alt + Math.sin(p.age * 3) * 0.3, p.pos);
       p.mesh.position.copy(p.pos);
       posePickup(p.pm, p.age, tokenAxis(b.upAt(p.u, tmpUp), p.pos, this.camera), this.camera, PICKUP_INFO[p.kind].size);
-      const left = p.keep ? Infinity : P.life - p.age;
+      const left = p.keep ? Infinity : p.life - p.age;
       p.mesh.visible = left > 3 || Math.floor(p.age * 10) % 2 === 0;
       if (left <= 0) this.remove(i);
     }

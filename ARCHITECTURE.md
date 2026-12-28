@@ -92,6 +92,8 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | depot, cache | Shoot or bomb for bombs, or for a weapon |
 | mod, loadout, pod | A weapon type, the levels you hold, and the small craft beside you that fire them. On the slide, a pod is a pickup to fly through |
 | carrier | An enemy that will drop the pickup shown over it |
+| spill, rescue | A level of a weapon thrown out ahead when a hit (or a lost ship) takes it, and catching it again |
+| pay | How fast a wave has to be cleared to leave a pickup. Set per wave from its size and toughness |
 | wave, wing | A squadron that flies with you, and the type of squadron (each world has one) |
 | rank | How hard a world's waves are now, from 0 to 1. Rises as you clear them quickly |
 | roster | A world's ordinary enemies: how many, and the mix |

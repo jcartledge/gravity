@@ -82,6 +82,10 @@ export const CFG = {
     // and stop once it's full.
     branchMax: 3,
     life: 8,
+    // A weapon knocked off by a hit throws one level out ahead, off to one side, to be chased down. So does a
+    // ship lost: the last `shipSpill` weapon types it had. A rescued level lost again before you add to it is gone.
+    spill: { life: 5, speed: 150, drag: 1.5, grace: 0.6, angle: [0.1, 0.24] }, // seconds, u/s, per second, seconds, rad off your heading
+    shipSpill: 2,
     magnetRadius: 6, // pickups only pull in once you're close: fly through the fight to get them
     magnetSpeed: 40,
     collectRadius: 2.4,

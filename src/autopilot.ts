@@ -26,7 +26,9 @@ export interface DemoView {
   /** altTarget: the layer a bullet settles on (your altitude when it was fired). */
   enemyBullets: readonly { pos: V3; f: V3; speed: number; altTarget: number }[];
   speed: number;
-  pickups: readonly { pos: V3; alt: number; age: number; keep: boolean; kind: PickupKind }[];
+  pickups: readonly { pos: V3; alt: number; age: number; life: number; keep: boolean; kind: PickupKind }[];
+  /** How quickly the wave has to be cleared to pay out. */
+  wavePay: number;
   /** Would picking one of these up do any good right now? */
   wants(k: PickupKind): boolean;
   bombs: number;
@@ -90,8 +92,7 @@ const WAVE_BELOW = 3;
 /** One wave at a time, once it's this close: seen through until it's clear, or it's taken this long. */
 const WAVE_NEAR = 80;
 const WAVE_GIVEUP = 16;
-/** Clear inside this many seconds and it paid out, so on to the next; otherwise back to the job for a while. */
-const WAVE_PAID = 7;
+/** After a wave that didn't pay out, it's back to the job for a while; one that did, on to the next. */
 const WAVE_REST = 12;
 /** Sweeping a wave across the guns: how hard it banks, the longest one way, and how close the wave has to be. */
 const SWEEP = 0.8;
@@ -691,7 +692,7 @@ export class Autopilot implements Controls {
     const wave = v.enemies.filter((e) => e.kind.wave);
     this.waveCool -= this.dt;
     if (!wave.length) {
-      if (this.onWave && this.waveAge > WAVE_PAID) this.waveCool = WAVE_REST;
+      if (this.onWave && this.waveAge > v.wavePay) this.waveCool = WAVE_REST;
       this.onWave = false;
       this.waveAge = 0;
       return wave;
@@ -776,7 +777,7 @@ export class Autopilot implements Controls {
       if (this.ignored(p) || !v.wants(p.kind)) continue;
       v.body.locate(p.pos, n);
       const { dist, t } = this.reach(v, n);
-      if (dist > PICKUP_RANGE || (!p.keep && t + PICKUP_SPARE > CFG.power.life - p.age)) continue;
+      if (dist > PICKUP_RANGE || (!p.keep && t + PICKUP_SPARE > p.life - p.age)) continue;
       const cost = t - (p === this.going ? 0.7 : 0);
       if (cost < bestT) { bestT = cost; best = p; }
     }
