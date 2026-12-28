@@ -93,8 +93,8 @@ export const CFG = {
     drop: {
       drone: 0.15, minelayer: 0.2, splitter: 0.15, splitter2: 0.06, splitter3: 0.025, spinner: 0.25, dasher: 0.18,
     } as Record<string, number>,
-    // ...scaled by world tier: drops thin out the deeper you go.
-    dropByTier: [1, 0.8, 0.65, 0.5],
+    // ...scaled by world tier: drops thin out the deeper you go. (Kettle's are held back too: its waves are easy to cash in.)
+    dropByTier: [0.6, 0.8, 0.65, 0.5],
     // Hull repairs, only while damaged: a carrier's drop comes as a repair instead this often (decided at the kill), and
     // turrets and flak (which carry no weapon) leave one at these chances.
     hullChance: 0.3,
