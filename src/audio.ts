@@ -1,3 +1,4 @@
+import { Bakery, type Recipe } from './bake';
 import { MOBILE } from './config';
 
 /**
@@ -34,7 +35,10 @@ interface Placed {
  * plugged in go on costing the audio thread until the garbage collector finds them, which can be a long
  * time: the sound gets heavier by the minute until it breaks up.
  */
-interface Effect { sources: number; nodes: AudioNode[] }
+interface Effect { name: string; sources: number; nodes: AudioNode[]; ins: GainNode[] }
+
+/** Most of one effect ringing at once: past this, the oldest is faded out to make room. */
+const SAME = 6;
 
 /** How long a voice keeps following its point: longer than any one-shot effect rings. */
 const PLACED_LIFE = 4;
@@ -142,7 +146,11 @@ export class Audio {
   musicEcho!: GainNode;
   private noiseBuf!: AudioBuffer;
   private crushCurves = new Map<number, Float32Array<ArrayBuffer>>();
-  private voices = 0;
+  /** Sources playing now (effects only). */
+  voices = 0;
+  /** Effects still ringing, oldest first. */
+  private ringing: Effect[] = [];
+  private bakery!: Bakery;
   private last = new Map<string, number>();
   /** Fires once the context is running (after the first tap). */
   onStart: (() => void) | null = null;
@@ -337,6 +345,7 @@ export class Audio {
     this.noiseBuf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
     const nd = this.noiseBuf.getChannelData(0);
     for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+    this.bakery = new Bakery(ctx.sampleRate);
     this.apply();
     this.onStart?.();
   }
@@ -424,12 +433,18 @@ export class Audio {
     const now = this.ctx!.currentTime;
     if (now - (this.last.get(name) ?? -1) < gap) return false;
     this.last.set(name, now);
-    this.effect = { sources: 0, nodes: [] };
+    this.effect = { name, sources: 0, nodes: [], ins: [] };
+    const same = this.ringing.filter((e) => e.name === name);
+    if (same.length >= SAME) {
+      this.ringing.splice(this.ringing.indexOf(same[0]), 1);
+      for (const g of same[0].ins) g.gain.setTargetAtTime(0, now, 0.03);
+    }
+    this.ringing.push(this.effect);
     return true;
   }
 
   /** The effect being built: every sound method starts one by asking ok(). */
-  private effect: Effect = { sources: 0, nodes: [] };
+  private effect: Effect = { name: '', sources: 0, nodes: [], ins: [] };
 
   /** Output chain for one voice: gain envelope → [crush] → pan → sfx (+ sends). */
   /** Where a world point sits for the listener now (set by the game); placed voices follow it. */
@@ -460,12 +475,9 @@ export class Audio {
   private out(p: Pos, opts: { crush?: number; verb?: number; echo?: number } = {}) {
     const ctx = this.ctx!;
     const g = ctx.createGain();
+    this.effect.ins.push(g);
     let node: AudioNode = g;
-    if (opts.crush) {
-      const ws = ctx.createWaveShaper();
-      ws.curve = this.crush(opts.crush);
-      node = node.connect(ws);
-    }
+    if (opts.crush) node = node.connect(this.crusher(ctx, opts.crush));
     let air: BiquadFilterNode | null = null;
     // A placed sound always gets the filter: you might fly away from it while it rings.
     if ((p.far && p.far > 0.02) || p.src) {
@@ -500,7 +512,39 @@ export class Audio {
     return g;
   }
 
-  private track(src: AudioScheduledSourceNode, end: number) {
+  private crusher(ctx: BaseAudioContext, steps: number) {
+    const ws = ctx.createWaveShaper();
+    ws.curve = this.crush(steps);
+    return ws;
+  }
+
+  /**
+   * An effect that plays often: its recipe is rendered ahead (see bake.ts) and played from a buffer, `takes` of
+   * them so it varies. `key` names the sound, so anything the recipe depends on must be in it; what changes from
+   * hit to hit goes in `rate` (pitch and speed together) or `p`. Call after ok(). Recipes build only on `d.context`.
+   */
+  private baked(key: string, p: Pos, o: { takes?: number; rate?: number; crush?: () => number; verb?: number; echo?: number }, recipe: Recipe) {
+    const ctx = this.ctx!;
+    const whole: Recipe = (d) => {
+      if (!o.crush) return recipe(d);
+      const g = d.context.createGain();
+      g.connect(this.crusher(d.context, o.crush())).connect(d);
+      recipe(g);
+    };
+    const out = this.out(p, o.verb || o.echo ? { verb: o.verb, echo: o.echo } : {});
+    const buf = this.bakery.take(key, o.takes ?? 3, whole);
+    if (!buf) return whole(out);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.playbackRate.value = o.rate ?? 1;
+    src.connect(out);
+    src.start();
+    this.track(src);
+  }
+
+  private track(src: AudioScheduledSourceNode, end?: number) {
+    if (end !== undefined) src.stop(end);
+    if (src.context !== this.ctx) return; // being baked
     this.voices++;
     const fx = this.effect;
     fx.sources++;
@@ -508,9 +552,9 @@ export class Audio {
       this.voices--;
       if (--fx.sources > 0) return;
       for (const n of fx.nodes) n.disconnect();
+      this.ringing = this.ringing.filter((e) => e !== fx);
       this.placed = this.placed.filter((v) => !fx.nodes.includes(v.lvl));
     };
-    src.stop(end);
   }
 
   /**
@@ -527,7 +571,7 @@ export class Audio {
 
   /** An oscillator with a pitch sweep and a plucked (attack, exponential decay) envelope. */
   private tone(dest: AudioNode, o: { wave: Wave; f0: number; f1?: number; t?: number; dur: number; vol: number; attack?: number; sweep?: number; detune?: number; hold?: number }) {
-    const ctx = this.ctx!;
+    const ctx = dest.context;
     const t = o.t ?? ctx.currentTime;
     const osc = ctx.createOscillator();
     osc.type = o.wave;
@@ -545,7 +589,7 @@ export class Audio {
 
   /** Filtered noise with a cutoff sweep. */
   private noise(dest: AudioNode, o: { type: BiquadFilterType; f0: number; f1?: number; sweep?: number; q?: number; t?: number; dur: number; vol: number; attack?: number; hold?: number }) {
-    const ctx = this.ctx!;
+    const ctx = dest.context;
     const t = o.t ?? ctx.currentTime;
     const src = ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -565,7 +609,7 @@ export class Audio {
 
   /** Two-operator FM ping: metallic, glassy. */
   private fm(dest: AudioNode, o: { f: number; ratio: number; index: number; dur: number; vol: number; t?: number }) {
-    const ctx = this.ctx!;
+    const ctx = dest.context;
     const t = o.t ?? ctx.currentTime;
     const car = ctx.createOscillator();
     const mod = ctx.createOscillator();
@@ -683,9 +727,10 @@ export class Audio {
   /** A shot landing on something that doesn't die yet. */
   tick(p: Pos = {}) {
     if (!this.ok('tick', 0.05)) return;
-    const d = this.out(p, { crush: 6 });
-    this.noise(d, { type: 'highpass', f0: 3000, dur: 0.025, vol: 0.12 });
-    this.tone(d, { wave: 'square', f0: 900, f1: 600, dur: 0.02, vol: 0.04 });
+    this.baked('tick', p, { crush: () => 6 }, (d) => {
+      this.noise(d, { type: 'highpass', f0: 3000, dur: 0.025, vol: 0.12 });
+      this.tone(d, { wave: 'square', f0: 900, f1: 600, dur: 0.02, vol: 0.04 });
+    });
   }
 
   /**
@@ -694,12 +739,16 @@ export class Audio {
    */
   bossHit(loss: number, core: boolean, p: Pos = {}) {
     if (!this.ok('bosshit', 0.065, 1)) return;
-    const d = this.out(p, { crush: 7, verb: 0.12 });
-    const f = 190 * Math.pow(2, loss * 1.3) * (0.96 + Math.random() * 0.08);
-    this.noise(d, { type: 'bandpass', f0: 2600, f1: 900, q: 1, dur: 0.06, vol: 0.3 });
-    this.tone(d, { wave: 'square', f0: f * 1.6, f1: f, sweep: 0.03, dur: 0.08, vol: 0.13 });
-    this.tone(d, { wave: 'sine', f0: 150, f1: 60, dur: 0.08, vol: 0.35 });
-    if (core) this.fm(d, { f: f * 4, ratio: 1.41, index: 2, dur: 0.16, vol: 0.06 });
+    // Baked at eight steps of the climb; the rate covers what's between them.
+    const step = Math.round(loss * 8);
+    const rate = Math.pow(2, (loss - step / 8) * 1.3) * (0.96 + Math.random() * 0.08);
+    this.baked(`bosshit ${step} ${core}`, p, { crush: () => 7, verb: 0.12, rate, takes: 2 }, (d) => {
+      const f = 190 * Math.pow(2, (step / 8) * 1.3);
+      this.noise(d, { type: 'bandpass', f0: 2600, f1: 900, q: 1, dur: 0.06, vol: 0.3 });
+      this.tone(d, { wave: 'square', f0: f * 1.6, f1: f, sweep: 0.03, dur: 0.08, vol: 0.13 });
+      this.tone(d, { wave: 'sine', f0: 150, f1: 60, dur: 0.08, vol: 0.35 });
+      if (core) this.fm(d, { f: f * 4, ratio: 1.41, index: 2, dur: 0.16, vol: 0.06 });
+    });
   }
 
   /** One of the core's lens rings knocked out: a crack and a falling clang, lower each time. */
@@ -734,33 +783,37 @@ export class Audio {
     if (!this.ok('kill', 0.03, 1)) return;
     // Each one a little different: pitch, length, grit, and one of a few extra layers.
     const rnd = (a: number, b: number) => a + Math.random() * (b - a);
-    const pv = rnd(0.82, 1.18);
-    const lv = rnd(0.8, 1.25);
-    const d = this.out(p, { crush: Math.round(rnd(6, 10)), verb: 0.15 + size * 0.25 });
-    // Chains climb a semitone a kill, from low down.
-    const step = Math.pow(2, Math.min(combo, 12) / 12) * pv;
-    const dur = (0.8 + size * 1.2) * lv;
-    const hold = (0.06 + size * 0.12) * rnd(0.6, 1.5);
-    this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 80, dur, hold, vol: 0.35 + size * 0.2 });
-    this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: rnd(1.2, 3.5), dur: dur * 0.6, hold, vol: 0.18 });
-    this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.7, sweep: dur, hold, vol: 0.09 });
-    this.tone(d, { wave: 'sine', f0: (90 - size * 30) * rnd(0.9, 1.1), f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.25 + size * 0.5 });
-    // The rumble that rolls on after the bang.
-    this.noise(d, { type: 'lowpass', f0: 380 * rnd(0.8, 1.2), f1: 90, q: 0.5, attack: 0.08, dur: dur * 1.6, vol: 0.16 + size * 0.14 });
-    const t = this.ctx!.currentTime;
-    const extra = Math.random();
-    if (extra < 0.3) {
-      // Crackle: a scatter of small pops as it breaks up.
-      const n = 3 + Math.floor(Math.random() * 4);
-      for (let i = 0; i < n; i++) this.noise(d, { type: 'bandpass', f0: rnd(1200, 3500), q: 3, t: t + rnd(0.05, 0.4) * lv, dur: 0.03, vol: rnd(0.04, 0.08) });
-    } else if (extra < 0.55) {
-      // A second thump, a beat behind: something inside going too.
-      this.tone(d, { wave: 'sine', f0: 70 * pv, f1: 30, t: t + rnd(0.08, 0.18), dur: dur * 0.5, vol: 0.18 + size * 0.2 });
-      this.noise(d, { type: 'lowpass', f0: 900 * pv, f1: 100, t: t + rnd(0.08, 0.18), dur: dur * 0.4, vol: 0.12 });
-    } else if (extra < 0.75) {
-      // Metal: a short clang of debris.
-      this.fm(d, { f: rnd(140, 260), ratio: rnd(1.3, 2.9), index: 3, dur: 0.4 * lv, vol: 0.035 });
-    }
+    // Chains climb a semitone a kill, from low down: baked every four, and the rate covers what's between them.
+    const semis = Math.min(combo, 12);
+    const zone = Math.round(semis / 4) * 4;
+    const rate = Math.pow(2, (semis - zone) / 12) * rnd(0.96, 1.04);
+    this.baked(`kill ${size} ${zone}`, p, { crush: () => Math.round(rnd(6, 10)), verb: 0.15 + size * 0.25, rate, takes: 4 }, (d) => {
+      const pv = rnd(0.82, 1.18);
+      const lv = rnd(0.8, 1.25);
+      const step = Math.pow(2, zone / 12) * pv;
+      const dur = (0.8 + size * 1.2) * lv;
+      const hold = (0.06 + size * 0.12) * rnd(0.6, 1.5);
+      this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 80, dur, hold, vol: 0.35 + size * 0.2 });
+      this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: rnd(1.2, 3.5), dur: dur * 0.6, hold, vol: 0.18 });
+      this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.7, sweep: dur, hold, vol: 0.09 });
+      this.tone(d, { wave: 'sine', f0: (90 - size * 30) * rnd(0.9, 1.1), f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.25 + size * 0.5 });
+      // The rumble that rolls on after the bang.
+      this.noise(d, { type: 'lowpass', f0: 380 * rnd(0.8, 1.2), f1: 90, q: 0.5, attack: 0.08, dur: dur * 1.6, vol: 0.16 + size * 0.14 });
+      const t = d.context.currentTime;
+      const extra = Math.random();
+      if (extra < 0.3) {
+        // Crackle: a scatter of small pops as it breaks up.
+        const n = 3 + Math.floor(Math.random() * 4);
+        for (let i = 0; i < n; i++) this.noise(d, { type: 'bandpass', f0: rnd(1200, 3500), q: 3, t: t + rnd(0.05, 0.4) * lv, dur: 0.03, vol: rnd(0.04, 0.08) });
+      } else if (extra < 0.55) {
+        // A second thump, a beat behind: something inside going too.
+        this.tone(d, { wave: 'sine', f0: 70 * pv, f1: 30, t: t + rnd(0.08, 0.18), dur: dur * 0.5, vol: 0.18 + size * 0.2 });
+        this.noise(d, { type: 'lowpass', f0: 900 * pv, f1: 100, t: t + rnd(0.08, 0.18), dur: dur * 0.4, vol: 0.12 });
+      } else if (extra < 0.75) {
+        // Metal: a short clang of debris.
+        this.fm(d, { f: rnd(140, 260), ratio: rnd(1.3, 2.9), index: 3, dur: 0.4 * lv, vol: 0.035 });
+      }
+    });
   }
 
   /**
@@ -769,21 +822,23 @@ export class Audio {
    */
   rockBoom(size: number, p: Pos = {}) {
     if (!this.ok('rock', 0.05, 1)) return;
-    const ctx = this.ctx!;
-    const out = this.out(p, { verb: 0.12 });
-    // Two in a row: 24 dB an octave.
-    const lp = [0, 1].map(() => {
-      const f = ctx.createBiquadFilter();
-      f.type = 'lowpass';
-      f.frequency.value = 340 - size * 100;
-      f.Q.value = 0.6;
-      return f;
+    // Sizes are rounded to a few, so there are only so many to bake.
+    size = Math.round(size * 10) / 10;
+    this.baked(`rock ${size}`, p, { verb: 0.12 }, (out) => {
+      // Two in a row: 24 dB an octave.
+      const lp = [0, 1].map(() => {
+        const f = out.context.createBiquadFilter();
+        f.type = 'lowpass';
+        f.frequency.value = 340 - size * 100;
+        f.Q.value = 0.6;
+        return f;
+      });
+      lp[0].connect(lp[1]).connect(out);
+      const pv = 0.85 + Math.random() * 0.3;
+      this.noise(lp[0], { type: 'lowpass', f0: 500 * pv, f1: 70, attack: 0.012, hold: 0.05, dur: 0.5 + size * 0.5, vol: 0.6 });
+      this.tone(lp[0], { wave: 'triangle', f0: 150 * pv, f1: 45, sweep: 0.18, attack: 0.008, dur: 0.35, vol: 0.38 });
+      this.tone(lp[0], { wave: 'sine', f0: 85 * pv, f1: 32, attack: 0.008, dur: 0.6 + size * 0.4, vol: 0.45 });
     });
-    lp[0].connect(lp[1]).connect(out);
-    const pv = 0.85 + Math.random() * 0.3;
-    this.noise(lp[0], { type: 'lowpass', f0: 500 * pv, f1: 70, attack: 0.012, hold: 0.05, dur: 0.5 + size * 0.5, vol: 0.6 });
-    this.tone(lp[0], { wave: 'triangle', f0: 150 * pv, f1: 45, sweep: 0.18, attack: 0.008, dur: 0.35, vol: 0.38 });
-    this.tone(lp[0], { wave: 'sine', f0: 85 * pv, f1: 32, attack: 0.008, dur: 0.6 + size * 0.4, vol: 0.45 });
   }
 
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
@@ -806,8 +861,8 @@ export class Audio {
   /** Shots off a shield: a glassy ping. `k` 1 for a bomb. */
   shield(k: number, p: Pos = {}) {
     if (!this.ok('shield', k >= 1 ? 0.05 : 0.09)) return;
-    const d = this.out(p, { verb: 0.35, echo: k >= 1 ? 0.15 : 0 });
     if (k >= 1) {
+      const d = this.out(p, { verb: 0.35, echo: 0.15 });
       // Bomb on the dome: a deep, ringing thoom.
       this.fm(d, { f: 196, ratio: 3.5, index: 2.5, dur: 1.2, vol: 0.14 });
       this.fm(d, { f: 293.7, ratio: 2.76, index: 1.5, dur: 0.9, vol: 0.06 });
@@ -818,8 +873,10 @@ export class Audio {
     // Shots: a soft bell, picked from a pentatonic set so a stream of hits plays a little shimmer.
     const notes = [880, 987.8, 1174.7, 1318.5, 1568];
     const f = notes[Math.floor(Math.random() * notes.length)];
-    this.fm(d, { f, ratio: 3.5, index: 1.1, dur: 0.35, vol: 0.022 });
-    this.noise(d, { type: 'bandpass', f0: f * 3, q: 6, dur: 0.06, vol: 0.02 });
+    this.baked(`shield ${f}`, p, { verb: 0.35, takes: 1 }, (d) => {
+      this.fm(d, { f, ratio: 3.5, index: 1.1, dur: 0.35, vol: 0.022 });
+      this.noise(d, { type: 'bandpass', f0: f * 3, q: 6, dur: 0.06, vol: 0.02 });
+    });
   }
 
   /** A shield gone: falling glass. */
@@ -834,31 +891,34 @@ export class Audio {
   /** Enemy fire: soft falling tone (orbs warble lower). */
   enemyShot(orb: boolean, p: Pos = {}) {
     if (!this.ok(orb ? 'orb' : 'eshot', orb ? 0.15 : 0.06)) return;
-    const d = this.out(p, { crush: 6, verb: 0.1 });
     if (orb) {
-      const o = this.tone(d, { wave: 'triangle', f0: 420, f1: 260, dur: 0.3, vol: 0.2 });
-      const lfo = this.ctx!.createOscillator();
-      const lg = this.ctx!.createGain();
-      lfo.frequency.value = 22;
-      lg.gain.value = 40;
-      lfo.connect(lg).connect(o.frequency);
-      lfo.start();
-      lfo.stop(this.ctx!.currentTime + 0.4);
+      this.baked('orb', p, { crush: () => 6, verb: 0.1, takes: 1 }, (d) => {
+        const o = this.tone(d, { wave: 'triangle', f0: 420, f1: 260, dur: 0.3, vol: 0.2 });
+        const lfo = d.context.createOscillator();
+        const lg = d.context.createGain();
+        lfo.frequency.value = 22;
+        lg.gain.value = 40;
+        lfo.connect(lg).connect(o.frequency);
+        lfo.start();
+        lfo.stop(d.context.currentTime + 0.4);
+      });
     } else {
       // A chunky zap, falling: square with a sine under it and a click on the front, a little varied.
-      const v = 0.92 + Math.random() * 0.16;
-      this.tone(d, { wave: 'square', f0: 820 * v, f1: 240 * v, dur: 0.11, vol: 0.07 });
-      this.tone(d, { wave: 'sine', f0: 410 * v, f1: 120, dur: 0.12, vol: 0.12 });
-      this.noise(d, { type: 'highpass', f0: 3000, dur: 0.015, vol: 0.08 });
+      this.baked('eshot', p, { crush: () => 6, verb: 0.1, rate: 0.92 + Math.random() * 0.16 }, (d) => {
+        this.tone(d, { wave: 'square', f0: 820, f1: 240, dur: 0.11, vol: 0.07 });
+        this.tone(d, { wave: 'sine', f0: 410, f1: 120, dur: 0.12, vol: 0.12 });
+        this.noise(d, { type: 'highpass', f0: 3000, dur: 0.015, vol: 0.08 });
+      });
     }
   }
 
   /** An orb bursting into its ring. */
   orbBurst(p: Pos = {}) {
     if (!this.ok('burst', 0.08)) return;
-    const d = this.out(p, { crush: 7, verb: 0.2 });
-    this.noise(d, { type: 'bandpass', f0: 2400, f1: 600, q: 3, dur: 0.18, vol: 0.25 });
-    this.fm(d, { f: 900, ratio: 2.7, index: 3, dur: 0.25, vol: 0.06 });
+    this.baked('burst', p, { crush: () => 7, verb: 0.2 }, (d) => {
+      this.noise(d, { type: 'bandpass', f0: 2400, f1: 600, q: 3, dur: 0.18, vol: 0.25 });
+      this.fm(d, { f: 900, ratio: 2.7, index: 3, dur: 0.25, vol: 0.06 });
+    });
   }
 
   /** Bomb away: a falling whistle. */
@@ -886,10 +946,11 @@ export class Audio {
 
   bombBoom(p: Pos = {}) {
     if (!this.ok('bomb', 0.05, 1)) return;
-    const d = this.out(p, { crush: 9, verb: 0.3 });
-    this.tone(d, { wave: 'sine', f0: 95, f1: 28, dur: 0.6, vol: 0.85 });
-    this.noise(d, { type: 'lowpass', f0: 2600, f1: 120, dur: 0.5, vol: 0.45 });
-    this.tone(d, { wave: 'square', f0: 220, f1: 45, dur: 0.18, vol: 0.12 });
+    this.baked('bomb', p, { crush: () => 9, verb: 0.3 }, (d) => {
+      this.tone(d, { wave: 'sine', f0: 95, f1: 28, dur: 0.6, vol: 0.85 });
+      this.noise(d, { type: 'lowpass', f0: 2600, f1: 120, dur: 0.5, vol: 0.45 });
+      this.tone(d, { wave: 'square', f0: 220, f1: 45, dur: 0.18, vol: 0.12 });
+    });
   }
 
   /** Powerup collected: a quick rising arpeggio, its shape per kind. */

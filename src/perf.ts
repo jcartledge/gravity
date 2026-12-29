@@ -126,7 +126,7 @@ export class Perf {
       `${this.fps.toFixed(0)} fps (raf ${this.rafHz.toFixed(0)})  ${this.ratio()}x  ${clock}`,
       `tap: ${this.mode}`,
       `stutters ${this.long} (js ${this.longJs})  worst ${this.worst.toFixed(0)}ms`,
-      `audio late ${m?.late ?? '-'}  timer gap ${m ? m.timerGap.toFixed(0) : '-'}ms  out ${a ? ((a.baseLatency + (a.outputLatency || 0)) * 1000).toFixed(0) : '-'}ms`,
+      `audio late ${m?.late ?? '-'}  sfx ${this.game.audio.voices}  gap ${m ? m.timerGap.toFixed(0) : '-'}ms  out ${a ? ((a.baseLatency + (a.outputLatency || 0)) * 1000).toFixed(0) : '-'}ms`,
     ];
     g.font = '20px ui-monospace, Menlo, monospace';
     lines.forEach((l, j) => {

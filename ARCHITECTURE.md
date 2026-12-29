@@ -47,9 +47,18 @@ All of this assumes a sphere. A world of another shape would need its own versio
 
 `beats` is a list of functions to run after a delay in game time. Use it instead of `setTimeout`, so pausing and slow motion work.
 
-## Sound nodes
+## Sound
 
-Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. In `audio.ts`, sounds that start with `ok()` and play through `out()` are unplugged for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
+Effects, music and radio each have their own file, and meet at `sfx` and `music` in `audio.ts`: a level each, one shared reverb, room and echo, then the mix compressor and limiter. `Game` calls an effect by name with a `Pos` (from `at()`), and `follow()` re-aims it each frame while it rings.
+
+An effect method starts with `ok(name, gap, prio)`, which rate-limits it and drops it when too much is playing (six of any one name at once; the oldest fades). Then either:
+
+- `out()` and the building blocks (`tone`, `noise`, `fm`), synthesised live. For rare or one-off sounds, and any over 5 seconds.
+- `baked(key, ...)` with the same building blocks in a recipe. For anything that plays often. It is rendered once into a few buffers (`bake.ts`) and replayed, about a third of the cost for a kill. Everything the recipe depends on must be in `key`, from a small set of values, since each one takes memory. Pitch changes go in `rate`. In a recipe use `d.context`, not `this.ctx`.
+
+Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. Effects do this for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
+
+`tools/sfx` plays every effect and collects a verdict on each (`npm run dev`, then `/tools/sfx/`). `#perf` shows how many effect sources are playing.
 
 ## Where things live
 
@@ -65,7 +74,7 @@ Unplug every one-shot sound when it ends. Finished Web Audio nodes left connecte
 | Route markers in the sky | `routes.ts`, `satellites.ts` |
 | Looks | `meshes.ts` (`wire()` makes the line style), `fx.ts`, `blasts.ts`, `jolt.ts` |
 | Screen | `hud.ts`, `radar.ts`, `vectortext.ts`, `soundpanel.ts`, `fullscreen.ts` |
-| Sound | `audio.ts` (effects), `music.ts`, `radio.ts` (voice) |
+| Sound | `audio.ts` (effects), `bake.ts` (effects rendered ahead), `music.ts`, `radio.ts` (voice) |
 | Controls | `input.ts`, written to by `touch.ts`, `mouse.ts` and `gamepad.ts`; `autopilot.ts` stands in for it |
 | Performance readout | `perf.ts` |
 | Sound and voice labs, mockups | `tools/` |
