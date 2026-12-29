@@ -217,15 +217,32 @@ abstract class Base implements Song {
   abstract bpm: number;
   out: GainNode;
   tail?: AudioNode;
+  /** The song's own sends into the shared reverb and echo, so it can be unplugged from them when it ends. */
+  protected verb: GainNode;
+  protected echo: GainNode;
   constructor(protected ctx: AudioContext, protected noiseBuf: AudioBuffer, protected m: Music) {
     this.out = ctx.createGain();
+    this.verb = ctx.createGain();
+    this.verb.connect(m.verb);
+    this.echo = ctx.createGain();
+    this.echo.connect(m.echo);
   }
   abstract step(n: number, t: number): void;
   stop(t: number) {
     setTimeout(() => {
       this.out.disconnect();
       this.tail?.disconnect();
+      this.verb.disconnect();
+      this.echo.disconnect();
     }, Math.max(0, (t - this.ctx.currentTime) * 1000));
+  }
+
+  /**
+   * Unplug a voice (its last node, `end`) when its source finishes. Every note needs this: finished nodes left
+   * plugged in go on costing the audio thread until the garbage collector finds them.
+   */
+  protected free(src: AudioScheduledSourceNode, end: AudioNode) {
+    src.onended = () => end.disconnect();
   }
 
   protected get beat() { return 60 / this.bpm; }
@@ -245,12 +262,12 @@ abstract class Base implements Song {
     if (verb) {
       const s = this.ctx.createGain();
       s.gain.value = verb;
-      g.connect(s).connect(this.m.verb);
+      g.connect(s).connect(this.verb);
     }
     if (echo) {
       const s = this.ctx.createGain();
       s.gain.value = echo;
-      g.connect(s).connect(this.m.echo);
+      g.connect(s).connect(this.echo);
     }
     return g;
   }
@@ -278,6 +295,7 @@ abstract class Base implements Song {
     o.connect(drive).connect(g).connect(this.out);
     o.start(t);
     o.stop(t + K.dec + 0.1);
+    this.free(o, g);
     if (K.click) this.noiseHit(t, 'highpass', K.clickF, 0.012, K.click * vol);
   }
 
@@ -294,6 +312,7 @@ abstract class Base implements Song {
     s.connect(fl).connect(g).connect(dest);
     s.start(t, Math.random() * 0.8);
     s.stop(t + d + 0.05);
+    this.free(s, g);
   }
 
   /** Snare: a tonal body under a burst of noise. */
@@ -309,6 +328,7 @@ abstract class Base implements Song {
     o.connect(g).connect(dest);
     o.start(t);
     o.stop(t + 0.15);
+    this.free(o, g);
     this.noiseHit(t, 'bandpass', S.band, S.dec, vol, S.q, dest);
     if (S.top) this.noiseHit(t, 'highpass', 6000, S.dec * 0.6, vol * S.top, 0.7, dest);
   }
@@ -334,6 +354,7 @@ abstract class Base implements Song {
     node.connect(g).connect(o.dest ?? this.out);
     osc.start(t);
     osc.stop(t + (o.a ?? 0.003) + o.d + 0.05);
+    this.free(osc, g);
   }
 
   /** FM bell: glassy, inharmonic. */
@@ -354,6 +375,7 @@ abstract class Base implements Song {
     car.start(t);
     mod.start(t);
     car.stop(t + d + 0.05);
+    this.free(car, g);
     mod.stop(t + d + 0.05);
   }
 
@@ -418,6 +440,7 @@ abstract class Base implements Song {
     o.connect(sh).connect(g).connect(this.out);
     o.start(t);
     o.stop(t + d + 0.4);
+    this.free(o, g);
   }
 
   /** A chord of detuned saws through a lowpass that opens slowly: pads and stabs. */
@@ -444,6 +467,7 @@ abstract class Base implements Song {
         osc.connect(f);
         osc.start(t);
         osc.stop(end);
+        this.free(osc, g); // they all end together
       }
     }
   }
@@ -716,6 +740,7 @@ class Drift extends Base {
       o.connect(g).connect(this.out);
       o.start(t);
       o.stop(t + len + 1.1);
+      this.free(o, g);
     }
     // Hats: a quiet tick on the off-beats, joining as it goes.
     if (s16 % 4 === 2 && bar >= 1) this.hat(t, false, 0.035);
@@ -735,6 +760,7 @@ class Drift extends Base {
       o.connect(f).connect(g).connect(this.bleepBus);
       o.start(t);
       o.stop(t + 0.25);
+      this.free(o, g);
     }
   }
 }
@@ -900,7 +926,7 @@ class Electro extends Base {
     this.deep = this.tempoEcho(3, 0.6, 900);
     const ds = ctx.createGain();
     ds.gain.value = 0.6;
-    this.deep.connect(ds).connect(m.verb);
+    this.deep.connect(ds).connect(this.verb);
     this.room = this.bus(surface ? 0.12 : 0.45, 0); // drums: in a big space (or close, out in the open)
     // Far away: dull, almost all reverb.
     this.far = ctx.createGain();
@@ -913,7 +939,7 @@ class Electro extends Base {
     fv.gain.value = 1;
     this.far.connect(fl);
     fl.connect(fd).connect(this.out);
-    fl.connect(fv).connect(m.verb);
+    fl.connect(fv).connect(this.verb);
     // Bass: a held saw, low and dark.
     this.bass = ctx.createOscillator();
     this.bass.type = 'sawtooth';
@@ -935,7 +961,7 @@ class Electro extends Base {
     this.droneF.connect(dg).connect(this.out);
     const dv = ctx.createGain();
     dv.gain.value = 0.5;
-    dg.connect(dv).connect(m.verb);
+    dg.connect(dv).connect(this.verb);
     for (const [n, det] of [[33, -6], [33, 6], [40, 0], [45, 3]] as [number, number][]) {
       const o = ctx.createOscillator();
       o.type = 'sawtooth';
@@ -949,7 +975,7 @@ class Electro extends Base {
     this.air.gain.value = 0;
     const av = ctx.createGain();
     av.gain.value = 1;
-    this.air.connect(av).connect(m.verb);
+    this.air.connect(av).connect(this.verb);
     for (const n of [69, 70, 76]) {
       const o = ctx.createOscillator();
       o.frequency.value = midi(n);
@@ -971,7 +997,7 @@ class Electro extends Base {
     this.windG.connect(this.out);
     const wv = ctx.createGain();
     wv.gain.value = 0.8;
-    this.windG.connect(wv).connect(m.verb);
+    this.windG.connect(wv).connect(this.verb);
     this.nodes.push(ws);
     // The shell: a comb (short delay with feedback) tuned to A, rung by noise bursts.
     this.shell = ctx.createGain();
@@ -1087,6 +1113,7 @@ class Electro extends Base {
       o.connect(lp).connect(g).connect(this.far);
       o.start(t);
       o.stop(t + this.beat * 6 + 0.1);
+      this.free(o, g);
     }
     // The breakdown: the wash, cold, under the drone.
     if (phrase === 3 && s16 === 0 && bar % 4 === 0) this.wash(t, 45, 4, { vol: 0.03 });
@@ -1271,7 +1298,7 @@ class Loop extends Base {
     const plfo = ctx.createOscillator();
     plfo.frequency.value = 0.11;
     plfo.connect(vpan.pan);
-    chorus.connect(vs).connect(vpan).connect(m.verb);
+    chorus.connect(vs).connect(vpan).connect(this.verb);
     for (const o of [vlfo, plfo]) {
       o.start();
       this.lfos.push(o);
@@ -1287,7 +1314,7 @@ class Loop extends Base {
     lp.frequency.value = 160;
     const rv = ctx.createGain();
     rv.gain.value = 1.2;
-    this.rumble.connect(lp).connect(rv).connect(m.verb);
+    this.rumble.connect(lp).connect(rv).connect(this.verb);
     // The bass: one held saw through a lowpass, gated per note.
     this.bass = ctx.createOscillator();
     this.bass.type = 'sawtooth';
@@ -1384,6 +1411,7 @@ class Loop extends Base {
       o.connect(g).connect(this.out);
       o.start(t);
       o.stop(t + 0.35);
+      this.free(o, g);
     }
     // The pulse: one high note on a dotted rhythm through the echo, no melody; the peak's second half,
     // or whenever it's busy. It swells and fades over the four bars.
@@ -1411,6 +1439,7 @@ class Loop extends Base {
       o.connect(f).connect(g).connect(this.stab);
       o.start(t);
       o.stop(t + this.beat * 32 + 0.1);
+      this.free(o, g);
     }
     // Snare roll back in from the break.
     if (phrase === 3 && inBar === 3 && s16 % (s16 >= 8 ? 1 : 2) === 0) this.snare(t, 0.08 + (s16 / 16) * 0.25);
@@ -1509,6 +1538,7 @@ class Breaks extends Base {
       src.connect(f).connect(g).connect(this.out);
       src.start(t);
       src.stop(t + d + 0.05);
+      this.free(src, g);
     }
   }
 }

@@ -47,6 +47,10 @@ All of this assumes a sphere. A world of another shape would need its own versio
 
 `beats` is a list of functions to run after a delay in game time. Use it instead of `setTimeout`, so pausing and slow motion work.
 
+## Sound nodes
+
+Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. In `audio.ts`, sounds that start with `ok()` and play through `out()` are unplugged for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
+
 ## Where things live
 
 | Area | Files |

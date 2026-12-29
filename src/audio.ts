@@ -29,6 +29,13 @@ interface Placed {
   until: number;
 }
 
+/**
+ * One effect's nodes that feed the shared mix, unplugged when its last source ends. Finished nodes left
+ * plugged in go on costing the audio thread until the garbage collector finds them, which can be a long
+ * time: the sound gets heavier by the minute until it breaks up.
+ */
+interface Effect { sources: number; nodes: AudioNode[] }
+
 /** How long a voice keeps following its point: longer than any one-shot effect rings. */
 const PLACED_LIFE = 4;
 
@@ -417,8 +424,12 @@ export class Audio {
     const now = this.ctx!.currentTime;
     if (now - (this.last.get(name) ?? -1) < gap) return false;
     this.last.set(name, now);
+    this.effect = { sources: 0, nodes: [] };
     return true;
   }
+
+  /** The effect being built: every sound method starts one by asking ok(). */
+  private effect: Effect = { sources: 0, nodes: [] };
 
   /** Output chain for one voice: gain envelope → [crush] → pan → sfx (+ sends). */
   /** Where a world point sits for the listener now (set by the game); placed voices follow it. */
@@ -473,22 +484,32 @@ export class Audio {
     const r = ctx.createGain();
     r.gain.value = 0.3;
     lvl.connect(r).connect(this.room);
+    this.effect.nodes.push(lvl, r);
     if (opts.verb) {
       const s = ctx.createGain();
       s.gain.value = opts.verb;
       lvl.connect(s).connect(this.verb);
+      this.effect.nodes.push(s);
     }
     if (opts.echo) {
       const s = ctx.createGain();
       s.gain.value = opts.echo;
       lvl.connect(s).connect(this.echo);
+      this.effect.nodes.push(s);
     }
     return g;
   }
 
   private track(src: AudioScheduledSourceNode, end: number) {
     this.voices++;
-    src.onended = () => this.voices--;
+    const fx = this.effect;
+    fx.sources++;
+    src.onended = () => {
+      this.voices--;
+      if (--fx.sources > 0) return;
+      for (const n of fx.nodes) n.disconnect();
+      this.placed = this.placed.filter((v) => !fx.nodes.includes(v.lvl));
+    };
     src.stop(end);
   }
 
@@ -919,6 +940,7 @@ export class Audio {
     const both = this.ctx!.createGain();
     both.connect(d);
     both.connect(this.gateDelay);
+    this.effect.nodes.push(both);
     // A short pentatonic figure that repeats, rather than an endless climb.
     const f = 659.3 * Math.pow(2, [0, 3, 5, 7, 10][streak % 5] / 12);
     this.tone(both, { wave: 'triangle', f0: f, dur: 0.22, vol: 0.06 });
@@ -982,6 +1004,9 @@ export class Audio {
   }
 
   private pullAt = 0;
+  /** When the pull was last in earshot, and whether it's plugged into the mix: silent, it would still cost as much. */
+  private pullHeard = 0;
+  private pullOn = true;
   /** The warp gate's pull, every frame: `k` 0..1 is how close you are, `pan` where the gate is. Rises, brightens and throbs faster. */
   pull(k: number, pan = 0) {
     if (!this.running) return;
@@ -995,8 +1020,19 @@ export class Audio {
     this.pullAt = t;
     const on = this.settings.sfxOn ? 1 : 0;
     steer(v.gain.gain, on * 0.09 * k ** 1.5, t, 0.08);
-    // Out of earshot, leave the rest where it is.
-    if (k <= 0) return;
+    // Out of earshot, leave the rest where it is, and unplug it once it has faded.
+    if (k <= 0) {
+      if (this.pullOn && t - this.pullHeard > 1) {
+        v.gain.disconnect();
+        this.pullOn = false;
+      }
+      return;
+    }
+    this.pullHeard = t;
+    if (!this.pullOn) {
+      v.gain.connect(v.pan);
+      this.pullOn = true;
+    }
     steer(v.pan.pan, Math.max(-1, Math.min(1, pan)), t, 0.06);
     steer(v.band.frequency, 300 + 3500 * k * k, t, 0.08);
     steer(v.lp.frequency, 300 + 2600 * k, t, 0.08);
