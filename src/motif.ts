@@ -380,7 +380,9 @@ export class Motif extends Base {
   private talk(t: number, n: number, d: number, acc: number, at: number) {
     const c = this.ctx;
     const vowels = [[700, 1150], [420, 900], [330, 2100], [560, 1750]]; // ah, oh, ee, eh
-    const a = vowels[(at * 3) % 4], b = vowels[(at * 3 + 1) % 4];
+    // The end of the second bar is shifted round: as it fell, it said "funkytown".
+    const v = at * 3 + (at >= 24 && at < 32 ? 2 : 0);
+    const a = vowels[v % 4], b = vowels[(v + 1) % 4];
     const o = c.createOscillator();
     o.type = 'sawtooth';
     o.frequency.setValueAtTime(midi(n + 5), t);
