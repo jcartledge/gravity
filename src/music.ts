@@ -16,6 +16,19 @@ interface Song {
   tail?: AudioNode;
   step(n: number, t: number): void;
   stop(t: number): void;
+  /** The root (MIDI) under step `n`, for anything playing along; A if it never moves. */
+  root?(n: number): number;
+}
+
+/** Something that plays over whichever track is on, in its tempo (the waves' motif: see motif.ts). */
+export interface Layer {
+  bpm: number;
+  out: GainNode;
+  step(n: number, t: number, root: number): void;
+  /** The track changed: its bars start again. */
+  realign(): void;
+  /** It has the tune just now. */
+  readonly leading: boolean;
 }
 
 /** Small seeded PRNG, so a pattern can be regenerated from its seed. */
@@ -29,7 +42,7 @@ function rng(seed: number) {
   };
 }
 
-const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
+export const midi = (n: number) => 440 * Math.pow(2, (n - 69) / 12);
 
 const SUB_CURVE = (() => {
   const k = new Float32Array(256);
@@ -38,7 +51,7 @@ const SUB_CURVE = (() => {
 })();
 
 export class Music {
-  private ctx: AudioContext;
+  readonly ctx: AudioContext;
   private mix: GainNode;
   private tone: BiquadFilterNode;
   private song: Song | null = null;
@@ -53,7 +66,8 @@ export class Music {
   energy = 0;
   /** 0..1: an extra filter push (the warp gate's pull). */
   open = 0;
-  private noise: AudioBuffer;
+  readonly noise: AudioBuffer;
+  private layer: Layer | null = null;
 
   constructor(private audio: Audio) {
     const ctx = (this.ctx = audio.ctx!);
@@ -74,6 +88,15 @@ export class Music {
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     this.timer = window.setInterval(() => this.tick(), 25);
   }
+
+  /** Play `layer` over the tracks from now on. */
+  over(layer: Layer) {
+    this.layer = layer;
+    layer.out.connect(this.mix);
+  }
+
+  /** Something else has the tune: tracks leave out their own. */
+  get led() { return !!this.layer?.leading; }
 
   /** Ask for a track; it comes in on the next bar, or with `now`, at once (timed to an effect: launch, capture). */
   play(name: TrackName, now = false) {
@@ -153,6 +176,7 @@ export class Music {
     this.song.out.gain.linearRampToValueAtTime(trim[name], t + (name === 'warp' ? 0.6 : 0.03));
     this.n = 0;
     this.next = t;
+    this.layer?.realign();
   }
 
   /** For the #perf readout: steps that went in already late (cut short or lost), and the timer's longest wait (ms). */
@@ -176,6 +200,10 @@ export class Music {
       if (this.next < this.ctx.currentTime) this.late++;
       try {
         this.song.step(this.n, this.next);
+        if (this.layer) {
+          this.layer.bpm = this.song.bpm;
+          this.layer.step(this.n, this.next, this.song.root?.(this.n) ?? 45);
+        }
       } catch (err) {
         // A bad step must never stall the sequencer (it would replay the same step forever): skip it.
         if (!this.warned) console.error('music step', err);
@@ -213,7 +241,7 @@ const KIT_909: Kit = {
   hat: { f: 8500, dec: 1 },
 };
 
-abstract class Base implements Song {
+export abstract class Base implements Song {
   abstract bpm: number;
   out: GainNode;
   tail?: AudioNode;
@@ -816,6 +844,8 @@ class Jungle extends Base {
     [[0, 0, 4], [4, 0, 2], [7, 7, 3], [12, 5, 4, 1], [18, 0, 8], [28, 3, 4, 1]],
     [[0, 0, 3], [3, 0, 3], [8, -2, 6, 1], [16, 0, 2], [19, 0, 5], [26, 7, 2], [28, 5, 4, 1]],
   ];
+  root(n: number) { return this.roots[Math.floor(n / 32) % 4]; }
+
   private lineIx = 0;
   private bass: OscillatorNode;
   private bassG: GainNode;
@@ -1132,6 +1162,8 @@ class Bleep extends Base {
   private r = rng(Math.floor(Math.random() * 1e9));
   private bleepBus: GainNode;
   private figs: number[][] = [];
+  private roots = [33, 33, 31, 36];
+  root(n: number) { return this.roots[Math.floor(n / 32) % 4]; }
 
   constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
     super(ctx, noise, m);
@@ -1162,19 +1194,18 @@ class Bleep extends Base {
     if (s16 % 4 === 2) this.hat(t, false, 0.05);
     if (e > 0.35 && s16 % 2 === 1) this.noiseHit(t, 'bandpass', 7000, 0.05, 0.04, 1.5); // tambourine
     // Bass: on the one and the off-beat of two, roots move every two bars.
-    const roots = [33, 33, 31, 36];
-    const root = roots[Math.floor(bar / 2) % 4];
+    const root = this.root(n);
     if (s16 === 0) this.subHit(t, root, this.beat * 1.2);
     if (s16 === 6) this.subHit(t, root, this.beat * 0.4);
     if (s16 === 10 && bar % 2) this.subHit(t, root + 7, this.beat * 0.4);
     // The wash, in the back half of every sixteen bars.
     if (s16 === 0 && bar % 16 >= 8 && bar % 2 === 0) this.wash(t, root, 2, { vol: 0.04 });
     // Bleeps: the call on odd bars, the answer on even, eighth notes; thicker as it gets busy.
-    if (s16 % 2 === 0 && (bar % 4 !== 3 || e > 0.5)) {
+    if (s16 % 2 === 0 && !this.m.led && (bar % 4 !== 3 || e > 0.5)) {
       const f = this.figs[bar % 2][s16 / 2];
       if (f) this.bleep(t, f, 0.07);
     }
-    if (e > 0.6 && s16 % 2 === 1 && this.r() < 0.25) this.bleep(t, 96, 0.03);
+    if (e > 0.6 && !this.m.led && s16 % 2 === 1 && this.r() < 0.25) this.bleep(t, 96, 0.03);
   }
 }
 
@@ -1191,6 +1222,7 @@ class Goa extends Base {
   private scale = [57, 58, 60, 62, 64, 65, 67, 69];
   private riffs = [[0, 7, 3, 7, 1, 7, 3, 5], [0, 4, 7, 4, 2, 5, 7, 5]];
   private roots = [45, 45, 46, 43];
+  root(n: number) { return this.roots[Math.floor(n / 16) % 4]; }
 
   constructor(ctx: AudioContext, noise: AudioBuffer, m: Music) {
     super(ctx, noise, m);
@@ -1215,7 +1247,7 @@ class Goa extends Base {
     const riff = this.riffs[Math.floor(bar / 4) % 2];
     const nt = this.scale[riff[s16 % 8]] + (s16 >= 8 && bar % 2 ? 12 : 0);
     const sweep = 600 + 2600 * (0.5 + 0.5 * Math.sin((n / 256) * Math.PI * 2)) * (0.5 + e * 0.5);
-    this.note(t, nt, { wave: 'square', d: 0.1, vol: 0.05, cutoff: sweep, q: 6, dest: this.arpBus });
+    this.note(t, nt, { wave: 'square', d: 0.1, vol: this.m.led ? 0.028 : 0.05, cutoff: sweep, q: 6, dest: this.arpBus });
     // The wash in the breakdown phrase.
     if (phrase === 3 && s16 === 0 && bar % 4 === 0) this.wash(t, 45, 4, { vol: 0.045, ninth: false });
     // Riser into each phrase.
@@ -1415,7 +1447,7 @@ class Loop extends Base {
     }
     // The pulse: one high note on a dotted rhythm through the echo, no melody; the peak's second half,
     // or whenever it's busy. It swells and fades over the four bars.
-    if ((phrase === 2 && inBar >= 4) || (e > 0.7 && phrase !== 3)) {
+    if (!this.m.led && ((phrase === 2 && inBar >= 4) || (e > 0.7 && phrase !== 3))) {
       if (n % 3 === 1) {
         const k = Math.sin(((bar % 4) * 16 + s16) / 64 * Math.PI);
         this.note(t, 81, { wave: 'sine', a: 0.003, d: st * 0.9, vol: 0.012 + 0.03 * k, dest: this.leadBus });

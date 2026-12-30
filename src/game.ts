@@ -8,6 +8,7 @@ import { Lattice } from './lattice';
 import { Audio, type Pos } from './audio';
 import { setupSoundPanel } from './soundpanel';
 import { Music, type TrackName } from './music';
+import { Motif } from './motif';
 import { Bombs } from './bombs';
 import { TransferFx } from './transferfx';
 import { Blasts } from './blasts';
@@ -276,6 +277,7 @@ export class Game {
   private radio = new Radio(this.audio);
   /** Music starts with the sound, on the first tap. */
   music: Music | null = null;
+  private motif: Motif | null = null;
   private energy = 0;
   /** Quick kills in a row pitch up: count, and when the last landed. */
   private combo = 0;
@@ -392,7 +394,10 @@ export class Game {
       v.applyMatrix4(this.camera.projectionMatrix);
       return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (0.5 - v.y * 0.5) * innerHeight, on };
     };
-    this.audio.onStart = () => { this.music = new Music(this.audio); };
+    this.audio.onStart = () => {
+      this.music = new Music(this.audio);
+      this.music.over(this.motif = new Motif(this.music));
+    };
     this.radio.onLine = (sec) => this.music?.duck(0.35, sec);
     // Comms crush as the hull goes: clean at full, rough at critical, worst as it breaches.
     this.radio.damage = () => 1 - this.hull / CFG.ship.hull;
@@ -1378,6 +1383,8 @@ export class Game {
     this.energy += (target - this.energy) * damp(target > this.energy ? 1.5 : 0.3, dt);
     m.energy = this.energy;
     m.open = this.charge;
+    const left = this.mode === 'surface' && !tr ? this.field.waves.left : 0;
+    this.motif?.set(left > 0 ? this.field.waves.wing.name : null, left);
   }
 
   /** Inside a fort: firing structures close by. */
@@ -2970,6 +2977,7 @@ export class Game {
     if (this.mode !== 'surface') return;
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
     if (ev !== 'clear') return;
+    this.motif?.clear();
     // Just caught a spilt weapon: no new one yet, however quick (so it isn't called fast), but a repair still can.
     const dry = this.loadout.dry > 0;
     const bonus = 500 * n;

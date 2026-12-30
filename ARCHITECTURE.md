@@ -62,6 +62,8 @@ Baked effects with a world position have Doppler: `game.doppler()` sets the shif
 
 Your guns and engine are silent on purpose. Effects are for things that happen, not for anything constant.
 
+The waves' leitmotif (`motif.ts`) is a `Layer`: it plays over whichever track is on, on that track's steps, through `music.over()`. Each frame `Game` tells it which wing is here and how much of it is left, and it drops notes to match. A track that changes chord says so in `root(n)`, and one with a tune of its own should hold back while `m.led`. A new wing needs a figure in `FIGURES` and a level in `LEVEL`.
+
 Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. Effects do this for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
 
 `tools/sfx` plays every effect and collects a verdict on each (`npm run dev`, then `/tools/sfx/`). `#perf` shows how many effect sources are playing.
@@ -80,7 +82,7 @@ Unplug every one-shot sound when it ends. Finished Web Audio nodes left connecte
 | Route markers in the sky | `routes.ts`, `satellites.ts` |
 | Looks | `meshes.ts` (`wire()` makes the line style), `fx.ts`, `blasts.ts`, `jolt.ts` |
 | Screen | `hud.ts`, `radar.ts`, `vectortext.ts`, `soundpanel.ts`, `fullscreen.ts` |
-| Sound | `audio.ts` (effects), `bake.ts` (effects rendered ahead), `music.ts`, `radio.ts` (voice) |
+| Sound | `audio.ts` (effects), `bake.ts` (effects rendered ahead), `music.ts`, `motif.ts` (the waves' tune), `radio.ts` (voice) |
 | Controls | `input.ts`, written to by `touch.ts`, `mouse.ts` and `gamepad.ts`; `autopilot.ts` stands in for it |
 | Performance readout | `perf.ts` |
 | Sound and voice labs, mockups | `tools/` |
