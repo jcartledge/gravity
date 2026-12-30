@@ -192,8 +192,11 @@ export class Game {
 
   private bodies: Body[];
   private current: Body;
-  private mode: Mode = 'surface';
+  /** The trip in progress, if you're on one; otherwise you're on `current`. */
   private transit: Transit | null = null;
+  private get mode(): Mode { return this.transit ? 'transit' : 'surface'; }
+  /** The world you're on, or the one you're being taken to. */
+  private get bound() { return this.transit?.target ?? this.current; }
 
   // ship state (surface frame) + render frame
   private shipMesh = shipMesh();
@@ -1363,7 +1366,7 @@ export class Game {
    */
   private updateMusic(dt: number) {
     // The gate's pull: only on a surface (a warp's own charge readout is something else).
-    this.audio.pull(this.mode === 'surface' && !this.transit ? this.charge : 0, this.placeOf(this.pullAt, 1).pan);
+    this.audio.pull(this.mode === 'surface' ? this.charge : 0, this.placeOf(this.pullAt, 1).pan);
     this.audio.follow();
     const m = this.music;
     if (!m) return;
@@ -1935,7 +1938,6 @@ export class Game {
   private leaveSurface(target: Body) {
     this.clearField();
     this.charge = 0;
-    this.mode = 'transit';
     this.hud.pointers([]);
     this.beacon.visible = false;
     this.radar.setBody(target);
@@ -2155,7 +2157,7 @@ export class Game {
    */
   private showStructures() {
     const a = this.current;
-    const b = this.transit?.target ?? a;
+    const b = this.bound;
     const key = `${a.name}>${b.name}`;
     if (key === this.shownKey) return;
     this.shownKey = key;
@@ -2175,7 +2177,6 @@ export class Game {
   private enterWorld(b: Body) {
     this.current = b;
     b.visited = true;
-    this.mode = 'surface';
     this.buildBeacon();
     this.radar.setBody(b);
     this.invuln = Math.max(this.invuln, CFG.ship.respawnInvuln);
@@ -2877,7 +2878,6 @@ export class Game {
   }
 
   private placeAtStart() {
-    this.mode = 'surface';
     this.u.copy(this.startU);
     tangentToward(this.u, new THREE.Vector3(0, 0, -1), this.f);
     this.alt = (this.current.altMin + this.current.altMax) / 2;
@@ -3041,13 +3041,13 @@ export class Game {
 
   /** A big beat (a world reached, a route opened): its name in large letters over the sky. */
   private headline(title: string, color?: THREE.Color, size = 1.5, life = 2.6) {
-    const c = color ?? (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color;
+    const c = color ?? this.bound.color;
     this.shouts.show(title, c, size, life);
   }
 
   /** News about you: wireframe letters up over the sky, in the colour of the world you're on. */
   private shout(text: string, life?: number) {
-    this.shouts.show(text, (this.mode === 'surface' || !this.transit ? this.current : this.transit.target).color, 1, life);
+    this.shouts.show(text, this.bound.color, 1, life);
   }
 
   /** Every shot carries the build's blast and pierce, the ship's and the pods' alike. */
@@ -3249,7 +3249,7 @@ export class Game {
     // Condition: a healthy hull is nearly see-through (stealthy); damage fills it in with the planet's colour.
     // Eased, so a hit reads as the cloak failing rather than snapping.
     // Ease toward the local colour, lifted toward white so the ship still stands out on its world.
-    const where = this.mode === 'transit' && this.transit ? this.transit.target : this.current;
+    const where = this.bound;
     this.shipHue.lerp(tmpC.copy(where.color).lerp(WHITE_C, 0.15), damp(1.2, dt));
     this.updateChromeColor();
     const cond = THREE.MathUtils.clamp(this.hull / CFG.ship.hull, 0, 1);
@@ -3599,7 +3599,7 @@ export class Game {
       livesMax: CFG.ship.lives,
       bombs: this.bombs,
       bombsMax: CFG.bomb.max,
-      routes: (this.mode === 'surface' ? this.current : this.transit!.target).links
+      routes: this.bound.links
         .map((l) => ({ name: l.to.name, color: `#${l.to.color.getHexString()}`, open: l.open, fresh: l.open && !l.to.visited })),
       progress: this.progress(),
     };
