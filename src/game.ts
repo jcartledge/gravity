@@ -145,6 +145,8 @@ const tmp = new THREE.Vector3();
 const tmp2 = new THREE.Vector3();
 const tmp3 = new THREE.Vector3();
 const tmpC = new THREE.Color();
+/** A point or direction, from anywhere. */
+type Vec = { x: number; y: number; z: number };
 const tmpA = new THREE.Vector3();
 const sysN = new THREE.Vector3();
 const sysC = new THREE.Vector3();
@@ -392,12 +394,12 @@ export class Game {
         this.comboAt = now;
         this.audio.kill(kind.startsWith('splitter') && kind !== 'splitter' ? 0.1 : kind === 'spinner' || kind === 'splitter' || kind === 'minelayer' ? 0.35 : 0.15, this.combo, this.at(at));
       },
-      fired: (at, orb) => this.audio.enemyShot(orb, this.at(at, 1)),
-      struck: (at) => this.audio.tick(this.at(at)),
+      fired: (at, orb, vel) => this.audio.enemyShot(orb, this.at(at, 1, vel)),
+      struck: (at, vel) => this.audio.tick(this.at(at, 1, vel)),
       wave: (ev, n, at, color, fast) => this.onWave(ev, n, at, color, fast),
     }, this.camera);
     this.field.bullets.onBurst = (at) => this.audio.orbBurst(this.at(at));
-    this.audio.place = (src, k) => this.placeOf(src, k);
+    this.audio.place = (src, k, vel) => this.placeOf(src, k, vel);
     // Callouts are pinned in the world: project them through the camera each frame.
     this.hud.project = (p) => {
       this.camera.updateMatrixWorld();
@@ -1404,19 +1406,36 @@ export class Game {
   }
 
   /** Stereo position and distance level of a world point, for a sound. `k` scales the level. */
-  private at(p: THREE.Vector3, k = 1): Pos {
-    return { ...this.placeOf(p, k), src: p.clone(), k };
+  private at(p: THREE.Vector3, k = 1, vel?: THREE.Vector3): Pos {
+    return { ...this.placeOf(p, k, vel), src: p.clone(), k, vel: vel?.clone() };
   }
 
-  /** Pan, level and air for a world point as heard from the camera right now. */
-  private placeOf(p: { x: number; y: number; z: number }, k: number): Pos {
+  /**
+   * Doppler for a world point (moving at `vel`): the playback rate, from how fast you're closing on it or leaving
+   * it. Tuned by ear, not physics: nearly everything is ahead of you, so that only sharpens a little and the drop
+   * as it goes by does the work. In a tunnel all of it is ahead, so only the drop is left.
+   */
+  private doppler(p: Vec, vel?: Vec) {
+    if (!this.alive) return 1;
+    const D = CFG.doppler;
+    const v = tmpA.copy(this.fwd).multiplyScalar(this.speed).addScaledVector(this.up, this.transit ? 0 : this.vAlt);
+    if (vel) { v.x -= vel.x; v.y -= vel.y; v.z -= vel.z; }
+    const x = p.x - this.pos.x, y = p.y - this.pos.y, z = p.z - this.pos.z;
+    const k = (v.x * x + v.y * y + v.z * z) / (Math.hypot(x, y, z) + D.near) / D.full;
+    const semis = k > 0 ? (this.transit ? 0 : D.up * Math.min(1, k)) : D.down * Math.max(-1, k);
+    return Math.pow(2, semis / 12);
+  }
+
+  /** Pan, level, air and Doppler for a world point as heard from the camera right now. */
+  private placeOf(p: Vec, k: number, vel?: Vec): Pos {
+    const rate = this.doppler(p, vel);
     const v = tmpA.set(p.x, p.y, p.z).applyMatrix4(this.camera.matrixWorldInverse);
     const d = v.length();
     // Falls off fast past arm's length, and loses its top end with distance.
     // In a tunnel everything happens well ahead of you, and the walls carry it: it falls off far more slowly.
     const tube = !!this.transit;
     const x = tube ? Math.max(0, d - 30) / 130 : Math.max(0, d - 12) / 28;
-    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.85, gain: k / (1 + x ** 1.6), far: Math.min(1, d / (tube ? 450 : 180)) };
+    return { pan: THREE.MathUtils.clamp(v.x / (Math.abs(v.z) + 8), -1, 1) * 0.85, gain: k / (1 + x ** 1.6), far: Math.min(1, d / (tube ? 450 : 180)), rate };
   }
 
   /** A face broken on the way in: a ripple across it, sparks, a kick of FOV. */
