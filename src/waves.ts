@@ -197,7 +197,10 @@ const W = {
 // world bring their difficulty with them.
 const RANK = {
   fast: 10, // clear inside this many seconds for the full rank gain and the shortest gap
-  pay: 7, // ...and inside this many for a pickup
+  // ...and inside this many for a pickup: a base, plus so much per member and per hit it takes to clear the wave,
+  // so the basic gun can earn one on any world if you fly it well (Kettle's first wave: 7 s; Crown's: 13).
+  pay: (members: number, hits: number) => 4 + 0.25 * members + 0.125 * hits,
+  payStart: 7, // ...but never longer than this on the first world, where weapons are plentiful: its waves get harder to cash in
   slow: 25, // ...and by this many for the least
   up: [0.25, 0.04], // rank gained for a fast .. slow clear
   lost: 0.35, // rank lost when a ship goes (hits alone don't ease it)
@@ -296,7 +299,7 @@ export class Waves {
       this.rank += THREE.MathUtils.lerp(RANK.up[0], RANK.up[1], k);
       this.state = 'idle';
       this.timer = THREE.MathUtils.lerp(RANK.gapMin, Math.max(RANK.gapMin, this.def!.every), k);
-      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color, this.t <= RANK.pay);
+      this.F.notifyWave('clear', Math.round(this.lv), this.last, this.wing.color, this.t <= this.pay);
       return;
     }
     const wing = this.wing;
@@ -406,6 +409,9 @@ export class Waves {
     return [RANK.floor(body.tier), RANK.ceil(tier)];
   }
 
+  /** Clear this wave inside this many seconds and it pays out a pickup. */
+  pay = 0;
+
   private launch() {
     const F = this.F;
     const body = F.world!;
@@ -424,6 +430,8 @@ export class Waves {
     const wing = this.wing;
     this.size = THREE.MathUtils.clamp(5 + Math.round(this.lv) + wing.size, 3, 14);
     const hp = Math.max(1, Math.min(4, 2 + Math.floor((this.lv - 1) / 2)) + wing.hp);
+    this.pay = RANK.pay(this.size, this.size * hp);
+    if (body.tier === 0) this.pay = Math.min(this.pay, RANK.payStart);
     const R = body.orbit(p.alt);
     for (let i = 0; i < this.size; i++) {
       // They come in over the horizon in a loose column and sort themselves into formation.

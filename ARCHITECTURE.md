@@ -55,6 +55,10 @@ Changes of place go through a few functions, whatever caused them:
 
 `beats` is a list of functions to run after a delay in game time. Use it instead of `setTimeout`, so pausing and slow motion work.
 
+## Sound nodes
+
+Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. In `audio.ts`, sounds that start with `ok()` and play through `out()` are unplugged for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
+
 ## Where things live
 
 | Area | Files |
@@ -100,6 +104,9 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | depot, cache | Shoot or bomb for bombs, or for a weapon |
 | mod, loadout, pod | A weapon type, the levels you hold, and the small craft beside you that fire them. On the slide, a pod is a pickup to fly through |
 | carrier | An enemy that will drop the pickup shown over it |
+| spill, rescue | A level of a weapon thrown out ahead when a hit (or a lost ship) takes it, and catching it again |
+| dry | The few seconds after a rescue with no new weapons on offer |
+| pay | How fast a wave has to be cleared to leave a pickup. Set per wave from its size and toughness |
 | wave, wing | A squadron that flies with you, and the type of squadron (each world has one) |
 | rank | How hard a world's waves are now, from 0 to 1. Rises as you clear them quickly |
 | roster | A world's ordinary enemies: how many, and the mix |

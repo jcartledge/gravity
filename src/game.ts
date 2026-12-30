@@ -502,7 +502,7 @@ export class Game {
     return {
       get u() { return g.u; }, get f() { return g.f; }, get speed() { return g.speed; },
       get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; },
-      need: (m: Mod) => g.loadout.need(m),
+      need: (m: Mod) => g.loadout.need(m), get dry() { return g.loadout.dry > 0; },
     };
   })();
 
@@ -521,6 +521,7 @@ export class Game {
       get enemies() { return g.field.enemies; },
       get enemyBullets() { return g.field.bullets.list; },
       get pickups() { return g.pickups.list; },
+      get wavePay() { return g.loadout.dry > 0 ? 0 : g.field.waves.pay; },
       wants: (k) => k === 'hull' ? g.hull < CFG.ship.hull : k === 'bomb' ? g.bombs < CFG.bomb.max : g.loadout.need(k) > 0,
       get bombs() { return g.bombs; },
       get mods() { return g.loadout.stack.length; },
@@ -606,10 +607,15 @@ export class Game {
   /** The worlds to frame: the outer ones (worlds nested inside another are hidden in it anyway). */
   private sysWorlds: Body[] = [];
   private fovBase = -1;
-  /** 0 normal camera .. 1 right out in the system view. */
+  /** 0 normal camera .. 1 right out in the system view: paused, or (much slower) once the game's over. */
   private sysWeight() {
-    return THREE.MathUtils.smoothstep(this.pauseK, 0, 1);
+    const over = this.gameOver > 0 ? THREE.MathUtils.smootherstep(this.overT, Game.OVER_HOLD, Game.OVER_HOLD + Game.OVER_OUT) : 0;
+    return Math.max(over, THREE.MathUtils.smoothstep(this.pauseK, 0, 1));
   }
+  /** Real seconds since the game was over: the shot holds over the wreck, then moves right out to the system view. */
+  private overT = 0;
+  private static readonly OVER_HOLD = 2.5;
+  private static readonly OVER_OUT = 7;
   togglePause() {
     if (this.gameOver > 0) return;
     this.paused = !this.paused;
@@ -687,6 +693,7 @@ export class Game {
     this.fireCd -= dt;
     this.seekCd -= dt;
     this.invuln -= dt;
+    if (this.mode === 'surface') this.loadout.dry = Math.max(0, this.loadout.dry - dt);
 
     for (let i = this.beats.length - 1; i >= 0; i--) {
       const bt = this.beats[i];
@@ -701,8 +708,11 @@ export class Game {
 
     if (this.gameOver > 0) {
       // Wreck is gone: hold the camera on the spot while the world carries on.
-      // Then "press any key", and the view holds high over the wreck until someone does (autopilot too).
+      // Then "press any key", and the view pulls out to the whole system until someone does (autopilot too).
       this.gameOver -= this.realDt;
+      this.overT += this.realDt;
+      // The target strip and callouts belong to the world left behind (hidden as they are when paused).
+      if (this.overT > Game.OVER_HOLD) document.getElementById('hud')!.classList.add('paused');
       this.invuln = 1;
       const waited = (performance.now() - this.gameOverAt) / 1000;
       if (waited > Game.CONTINUE_AFTER && !this.continueShown) {
@@ -734,7 +744,7 @@ export class Game {
       this.field.update(dt, this.canBeHurt);
       this.structs.update(dt, this.current, this.field, this.playerView);
     }
-    for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k.kind, k.amount);
+    for (const k of this.pickups.update(dt, this.mode === 'surface' ? this.playerView : null)) this.collect(k.kind, k.amount, k.spilt);
     this.radar.update(dt, this.mode === 'surface' ? { u: this.u, f: this.f, alt: this.alt } : null, this.field.enemies, this.pickups.list,
       this.lattice && this.current === this.fight?.core && this.lattice.stage < 3 ? this.lattice.u : null);
     this.particles.update(dt);
@@ -2737,9 +2747,10 @@ export class Game {
   private hurt() {
     if (this.gameOver > 0) return;
     this.invuln = CFG.ship.invuln;
-    // A hit costs the whole of the weapon you picked up last.
+    // A hit costs the whole of the weapon you picked up last, but for a level thrown clear for you to chase.
     const lost = this.loadout.stripWeapon();
     if (lost) {
+      if (this.loadout.spills(lost)) this.spill([lost]);
       // Shielded by a powerup: a flash in that mod's colour, lighter than a hull hit.
       const c = new THREE.Color(PICKUP_INFO[lost].color);
       this.particles.burst(this.pos, c, 60, 14);
@@ -2807,8 +2818,9 @@ export class Game {
       this.lives -= 1;
       this.field.waves.shipLost();
       this.hud.flash('#ff1030', 0.85, 1.4);
-      this.loadout.clear();
+      const spilt = this.loadout.shipLost(CFG.power.shipSpill);
       if (this.lives > 0) {
+        this.spill(spilt);
         // Lose a ship: carry on from here with a fresh hull, a stripped loadout and a moment's cover.
         this.hull = CFG.ship.hull;
         this.invuln = CFG.ship.respawnInvuln;
@@ -2821,6 +2833,7 @@ export class Game {
         this.tfx.hideCharge();
         this.gameOver = CFG.ship.gameOverTime;
         this.gameOverAt = performance.now();
+        this.overT = 0;
         this.continueShown = false;
         this.ghost = this.ghostLen = CFG.ship.gameOverTime;
         this.ghostFinal = true;
@@ -2906,12 +2919,13 @@ export class Game {
     this.shownKey = '';
     this.placeAtStart();
     this.gameOver = 0;
+    document.getElementById('hud')!.classList.remove('paused');
     this.hull = CFG.ship.hull;
     this.lives = CFG.ship.lives;
     this.score = 0;
     this.bombs = CFG.bomb.start;
     this.charge = 0;
-    this.loadout.clear();
+    this.loadout.reset();
     this.invuln = 0;
     this.lastWin = 'none';
     this.stranded = 0;
@@ -2938,10 +2952,12 @@ export class Game {
     if (this.mode !== 'surface') return;
     // Waves arrive unannounced: they're seen coming over the horizon, and that's the warning.
     if (ev !== 'clear') return;
+    // Just caught a spilt weapon: no new one yet, however quick (so it isn't called fast), but a repair still can.
+    const dry = this.loadout.dry > 0;
     const bonus = 500 * n;
     this.score += bonus;
     const css = `#${new THREE.Color(color).getHexString()}`;
-    this.hud.callout(fast ? `FAST +${bonus}` : `+${bonus}`, at, { color: css });
+    this.hud.callout(fast && !dry ? `FAST +${bonus}` : `+${bonus}`, at, { color: css });
     this.hud.flash(css, 0.25, 0.8);
     this.bloomBoost = Math.max(this.bloomBoost, 0.4);
     const b = this.current;
@@ -2952,8 +2968,20 @@ export class Game {
     if (!fast) return;
     const hurt = this.hull < CFG.ship.hull;
     const mod = this.loadout.pick();
-    const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : mod;
-    if (kind) this.pickups.spawn(b, at, kind);
+    const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : dry ? null : mod;
+    if (!kind) return;
+    this.pickups.spawn(b, at, kind);
+  }
+
+  /** Throw a level of each of these weapons out ahead, to alternate sides (surface only: a warp has nowhere for them to go). */
+  private spill(mods: Mod[]) {
+    if (this.mode !== 'surface') return;
+    const [a0, a1] = CFG.power.spill.angle;
+    let side = Math.random() < 0.5 ? -1 : 1;
+    for (const m of mods) {
+      this.pickups.spill(this.current, this.u, this.f, this.alt, m, side * THREE.MathUtils.lerp(a0, a1, Math.random()));
+      side = -side;
+    }
   }
 
   private drop(kind: string, at: THREE.Vector3, carry: PickupKind | null = null) {
@@ -2973,7 +3001,7 @@ export class Game {
     else if (hurt && Math.random() < (P.repair[kind] ?? 0)) this.pickups.spawn(b, at, 'hull');
   }
 
-  private collect(kind: PickupKind, amount?: number) {
+  private collect(kind: PickupKind, amount?: number, spilt = false) {
     this.audio.pickup(kind);
     if (kind === 'bomb') {
       const n = amount ?? Math.max(1, this.supplyAmount);
@@ -2990,7 +3018,7 @@ export class Game {
       if (this.hull > before) this.radio.say('Hull repaired.', 'hull');
       return;
     }
-    if (!this.loadout.add(kind)) return; // already full
+    if (!(spilt ? this.loadout.rescue(kind) : this.loadout.add(kind))) return; // already full
     this.announce(`${MOD_NAME[kind]} plus one.`);
   }
 
@@ -3431,7 +3459,7 @@ export class Game {
       const at = sysAt.copy(c).addScaledVector(N, H + (top - c.y));
       // A slow drift while you hang there: the camera sways a little off centre (still looking at the
       // middle, so the worlds shift against each other) and the view turns very slowly.
-      const t = this.pauseT;
+      const t = this.gameOver > 0 ? this.overT : this.pauseT;
       at.x += Math.sin(t * 0.21) * ext * 0.07;
       at.z += Math.sin(t * 0.17 + 1.2) * ext * 0.07;
       // Up the screen: the way to the world you're warping to, or the way you're flying.
@@ -3607,7 +3635,7 @@ export class Game {
   private updateHud(dt: number) {
     if (this.mode === 'surface') {
       const b = this.current;
-      this.hud.update(dt, {
+      this.hud.update(this.realDt, {
         bodyName: b.name,
         bodyInfo: '',
         alt: this.alt, altMin: b.altMin, altMax: b.altMax,
@@ -3616,7 +3644,7 @@ export class Game {
       });
     } else {
       const tr = this.transit!;
-      this.hud.update(dt, {
+      this.hud.update(this.realDt, {
         bodyName: `${tr.kind === 'hole' ? (tr.target.inverted ? '↓' : '↑') : '→'} ${tr.target.name}`,
         bodyInfo: '',
         alt: 0, altMin: 0, altMax: 1,
