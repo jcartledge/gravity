@@ -45,7 +45,7 @@ export const CFG = {
   },
   // Sounds bend as you pass their source: up to this many semitones sharp ahead of you and flat behind, at a
   // closing (or leaving) speed of `full`. `near` softens the turn from one to the other as you go right by.
-  doppler: { up: 1.5, down: 4, full: 40, near: 6 },
+  doppler: { up: 2.5, down: 7, full: 40, near: 5 },
   // Per-kind behaviour numbers live with the behaviours in enemies.ts; rosters live on the bodies.
   enemies: {
     spawnMinDist: 70,

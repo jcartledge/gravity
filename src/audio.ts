@@ -42,7 +42,25 @@ interface Placed {
  * plugged in go on costing the audio thread until the garbage collector finds them, which can be a long
  * time: the sound gets heavier by the minute until it breaks up.
  */
-interface Effect { name: string; sources: number; nodes: AudioNode[]; ins: GainNode[] }
+interface Effect { name: string; sources: number; nodes: AudioNode[]; ins: GainNode[]; trim: number }
+
+/**
+ * The mix: each effect's level (dB) on top of how it's written, by the name it gives ok(); 0 if not listed.
+ * Roughly, from the top: things that happen to you, set pieces, kills by size, then hits and enemy fire.
+ */
+const MIX: Record<string, number> = {
+  hurt: 9,
+  lost: 5,
+  bigboom: 3,
+  bomb: 1,
+  sland: 2,
+  rock: -4,
+  missile: 13,
+  shield: 1,
+};
+
+/** A kill's level (dB) by its size: a shard is a detail, a boss part is an event. */
+const killLevel = (size: number) => -18 + 21 * Math.sqrt(Math.min(1, size));
 
 /** Most of one effect ringing at once: past this, the oldest is faded out to make room. */
 const SAME = 6;
@@ -247,6 +265,12 @@ export class Audio {
     air.connect(warm).connect(this.master);
     this.sfx = ctx.createGain();
     this.music = ctx.createGain();
+    // Less sub going in: it's most of a boom's energy, so it drove everything after it and flattened big and
+    // small to the same level, and a phone can't play it anyway.
+    const sub = ctx.createBiquadFilter();
+    sub.type = 'lowshelf';
+    sub.frequency.value = 130;
+    sub.gain.value = -6;
     // Effects glue: a touch of saturation and a slow, gentle compressor over everything, so separate
     // sounds pump and blend as one mix instead of popping out on their own.
     const sat = ctx.createWaveShaper();
@@ -258,18 +282,18 @@ export class Audio {
     sat.curve = curve;
     sat.oversample = '2x';
     const glue = ctx.createDynamicsCompressor();
-    glue.threshold.value = -20;
-    glue.knee.value = 10;
-    glue.ratio.value = 3;
+    glue.threshold.value = -12;
+    glue.knee.value = 8;
+    glue.ratio.value = 2;
     glue.attack.value = 0.012;
     glue.release.value = 0.25;
     const makeup = ctx.createGain();
-    makeup.gain.value = 1.5;
+    makeup.gain.value = 1.9;
     // Each side's on/off sweep: on its dry path here, and on its sends (below).
     const sfxStage = this.sfxSweep.stage();
     const musicStage = this.musicSweep.stage();
     this.sfx.connect(sfxStage.input);
-    sfxStage.output.connect(sat).connect(glue).connect(makeup).connect(air);
+    sfxStage.output.connect(sub).connect(sat).connect(glue).connect(makeup).connect(air);
     this.music.connect(musicStage.input);
     musicStage.output.connect(air);
 
@@ -440,7 +464,7 @@ export class Audio {
     const now = this.ctx!.currentTime;
     if (now - (this.last.get(name) ?? -1) < gap) return false;
     this.last.set(name, now);
-    this.effect = { name, sources: 0, nodes: [], ins: [] };
+    this.effect = { name, sources: 0, nodes: [], ins: [], trim: Math.pow(10, (MIX[name] ?? 0) / 20) };
     const same = this.ringing.filter((e) => e.name === name);
     if (same.length >= SAME) {
       this.ringing.splice(this.ringing.indexOf(same[0]), 1);
@@ -451,7 +475,15 @@ export class Audio {
   }
 
   /** The effect being built: every sound method starts one by asking ok(). */
-  private effect: Effect = { name: '', sources: 0, nodes: [], ins: [] };
+  private effect: Effect = { name: '', sources: 0, nodes: [], ins: [], trim: 1 };
+
+  /** Something that matters more: whatever else is ringing drops back, so this one is heard. Call after ok(). */
+  private clearRoom() {
+    const t = this.ctx!.currentTime;
+    for (const e of this.ringing) {
+      if (e !== this.effect) for (const g of e.ins) g.gain.setTargetAtTime(0.25, t, 0.03);
+    }
+  }
 
   /** Output chain for one voice: gain envelope → [crush] → pan → sfx (+ sends). */
   /** Where a world point sits for the listener now (set by the game); placed voices follow it. */
@@ -498,9 +530,10 @@ export class Audio {
     pan.pan.value = Math.max(-1, Math.min(1, p.pan ?? 0));
     node.connect(pan);
     const lvl = ctx.createGain();
-    lvl.gain.value = p.gain ?? 1;
+    const trim = this.effect.trim;
+    lvl.gain.value = (p.gain ?? 1) * trim;
     pan.connect(lvl).connect(this.sfx);
-    if (p.src && this.place) this.placed.push({ src: p.src, k: p.k ?? 1, pan, lvl, air, vel: p.vel, until: ctx.currentTime + PLACED_LIFE });
+    if (p.src && this.place) this.placed.push({ src: p.src, k: (p.k ?? 1) * trim, pan, lvl, air, vel: p.vel, until: ctx.currentTime + PLACED_LIFE });
     const r = ctx.createGain();
     r.gain.value = 0.3;
     lvl.connect(r).connect(this.room);
@@ -708,6 +741,7 @@ export class Audio {
   /** Something blown up. `size` 0..1 (small enemy .. big structure); `combo` pitches quick chains up. */
   kill(size: number, combo: number, p: Pos = {}) {
     if (!this.ok('kill', 0.03, 1)) return;
+    this.effect.trim *= Math.pow(10, killLevel(size) / 20);
     // Each one a little different: pitch, length, grit, and one of a few extra layers.
     const rnd = (a: number, b: number) => a + Math.random() * (b - a);
     // Chains climb a semitone a kill, from low down: baked every four, and the rate covers what's between them.
@@ -723,7 +757,9 @@ export class Audio {
       this.noise(d, { type: 'lowpass', f0: (1800 - size * 900) * step, f1: 80, dur, hold, vol: 0.35 + size * 0.2 });
       this.noise(d, { type: 'bandpass', f0: 400 * step, f1: 90, q: rnd(1.2, 3.5), dur: dur * 0.6, hold, vol: 0.18 });
       this.tone(d, { wave: 'square', f0: (150 - size * 80) * step, f1: 28, dur: dur * 0.7, sweep: dur, hold, vol: 0.09 });
-      this.tone(d, { wave: 'sine', f0: (90 - size * 30) * rnd(0.9, 1.1), f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.25 + size * 0.5 });
+      this.tone(d, { wave: 'sine', f0: (90 - size * 30) * rnd(0.9, 1.1), f1: 26, dur: dur * 0.9, sweep: dur, hold, vol: 0.18 + size * 0.5 });
+      // The knock: the part a phone's speaker can play.
+      this.tone(d, { wave: 'triangle', f0: (640 - size * 240) * step, f1: 170, sweep: 0.14 + size * 0.2, dur: 0.18 + size * 0.3, vol: 0.32 + size * 0.2 });
       // The rumble that rolls on after the bang.
       this.noise(d, { type: 'lowpass', f0: 380 * rnd(0.8, 1.2), f1: 90, q: 0.5, attack: 0.08, dur: dur * 1.6, vol: 0.16 + size * 0.14 });
       const t = d.context.currentTime;
@@ -771,12 +807,14 @@ export class Audio {
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
   bigBoom(p: Pos = {}, chord: number[] = [220, 261.6, 329.6]) {
     if (!this.ok('bigboom', 0.2, 2)) return;
+    this.clearRoom();
     // The boom bends as you fly past; the chord holds its pitch.
     this.baked('bigboom', p, { crush: () => 9 + Math.round(Math.random() * 2), verb: 0.5 }, (d) => {
       const pv = 0.88 + Math.random() * 0.24;
       const lv = 0.85 + Math.random() * 0.35;
       this.noise(d, { type: 'lowpass', f0: 3500 * pv, f1: 90, dur: 1.6 * lv, vol: 0.55 });
       this.tone(d, { wave: 'sine', f0: 90 * pv, f1: 25, dur: 1.4 * lv, vol: 0.8 });
+      this.tone(d, { wave: 'triangle', f0: 480 * pv, f1: 130, sweep: 0.4, dur: 0.7 * lv, vol: 0.6 }); // the knock, for small speakers
       this.tone(d, { wave: 'square', f0: 180 * pv, f1: 30, dur: 0.6 * lv, vol: 0.12 });
     });
     const s = this.out({ pan: p.pan, gain: p.gain }, { verb: 0.7, echo: 0.3 });
@@ -876,7 +914,8 @@ export class Audio {
   bombBoom(p: Pos = {}) {
     if (!this.ok('bomb', 0.05, 1)) return;
     this.baked('bomb', p, { crush: () => 9, verb: 0.3 }, (d) => {
-      this.tone(d, { wave: 'sine', f0: 95, f1: 28, dur: 0.6, vol: 0.85 });
+      this.tone(d, { wave: 'sine', f0: 95, f1: 28, dur: 0.6, vol: 0.7 });
+      this.tone(d, { wave: 'triangle', f0: 520, f1: 150, sweep: 0.22, dur: 0.35, vol: 0.5 }); // the knock, for small speakers
       this.noise(d, { type: 'lowpass', f0: 2600, f1: 120, dur: 0.5, vol: 0.45 });
       this.tone(d, { wave: 'square', f0: 220, f1: 45, dur: 0.18, vol: 0.12 });
     });
@@ -902,11 +941,13 @@ export class Audio {
   /** Hit: a powerup level stripped (light) or hull (harsh). */
   hurt(hull: boolean) {
     if (!this.ok('hurt', 0.15, 2)) return;
+    if (hull) this.clearRoom();
     const d = this.out({}, { crush: hull ? 4 : 8 });
     if (hull) {
       this.tone(d, { wave: 'sawtooth', f0: 160, f1: 60, dur: 0.35, vol: 0.3 });
       this.tone(d, { wave: 'square', f0: 113, f1: 45, dur: 0.35, vol: 0.2 });
       this.noise(d, { type: 'bandpass', f0: 900, f1: 300, q: 1.5, dur: 0.3, vol: 0.4 });
+      this.tone(d, { wave: 'square', f0: 620, f1: 180, sweep: 0.15, dur: 0.2, vol: 0.2 }); // a bark on the front, to cut through
     } else {
       this.tone(d, { wave: 'square', f0: 700, f1: 180, dur: 0.18, vol: 0.12 });
       this.noise(d, { type: 'highpass', f0: 2000, dur: 0.1, vol: 0.15 });
@@ -916,6 +957,7 @@ export class Audio {
   /** A ship lost (or the last one). */
   shipLost(final: boolean) {
     if (!this.ok('lost', 0.5, 2)) return;
+    this.clearRoom();
     const d = this.out({}, { crush: 5, verb: 0.5 });
     this.noise(d, { type: 'lowpass', f0: 4000, f1: 60, dur: final ? 2.5 : 1.4, vol: 0.6 });
     this.tone(d, { wave: 'square', f0: 440, f1: 30, dur: final ? 2.2 : 1.2, vol: 0.18, sweep: final ? 2.2 : 1.2 });

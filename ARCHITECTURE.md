@@ -56,6 +56,8 @@ An effect method starts with `ok(name, gap, prio)`, which rate-limits it and dro
 - `out()` and the building blocks (`tone`, `noise`, `fm`), synthesised live. For rare or one-off sounds, and any over 5 seconds.
 - `baked(key, ...)` with the same building blocks in a recipe. For anything that plays often. It is rendered once into a few buffers (`bake.ts`) and replayed, about a third of the cost for a kill. Everything the recipe depends on must be in `key`, from a small set of values, since each one takes memory. Pitch changes go in `rate`. In a recipe use `d.context`, not `this.ctx`.
 
+Levels live in one table, `MIX` in `audio.ts` (kills are set by size in `killLevel`). Set a new effect's level there. Effects share a saturator and compressors with the music's limiter after them, so anything heavy in sub-bass pushes everything into the same level: give a boom a knock above 200 Hz, which phones can play, rather than more sub. `clearRoom()` drops whatever else is ringing, for the few sounds that must be heard.
+
 Baked effects with a world position have Doppler: `game.doppler()` sets the shift from how fast you're closing on the source, tuned in `CFG.doppler`. Pass a moving source's velocity to `at()`, or it will shift as if standing still. Use `still` for a sound whose pitch means something, like the boss hits.
 
 Your guns and engine are silent on purpose. Effects are for things that happen, not for anything constant.
