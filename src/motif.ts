@@ -6,15 +6,17 @@ import type { WingName } from './waves';
  * The waves' motifs: a figure over whatever track is playing, in its tempo, on its bar and its chords, so it works
  * on any world. Each wing is one of the lead sounds of the 90s underground, with a riff in that style:
  *
- *   raider   rave stabs: a sampled chord, thrown about in parallel
+ *   raider   rave plucks: a stab sound, but one note at a time, bouncing in threes up and down the chord
  *   strafer  a hoover, gliding between its notes and falling off the long ones
  *   sower    a talking electro bass
  *   lattice  a goa arpeggio, rolling in sixteenths through a resonant sweep
- *   warden   dub techno chords, few and dark, leaning on the flat second
+ *   warden   dub techno: a dark chord broken into a few wide steps, left to the echo to join up
  *
  * A wave states its figure in full as it arrives, four bars; after that only the first two bars come round, with
  * two of rest, so it isn't always there. It thins with the wave: every note has a rank, and drops out once there
  * aren't enough of them left to carry it, while the echo comes up to fill the space. Clearing the wave resolves it.
+ *
+ * All of them are single lines. Whole chords were too thick, and clashed with some tracks' own.
  *
  * To sit in the track rather than on it: it ducks under the track's kick, it's wide and echoing in the track's own
  * tempo, and the dry sound comes from where the wave is, duller and wetter the further off.
@@ -22,7 +24,7 @@ import type { WingName } from './waves';
 
 /**
  * Step (sixteenths), note, length in steps, rank: it plays while more than this share of the wave is left. Notes are
- * degrees of A minor (7 is the octave); for the chord voices, degrees up from the track's chord.
+ * degrees of A minor (7 is the octave); for the arps, steps up the track's chord (0 root, 1 third, 2 fifth, 3 octave..).
  */
 type Note = [step: number, degree: number, len: number, rank: number];
 
@@ -31,8 +33,8 @@ interface Figure {
   notes: Note[];
   /** On clearing the wave, from the next eighth. */
   resolve: Note[];
-  /** `chords`: each note is a chord, moving with the track's. Otherwise a line in A, its long notes fitted to the chord. */
-  chords?: boolean;
+  /** `arp`: made of the notes of whatever chord the track is on, so it fits anywhere. Otherwise a line in A, its long notes fitted to the chord. */
+  arp?: boolean;
   /** Echo and reverb, at full strength; the echo comes up from here as the wave thins. */
   echo: number;
   verb: number;
@@ -48,15 +50,15 @@ const arp = Array.from({ length: 64 }, (_, i): Note => [i, ARP[(i >> 4) % 2][(i 
 
 const FIGURES: Record<WingName, Figure> = {
   raider: {
-    chords: true,
+    arp: true,
     notes: [
-      [0, 0, 1, 0], [3, 0, 1, 0.35], [6, 0, 2, 0.15], [11, -1, 1, 0.6], [14, -1, 1, 0.75],
-      [16, -2, 1, 0.25], [19, -2, 1, 0.5], [22, -1, 2, 0.4], [27, -1, 1, 0.85], [30, 2, 1, 0.7],
-      [32, 0, 1, 0], [35, 0, 1, 0.35], [38, 0, 2, 0.15], [43, 2, 1, 0.6], [46, 2, 1, 0.75],
-      [48, -2, 1, 0.25], [51, -2, 1, 0.5], [54, -1, 1, 0.4], [58, -1, 1, 0.7], [60, -1, 1, 0.8], [61, -1, 1, 0.9], [62, -1, 1, 0.65],
+      [0, 0, 1, 0], [3, 2, 1, 0.35], [6, 3, 2, 0.15], [8, 5, 1, 0.6], [11, 4, 1, 0.45], [14, 3, 1, 0.75],
+      [16, 3, 1, 0.25], [19, 2, 1, 0.5], [22, 4, 2, 0.4], [24, 3, 1, 0.85], [27, 2, 1, 0.7], [30, 1, 1, 0.9],
+      [32, 0, 1, 0], [35, 2, 1, 0.35], [38, 3, 2, 0.15], [40, 5, 1, 0.6], [43, 6, 1, 0.45], [46, 5, 1, 0.75],
+      [48, 4, 1, 0.25], [51, 3, 1, 0.5], [54, 5, 2, 0.4], [56, 4, 1, 0.8], [58, 3, 1, 0.7], [60, 2, 1, 0.65], [62, 1, 1, 0.9],
     ],
-    resolve: [[0, -2, 1, 0], [2, -1, 1, 0], [4, 0, 4, 0]],
-    echo: 0.3, verb: 0.2, level: 0.87,
+    resolve: [[0, 2, 1, 0], [2, 4, 1, 0], [4, 6, 4, 0]],
+    echo: 0.3, verb: 0.2, level: 1.55,
   },
   strafer: {
     notes: [
@@ -73,7 +75,7 @@ const FIGURES: Record<WingName, Figure> = {
       [32, 0, 2, 0], [35, 0, 1, 0.5], [38, 7, 1, 0.3], [42, 0, 1, 0.7], [43, 3, 3, 0.15],
       [48, 4, 2, 0.4], [51, 4, 1, 0.8], [53, 3, 1, 0.75], [54, 2, 2, 0.35], [58, -1, 4, 0.2],
     ],
-    resolve: [[0, 4, 1, 0], [2, 2, 1, 0], [4, 0, 5, 0]],
+    resolve: [[0, 0, 1, 0], [1, 0, 1, 0], [3, -3, 1, 0], [4, 0, 6, 0]],
     echo: 0.2, verb: 0.15, level: 2.2,
   },
   lattice: {
@@ -82,13 +84,15 @@ const FIGURES: Record<WingName, Figure> = {
     echo: 0.3, verb: 0.25, level: 1.6,
   },
   warden: {
-    chords: true,
+    arp: true,
     notes: [
-      [0, 0, 5, 0], [6, 0, 1, 0.4], [11, 0, 1, 0.65], [16, 1, 6, 0.2], [26, 1, 1, 0.55],
-      [32, 0, 5, 0], [38, 0, 1, 0.4], [43, 0, 1, 0.65], [48, -2, 5, 0.2], [54, -1, 5, 0.35], [61, 1, 2, 0.75],
+      [0, 0, 4, 0], [2, 2, 3, 0.35], [4, 4, 5, 0.2], [11, 3, 3, 0.65],
+      [18, 2, 3, 0.5], [20, 4, 3, 0.3], [22, 5, 5, 0.75],
+      [32, 0, 4, 0], [34, 2, 3, 0.35], [36, 4, 5, 0.2], [43, 6, 3, 0.65],
+      [50, 5, 3, 0.5], [52, 4, 3, 0.3], [54, 2, 5, 0.75], [60, 1, 3, 0.85],
     ],
-    resolve: [[0, 1, 2, 0], [4, 0, 12, 0]],
-    echo: 0.45, verb: 0.35, level: 0.8,
+    resolve: [[0, 0, 3, 0], [2, 2, 3, 0], [4, 4, 3, 0], [6, 6, 8, 0]],
+    echo: 0.45, verb: 0.35, level: 0.62,
   },
 };
 
@@ -296,14 +300,11 @@ export class Motif extends Base {
     if ((root - 45) % 12 === 1) this.flat = true;
     // The notes that last longest into the thinning are the ones to lean on.
     const acc = rank < 0.3 ? 1 : 0.75;
-    if (FIGURES[wing].chords) {
-      // Built in thirds on the chord `deg` up from the track's, kept within a fourth or so of A.
-      let b = r + deg;
-      if (b > 3) b -= 7;
-      if (wing === 'raider') this.stab(t, [0, 2, 4, 7].map((i) => HOME - 12 + semis(b + i, this.flat)), d, acc);
-      // The wardens' lean: a major seventh on the flat second.
-      else if (deg === 1) this.dub(t, [0, 4, 7, 11].map((i) => HOME - 12 + semis(r > 3 ? r - 7 : r, this.flat) + 1 + i), d, acc);
-      else this.dub(t, [0, 2, 4, 6, 8].map((i) => HOME - 12 + semis(b + i, this.flat)), d, acc);
+    if (FIGURES[wing].arp) {
+      // Up the triad on the track's root, which is kept within a fourth or so of A.
+      const n = HOME - 12 + semis((r > 3 ? r - 7 : r) + (deg % 3) * 2 + Math.floor(deg / 3) * 7, this.flat);
+      if (wing === 'raider') this.stab(t, n, d, acc);
+      else this.dub(t, n, d, acc);
       return;
     }
     const n = HOME + semis(len >= 3 || wing === 'lattice' ? settle(deg, r) : deg, this.flat);
@@ -314,8 +315,8 @@ export class Motif extends Base {
 
   // ---- voices
 
-  /** The rave stab: a chord off an old sampler, all attack, its filter snapping shut. */
-  private stab(t: number, notes: number[], d: number, acc: number) {
+  /** The rave pluck: all attack, its filter snapping shut. */
+  private stab(t: number, n: number, d: number, acc: number) {
     const c = this.ctx;
     const f = c.createBiquadFilter();
     f.type = 'lowpass';
@@ -326,17 +327,15 @@ export class Motif extends Base {
     const len = 0.13 + d * 0.9;
     this.env(g.gain, t, 0.002, 0.085 * acc, len);
     f.connect(g).connect(this.bus0);
-    for (const n of notes) {
-      for (const [type, det] of [['sawtooth', -9], ['square', 8]] as [OscillatorType, number][]) {
-        const o = c.createOscillator();
-        o.type = type;
-        o.frequency.value = midi(n);
-        o.detune.value = det;
-        o.connect(f);
-        o.start(t);
-        o.stop(t + len + 0.05);
-        this.free(o, g);
-      }
+    for (const [type, det] of [['sawtooth', -9], ['square', 8]] as [OscillatorType, number][]) {
+      const o = c.createOscillator();
+      o.type = type;
+      o.frequency.value = midi(n);
+      o.detune.value = det;
+      o.connect(f);
+      o.start(t);
+      o.stop(t + len + 0.05);
+      this.free(o, g);
     }
   }
 
@@ -380,8 +379,8 @@ export class Motif extends Base {
   private talk(t: number, n: number, d: number, acc: number, at: number) {
     const c = this.ctx;
     const vowels = [[700, 1150], [420, 900], [330, 2100], [560, 1750]]; // ah, oh, ee, eh
-    // The end of the second bar is shifted round: as it fell, it said "funkytown".
-    const v = at * 3 + (at >= 24 && at < 32 ? 2 : 0);
+    // The end of the second bar, and the resolve, have vowels of their own: as they fell, they said "funkytown".
+    const v = this.resolving >= 0 ? 2 + ((at >> 1) & 1) : at * 3 + (at >= 24 && at < 32 ? 2 : 0)
     const a = vowels[v % 4], b = vowels[(v + 1) % 4];
     const o = c.createOscillator();
     o.type = 'sawtooth';
@@ -410,8 +409,8 @@ export class Motif extends Base {
     this.note(t, n, { wave: 'sawtooth', a: 0.002, d: d * 1.1 + 0.03, vol: 0.13 * acc, cutoff: 420 + 900 * open, fenv: 3.2, q: 11, dest: this.bus0 });
   }
 
-  /** The dub chord: soft on the front, dark, and left to the echo. */
-  private dub(t: number, notes: number[], d: number, acc: number) {
-    this.chord(t, notes, { a: 0.008, hold: d * 0.45, r: 0.3 + d * 0.7, vol: 0.05 * acc, cutoff: 2100 * acc, sweep: 600, dest: this.bus0, detunes: [-10, 9] });
+  /** The dub note: soft on the front, dark, and left to the echo. */
+  private dub(t: number, n: number, d: number, acc: number) {
+    this.chord(t, [n], { a: 0.008, hold: d * 0.45, r: 0.3 + d * 0.7, vol: 0.12 * acc, cutoff: 2100 * acc, sweep: 600, dest: this.bus0, detunes: [-10, 9] });
   }
 }
