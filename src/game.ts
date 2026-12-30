@@ -3130,7 +3130,6 @@ export class Game {
       if (pod.kind !== 'seek' || pod.cd > 0) continue;
       pod.cd = P.seekInterval;
       shot(pod, 0, 0, true);
-      this.audio.missile({ pan: THREE.MathUtils.clamp(tmp.copy(pod.pos).sub(this.pos).dot(tmp2.crossVectors(this.fwd, this.up).normalize()) * 0.2, -0.6, 0.6) });
     }
   }
 

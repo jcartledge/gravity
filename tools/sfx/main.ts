@@ -51,10 +51,6 @@ const GROUPS: Group[] = [
       ['turret volley', async () => { for (let i = 0; i < 4; i++) { audio.enemyShot(false, { pan: 0.4 }); await wait(0.15); } }],
     ] },
     { id: 'orbBurst', name: 'Orb burst', when: 'An orb bursting into its ring of bullets.', vars: [['burst', () => audio.orbBurst()]] },
-    { id: 'missile', name: 'Missile', when: 'A seek pod launching a homing missile (pods pan it left or right).', vars: [
-      ['one', () => audio.missile()],
-      ['two pods', async () => { audio.missile({ pan: -0.4 }); await wait(0.25); audio.missile({ pan: 0.4 }); }],
-    ] },
     { id: 'hurt', name: 'Hurt', when: 'You get hit. With powerups, the newest one is lost (light); with none, the hull takes it (harsh).', vars: [
       ['powerup lost', () => audio.hurt(false)],
       ['hull hit', () => audio.hurt(true)],

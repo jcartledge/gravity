@@ -55,7 +55,6 @@ const MIX: Record<string, number> = {
   bomb: 1,
   sland: 2,
   rock: -4,
-  missile: 13,
   shield: 1,
 };
 
@@ -675,14 +674,6 @@ export class Audio {
   // ---------------------------------------------------------------- effects
 
   // Your guns and engine have no sound, on purpose: they never stop, and effects are for things that happen.
-
-  /** Homing missile away: a rising chirp. */
-  missile(p: Pos = {}) {
-    // A soft breathy whoosh (a rising sine read as a water drip).
-    if (!this.ok('missile', 0.12)) return;
-    const d = this.out(p);
-    this.noise(d, { type: 'bandpass', f0: 700, f1: 1400, q: 1.2, attack: 0.02, dur: 0.12, vol: 0.04 });
-  }
 
   /** A shot landing on something that doesn't die yet. */
   tick(p: Pos = {}) {
