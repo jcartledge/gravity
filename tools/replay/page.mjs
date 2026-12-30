@@ -48,6 +48,11 @@ export function run({ frames, steps }) {
   spy(g.shouts, 'text', ['show', 'clear']);
   spy(g.hud, 'hud', ['banner', 'callout', 'hit', 'flash', 'ships', 'autopilot']);
 
+  // Versions before the player's state was one field: read it from the ones it replaced.
+  if (!('state' in g)) {
+    Object.defineProperty(g, 'state', { get: () => ({ kind: g.gameOver > 0 ? 'gameOver' : g.won > 0 ? 'won' : g.ghost > 0 ? 'shipLost' : 'playing', left: g.ghost }) });
+  }
+
   const v = (p) => [p.x, p.y, p.z];
   const sum = (l, f) => l.reduce((n, x) => n + f(x), 0);
   const record = () => {
@@ -58,8 +63,9 @@ export function run({ frames, steps }) {
       transit: tr && [tr.kind, tr.target.name, tr.dist, tr.speed, tr.ox, tr.oy, tr.wall, tr.rocks.length, tr.rings.length],
       u: v(g.u), f: v(g.f), alt: g.alt, vAlt: g.vAlt, speed: g.speed, pos: v(g.pos), up: v(g.up), roll: g.roll,
       hull: g.hull, lives: g.lives, score: g.score, bombs: g.bombs, mods: g.loadout.stack.join(),
-      invuln: g.invuln, ghost: g.ghost, ghostFinal: g.ghostFinal, gameOver: g.gameOver, won: g.won, slowmo: g.slowmo,
+      state: g.state.kind, stateLeft: g.state.left ?? 0, invuln: g.invuln, slowmo: g.slowmo,
       charge: g.charge, stranded: g.stranded, beats: g.beats.length, masterWave: g.masterWave, strikeCd: g.strikeCd,
+      hudHidden: document.getElementById('hud').classList.contains('paused'),
       juice: [g.shake, g.rumble, g.bloomBoost, g.fovKick, g.hitTint],
       enemies: [g.field.enemies.length, sum(g.field.enemies, (e) => e.pos.x + e.pos.y * 2 + e.pos.z * 3 + e.hp)],
       shots: [g.field.bullets.list.length, sum(g.field.bullets.list, (b) => b.pos.x + b.pos.y * 2 + b.pos.z * 3)],

@@ -37,6 +37,19 @@ import { damp, moveAlong, orient, orthonormalize, randomUnit, tangentToward, tur
 
 type Mode = 'surface' | 'transit';
 
+/**
+ * What's happening to you, one thing at a time. Anything but playing is watched from out of body, near-frozen;
+ * `left` counts down its `len` in real seconds.
+ */
+type PlayerState =
+  | { kind: 'playing' }
+  /** Lost a ship: the camera floats up, then springs back into the next one. */
+  | { kind: 'shipLost'; left: number; len: number }
+  /** Out of ships: floats away and holds there until a key's pressed. */
+  | { kind: 'gameOver'; left: number; len: number; t: number; at: number; prompted: boolean }
+  /** Stage clear: floats away, then the game starts over. */
+  | { kind: 'won'; left: number; len: number };
+
 /** Weapon mods carried by every shot. */
 interface ShotMods {
   pierce: number; // enemies it can pass through
@@ -213,20 +226,18 @@ export class Game {
   private up = new THREE.Vector3();
   private hull: number = CFG.ship.hull;
   private lives: number = CFG.ship.lives;
+  private state: PlayerState = { kind: 'playing' };
   /** The game's lost or won: nothing new should start until the next one. */
-  private get ended() { return this.gameOver > 0 || this.won > 0; }
+  private get ended() { return this.over || this.state.kind === 'won'; }
+  /** The game's lost. */
+  private get over() { return this.state.kind === 'gameOver'; }
   /** Flying free on a world: not on a rail, and not being turned over onto the core. */
   private get flying() { return this.mode === 'surface' && this.phase !== 'flip'; }
   /** You have a ship to fly: the game isn't over and you're not out of body after losing one. */
-  private get alive() { return this.gameOver <= 0 && this.ghost <= 0; }
+  private get alive() { return this.state.kind === 'playing'; }
   /** Something touching you now would cost you. */
   private get canBeHurt() { return this.invuln <= 0 && this.alive; }
 
-  /** Counts down after the last life is lost; the world resets when it runs out. */
-  private gameOver = 0;
-  /** When the game ended (wall clock), and whether "press any key" is up yet. */
-  private gameOverAt = 0;
-  private continueShown = false;
   /** Seconds after game over before a key continues (so the key you were mashing doesn't skip it). */
   private static readonly CONTINUE_AFTER = 2;
   /** Life for text that stays up until it's cleared. */
@@ -258,14 +269,9 @@ export class Game {
   private slowmo = 0;
   /** This frame's unscaled dt, for HUD effects that shouldn't crawl in slow motion. */
   private realDt = 0;
-  /** Out-of-body after losing a ship: real seconds left. Time crawls, the camera floats up, then springs back. */
-  private ghost = 0;
+  /** Out of body after losing a ship: how long it lasts, and the spring back at the end of it (real seconds). */
   private static readonly GHOST = 4.9;
   private static readonly GHOST_RETURN = 0.75;
-  /** Game over: float away and keep rising, no return. */
-  private ghostFinal = false;
-  /** How long this out-of-body lasts, real seconds. */
-  private ghostLen = Game.GHOST;
   bloomBoost = 0;
   private tfx: TransferFx;
   /** Extra FOV punched in by a set-piece; eases back out. */
@@ -274,8 +280,6 @@ export class Game {
   private beats: { t: number; fn: () => void }[] = [];
   /** Crown's final gate, once the ring is cleared (on the pole, floating at the top of the band). */
   private finalGate: { axis: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite } | null = null;
-  /** Counts down after flying through the final gate; the game starts over when it runs out. */
-  private won = 0;
   /** The fight inside Kettle, and where it's up to. */
   private fight: CoreFight | null = null;
   /** The Core's boss, once you've landed on the core. */
@@ -436,7 +440,7 @@ export class Game {
     this.input.onPress = (code) => {
       this.lastInput = performance.now();
       // Game over: any key (or tap, click, button) starts again, once the wreck's had a moment.
-      if (this.gameOver > 0 && performance.now() - this.gameOverAt > Game.CONTINUE_AFTER * 1000) {
+      if (this.state.kind === 'gameOver' && performance.now() - this.state.at > Game.CONTINUE_AFTER * 1000) {
         this.setDemo(false);
         this.reset();
         return;
@@ -612,15 +616,14 @@ export class Game {
   private fovBase = -1;
   /** 0 normal camera .. 1 right out in the system view: paused, or (much slower) once the game's over. */
   private sysWeight() {
-    const over = this.gameOver > 0 ? THREE.MathUtils.smootherstep(this.overT, Game.OVER_HOLD, Game.OVER_HOLD + Game.OVER_OUT) : 0;
+    const over = this.state.kind === 'gameOver' ? THREE.MathUtils.smootherstep(this.state.t, Game.OVER_HOLD, Game.OVER_HOLD + Game.OVER_OUT) : 0;
     return Math.max(over, THREE.MathUtils.smoothstep(this.pauseK, 0, 1));
   }
-  /** Real seconds since the game was over: the shot holds over the wreck, then moves right out to the system view. */
-  private overT = 0;
+  /** Game over: the shot holds over the wreck this long, then takes this long to move right out to the system view (real seconds). */
   private static readonly OVER_HOLD = 2.5;
   private static readonly OVER_OUT = 7;
   togglePause() {
-    if (this.gameOver > 0) return;
+    if (this.over) return;
     this.paused = !this.paused;
     const now = performance.now();
     // Time spent paused doesn't count as idle, so the autopilot doesn't take over on resume.
@@ -634,7 +637,7 @@ export class Game {
   }
 
   private toggleAutopilot() {
-    if (this.paused || this.gameOver > 0) return;
+    if (this.paused || this.over) return;
     this.setDemo(!this.demo);
   }
 
@@ -680,10 +683,12 @@ export class Game {
     this.bloomBoost *= Math.exp(-4 * dt);
     this.slowmo = Math.max(0, this.slowmo - dt);
     dt *= THREE.MathUtils.lerp(1, 0.25, Math.min(1, this.slowmo / 0.5));
-    if (this.ghost > 0) {
-      this.ghost = Math.max(0, this.ghost - this.realDt);
-      // Near-frozen while out of body; time snaps back up during the return (never, on the final death).
-      const back = this.ghostFinal ? 0 : 1 - Math.min(1, this.ghost / Game.GHOST_RETURN);
+    const st = this.state;
+    if (st.kind !== 'playing') {
+      st.left = Math.max(0, st.left - this.realDt);
+      // Near-frozen while out of body; time snaps back up during the return (never, once the game's ended).
+      const back = st.kind === 'shipLost' ? 1 - Math.min(1, st.left / Game.GHOST_RETURN) : 0;
+      if (st.kind === 'shipLost' && st.left <= 0) this.state = { kind: 'playing' };
       dt *= THREE.MathUtils.lerp(0.04, 1, back * back);
       // Losing a ship isn't idling: the autopilot timer starts over once you're back in control.
       if (!this.demo) this.lastInput = performance.now();
@@ -703,29 +708,27 @@ export class Game {
       bt.t -= dt;
       if (bt.t <= 0) { this.beats.splice(i, 1); bt.fn(); }
     }
-    if (this.won > 0) {
-      this.won -= this.realDt;
+    if (this.state.kind === 'won') {
       this.invuln = 1;
-      if (this.won <= 0) this.reset();
+      // (Up by the next frame.)
+      if (this.state.left <= this.realDt) this.reset();
     }
 
-    if (this.gameOver > 0) {
+    if (this.state.kind === 'gameOver') {
       // Wreck is gone: hold the camera on the spot while the world carries on.
       // Then "press any key", and the view pulls out to the whole system until someone does (autopilot too).
-      this.gameOver -= this.realDt;
-      this.overT += this.realDt;
+      const over = this.state;
+      over.t += this.realDt;
       // The target strip and callouts belong to the world left behind (hidden as they are when paused).
-      if (this.overT > Game.OVER_HOLD) document.getElementById('hud')!.classList.add('paused');
+      if (over.t > Game.OVER_HOLD) document.getElementById('hud')!.classList.add('paused');
       this.invuln = 1;
-      const waited = (performance.now() - this.gameOverAt) / 1000;
-      if (waited > Game.CONTINUE_AFTER && !this.continueShown) {
-        this.continueShown = true;
+      const waited = (performance.now() - over.at) / 1000;
+      if (waited > Game.CONTINUE_AFTER && !over.prompted) {
+        over.prompted = true;
         this.shouts.show(document.body.classList.contains('touch') ? 'Tap to continue' : 'Press any key', WHITE_TEXT, 0.8, Game.HOLD);
       }
-      if (this.gameOver <= 0) {
-        this.gameOver = 1e-3;
-        this.ghost = Math.max(this.ghost, 1e-3);
-      }
+      // Never quite runs out: it's a key that ends it.
+      if (over.left <= 0) over.left = 1e-3;
     } else if (this.phase === 'flip') this.updateFlip(dt);
     else if (this.mode === 'surface') this.updateSurface(dt);
     else this.updateTransit(dt);
@@ -737,7 +740,7 @@ export class Game {
       this.field.spawnNear(ring.master.u, Game.MASTER_WAVE[0], 30, 60);
     }
     this.routes.update(dt);
-    this.shipMesh.visible = this.gameOver <= 0;
+    this.shipMesh.visible = !this.over;
 
     this.updateBullets(dt);
     const body = this.mode === 'surface' ? this.current : null;
@@ -822,7 +825,7 @@ export class Game {
       return;
     }
     this.updateBeacons();
-    if (this.finalGate && this.won <= 0) {
+    if (this.finalGate && !this.ended) {
       const g = this.finalGate;
       const horiz = b.arc(this.u, g.axis);
       if (!gate) b.worldPos(g.axis, g.alt, this.pullAt);
@@ -1341,9 +1344,8 @@ export class Game {
 
   /** Through the final gate: the stage is clear. Time all but stops and the camera lifts away. */
   private win() {
-    this.won = 10;
-    this.ghost = this.ghostLen = 10;
-    this.ghostFinal = true;
+    if (this.ended) return;
+    this.state = { kind: 'won', left: 10, len: 10 };
     this.score += 10000;
     this.charge = 0;
     this.tfx.hideCharge();
@@ -2746,7 +2748,7 @@ export class Game {
   }
 
   private hurt() {
-    if (this.gameOver > 0) return;
+    if (this.ended) return;
     this.invuln = CFG.ship.invuln;
     // A hit costs the whole of the weapon you picked up last, but for a level thrown clear for you to chase.
     const lost = this.loadout.stripWeapon();
@@ -2764,7 +2766,7 @@ export class Game {
       // That was the last cover over a critical hull: say so, once the loss has been called.
       if (this.hull === 1 && !this.loadout.stack.length) {
         this.beats.push({ t: 1.1, fn: () => {
-          if (this.hull !== 1 || this.loadout.stack.length || this.gameOver > 0) return;
+          if (this.hull !== 1 || this.loadout.stack.length || this.over) return;
           this.shout('HULL CRITICAL');
           this.radio.say('Hull critical.', 'hull');
         } });
@@ -2826,18 +2828,14 @@ export class Game {
         this.hull = CFG.ship.hull;
         this.invuln = CFG.ship.respawnInvuln;
         this.hud.ships(this.lives, CFG.ship.lives, 2.2, this.lives);
-        this.ghost = this.ghostLen = Game.GHOST;
+        this.state = { kind: 'shipLost', left: Game.GHOST, len: Game.GHOST };
         this.slowmo = 0;
       } else {
         this.hull = 0;
         this.charge = 0;
         this.tfx.hideCharge();
-        this.gameOver = CFG.ship.gameOverTime;
-        this.gameOverAt = performance.now();
-        this.overT = 0;
-        this.continueShown = false;
-        this.ghost = this.ghostLen = CFG.ship.gameOverTime;
-        this.ghostFinal = true;
+        const len = CFG.ship.gameOverTime;
+        this.state = { kind: 'gameOver', left: len, len, t: 0, at: performance.now(), prompted: false };
         this.slowmo = 0;
         this.headline('Game over', WHITE_TEXT, 2, Game.HOLD);
         this.radio.say('Game over.');
@@ -2898,9 +2896,7 @@ export class Game {
   /** Out of lives: everything back to how a new game starts. */
   private reset() {
     this.musicReset = true;
-    this.ghost = 0;
-    this.ghostFinal = false;
-    this.won = 0;
+    this.state = { kind: 'playing' };
     this.masterWave = false;
     if (this.paused) this.togglePause();
     this.stopFight();
@@ -2918,7 +2914,6 @@ export class Game {
     this.current = this.loadWorld();
     this.shownKey = '';
     this.placeAtStart();
-    this.gameOver = 0;
     document.getElementById('hud')!.classList.remove('paused');
     this.hull = CFG.ship.hull;
     this.lives = CFG.ship.lives;
@@ -3244,7 +3239,7 @@ export class Game {
     orient(this.shipMesh, this.up, this.fwd);
     this.shipMesh.rotateZ(this.roll);
     this.shipMesh.rotateX(this.mode === 'surface' ? this.vAlt * 0.03 : this.transit!.vy * 0.012);
-    this.shipMesh.visible = this.gameOver <= 0 && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
+    this.shipMesh.visible = !this.over && (this.invuln <= 0 || Math.floor(this.invuln * 16) % 2 === 0);
     this.updateShadow();
     // Condition: a healthy hull is nearly see-through (stealthy); damage fills it in with the planet's colour.
     // Eased, so a hit reads as the cloak failing rather than snapping.
@@ -3459,7 +3454,7 @@ export class Game {
       const at = sysAt.copy(c).addScaledVector(N, H + (top - c.y));
       // A slow drift while you hang there: the camera sways a little off centre (still looking at the
       // middle, so the worlds shift against each other) and the view turns very slowly.
-      const t = this.gameOver > 0 ? this.overT : this.pauseT;
+      const t = this.state.kind === 'gameOver' ? this.state.t : this.pauseT;
       at.x += Math.sin(t * 0.21) * ext * 0.07;
       at.z += Math.sin(t * 0.17 + 1.2) * ext * 0.07;
       // Up the screen: the way to the world you're warping to, or the way you're flying.
@@ -3549,10 +3544,11 @@ export class Game {
    */
   private outOfBody(look: THREE.Vector3) {
     let w = 0, t = 0, h = 10;
-    if (this.ghost > 0) {
-      const final = this.ghostFinal;
-      const G = this.ghostLen, R = Game.GHOST_RETURN;
-      t = G - this.ghost; // real seconds since death
+    const st = this.state;
+    if (st.kind !== 'playing') {
+      const final = st.kind !== 'shipLost'; // no return
+      const G = st.len, R = Game.GHOST_RETURN;
+      t = G - st.left; // real seconds since death
       const out = final ? G : G - R;
       if (t < out) {
         const k = Math.min(1, t / 0.9);

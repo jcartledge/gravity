@@ -43,4 +43,7 @@ export const scenarios = [
     jump(701, 9), { at: 1100, expect: { phase: 'core', world: 'Core' } }, jump(1101, 7), { at: 1110, expect: { phase: 'off', mode: 'transit', lattice: null } },
     { at: 1111, key: 'KeyR' }, jump(1200, 9), { at: 1600, skipStage: true }, jump(1650, 8), { at: 1700, expect: { phase: 'anchors', world: 'Crucible', lattice: null } },
     { at: 1701, key: 'KeyC', shift: true }, { at: 1800, expect: { phase: 'off', world: 'Crown' } }] },
+  // The boss coming apart after your last ship's gone doesn't turn a lost game into a won one.
+  { name: 'lost-stays-lost', seed: 22, frames: 7600, steps: [jump(5, 9), { at: 600, skipStage: true }, { at: 1000, skipStage: true }, { at: 1400, skipStage: true },
+    { at: 1420, lose: 60 }, { at: 1500, expect: { phase: 'dying', state: 'gameOver', lives: 0 } }, { at: 7550, expect: { beats: 0, state: 'gameOver', lives: 0 } }] },
 ];

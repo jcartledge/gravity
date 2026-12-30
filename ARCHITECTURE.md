@@ -30,20 +30,18 @@ All of this assumes a sphere. A world of another shape would need its own versio
 
 ## Game state
 
-`Game` in `game.ts` holds the ship and the rules, and connects the other systems. What's happening now is spread over several fields, so check a new feature against each of them:
+`Game` in `game.ts` holds the ship and the rules, and connects the other systems. What's happening now is in a few fields, which vary independently, so check a new feature against each of them:
 
 | Field | Meaning |
 | --- | --- |
-| `mode` | `surface` (flying on `current`) or `transit` (on a rail between worlds) |
-| `transit` | The trip in progress. `kind` is `warp`, `hole` or `slide` |
+| `transit` | The trip in progress, or null if you're flying on `current`. `kind` is `warp`, `hole` or `slide`. `mode` (`surface` or `transit`) and `bound` (the world you're on or headed for) are worked out from it |
 | `phase` | The fight inside Kettle: `off`, `anchors`, `flip` (turning over onto the core), `core`, `dying` |
-| `ghost` | Seconds left of the out-of-body view after losing a ship. `ghostFinal`: no return |
-| `gameOver`, `won` | Above 0 once the game is lost or the stage is cleared |
+| `state` | What's happening to you: `playing`, `shipLost` (out of body, then back), `gameOver` (until a key's pressed) or `won` (then a new game). One at a time, each with its own timers |
 | `invuln` | Above 0 while nothing can hurt you |
 | `demo` | The autopilot is flying |
 | `paused` | Paused. `pauseK` eases it in and out |
 
-Use the named checks rather than testing the fields again: `ended`, `flying`, `alive` and `canBeHurt`.
+Use the named checks rather than testing the fields again: `ended`, `over`, `flying`, `alive` and `canBeHurt`.
 
 Changes of place go through a few functions, whatever caused them:
 
