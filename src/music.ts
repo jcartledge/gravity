@@ -23,8 +23,9 @@ interface Song {
 /** Something that plays over whichever track is on, in its tempo (the waves' motif: see motif.ts). */
 export interface Layer {
   bpm: number;
-  out: GainNode;
   step(n: number, t: number, root: number): void;
+  /** The track's kick lands at `t`: get out of its way. */
+  kicked(t: number, vol: number): void;
   /** The track changed: its bars start again. */
   realign(): void;
   /** It has the tune just now. */
@@ -92,7 +93,16 @@ export class Music {
   /** Play `layer` over the tracks from now on. */
   over(layer: Layer) {
     this.layer = layer;
-    layer.out.connect(this.mix);
+  }
+
+  /** Plug a layer's output into the music. */
+  join(out: AudioNode) {
+    out.connect(this.mix);
+  }
+
+  /** Tracks report their kicks, for the layer to duck under. */
+  kicked(t: number, vol: number) {
+    this.layer?.kicked(t, vol);
   }
 
   /** Something else has the tune: tracks leave out their own. */
@@ -307,6 +317,7 @@ export abstract class Base implements Song {
   protected kick(t: number, vol = 1) {
     const K = this.kit.kick;
     const c = this.ctx;
+    this.m.kicked(t, vol);
     const o = c.createOscillator();
     o.type = K.wave ?? 'sine';
     o.frequency.setValueAtTime(K.f0, t);

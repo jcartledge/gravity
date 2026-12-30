@@ -68,7 +68,7 @@ Baked effects with a world position have Doppler: `game.doppler()` sets the shif
 
 Your guns and engine are silent on purpose. Effects are for things that happen, not for anything constant.
 
-The waves' leitmotif (`motif.ts`) is a `Layer`: it plays over whichever track is on, on that track's steps, through `music.over()`. Each frame `Game` tells it which wing is here and how much of it is left, and it drops notes to match. A track that changes chord says so in `root(n)`, and one with a tune of its own should hold back while `m.led`. A new wing needs a figure in `FIGURES` and a level in `LEVEL`.
+The waves' motifs (`motif.ts`) are a `Layer`: they play over whichever track is on, on that track's steps, through `music.over()`. Each wing has its own 90s lead sound and riff in `FIGURES`. Each frame `Game` tells it which wing is here, how much of it is left (it drops notes to match, and the echo comes up) and where it is (pan, and duller further off). It ducks under the track's kicks, which `Base.kick` reports; a track with a kick of its own should call `m.kicked(t, vol)`. A track that changes chord says so in `root(n)`, and one with a tune of its own should hold back while `m.led`. A new wing needs a figure, with a level measured against the tracks.
 
 Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. Effects do this for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
 

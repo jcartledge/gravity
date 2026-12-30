@@ -258,6 +258,14 @@ export class Waves {
   /** How much of the wave that's here is left, 1 (all of it) .. 0; 0 with none here. */
   get left() { return this.state === 'active' ? this.members.length / Math.max(1, this.size) : 0; }
 
+  /** The middle of the wave that's here. */
+  centre(out: THREE.Vector3) {
+    const list = this.members;
+    out.set(0, 0, 0);
+    for (const e of list) out.add(e.pos);
+    return out.divideScalar(Math.max(1, list.length));
+  }
+
   get rank() { return this.F.world ? this.ranks.get(this.F.world) ?? 0 : 0; }
   set rank(v: number) { if (this.F.world) this.ranks.set(this.F.world, THREE.MathUtils.clamp(v, 0, 1)); }
 

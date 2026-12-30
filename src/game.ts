@@ -1399,6 +1399,10 @@ export class Game {
     m.open = this.charge;
     const left = this.mode === 'surface' && !tr ? this.field.waves.left : 0;
     this.motif?.set(left > 0 ? this.field.waves.wing.name : null, left);
+    if (left > 0) {
+      const p = this.placeOf(this.field.waves.centre(tmp3), 1);
+      this.motif?.place((p.pan ?? 0) * 1.1, p.far ?? 0);
+    }
   }
 
   /** Inside a fort: firing structures close by. */
