@@ -312,7 +312,7 @@ export class Lattice {
     // Turn to face you, tipped down toward the ground. Through an attack it holds its facing, so its lanes
     // and gaps stay put in front of you and turning hard is how you slip across them.
     const toP = tangentToward(this.u, P.u, v1);
-    const dist = this.u.angleTo(P.u) * b.radius;
+    const dist = b.arc(this.u, P.u);
     if (this.face.lengthSq() < 0.5) this.face.copy(toP);
     else if (!A && dist > 2) this.face.lerp(toP, damp(1.5, dt)).normalize();
     tangentToward(this.u, this.face, this.face);
@@ -437,7 +437,7 @@ export class Lattice {
       if (!P.live) return;
       this.cool -= dt;
       // Wind up only once it's on station in front of you, where you can see it.
-      const dist = this.u.angleTo(P.u) * b.radius;
+      const dist = b.arc(this.u, P.u);
       const facing = tangentToward(P.u, this.u, v1).dot(P.f) > 0.6;
       if (this.cool <= 0 && dist < AHEAD + 15 && (facing || this.cool < -4)) this.startAttack(P, lostArms, lostNodes, coreLost);
       return;
@@ -478,7 +478,7 @@ export class Lattice {
           beam.scale.set(w, dd.length(), w);
           beam.visible = true;
           if (Math.random() < 0.6) this.particles.burst(b.worldPos(head, 0.4, v3), HOT, 3, 10, 0.4);
-          if (P.u.angleTo(head) * b.radius < 3) this.host.hurt();
+          if (b.arc(P.u, head) < 3) this.host.hurt();
         } else beam.visible = false;
       });
       if (A.t > A.warn + A.fire + 0.3) this.endAttack(Math.max(1, 3 - lostArms * 0.35));
@@ -496,7 +496,7 @@ export class Lattice {
           A.prev[j] = A.r[j];
           A.r[j] += A.speed * dt;
         }
-        const dist = this.u.angleTo(P.u) * b.radius;
+        const dist = b.arc(this.u, P.u);
         const me = this.local(this.face, P.u);
         const bearing = Math.atan2(me.x, me.z);
         const inGap = A.gaps.some((g) => Math.abs(Math.atan2(Math.sin(bearing - g), Math.cos(bearing - g))) < A.gw / 2);
@@ -506,7 +506,7 @@ export class Lattice {
         }
       }
       // Through the wind-up, a faint ring where you are shows where its gaps will be.
-      this.drawRings(A, A.t < A.warn ? this.u.angleTo(P.u) * b.radius : 0);
+      this.drawRings(A, A.t < A.warn ? b.arc(this.u, P.u) : 0);
       if (A.r[A.r.length - 1] > 120) this.endAttack(Math.max(1.2, 2.6 - lostNodes * 0.3));
     } else if (A.k === 'lance') {
       if (!A.locked) {
@@ -900,7 +900,7 @@ export class Lattice {
       if (!isFinite(need) || left > 0.75 + Math.abs(need) / 6) return null;
       return side.multiplyScalar(-Math.sign(need));
     }
-    const dist = this.u.angleTo(P.u) * b.radius;
+    const dist = b.arc(this.u, P.u);
     if (A.t >= A.warn && A.r.every((r) => r > dist + 1.5)) return null; // it's gone by
     const bearing = Math.atan2(me.x, me.z);
     const off = A.gaps.map((g) => Math.atan2(Math.sin(g - bearing), Math.cos(g - bearing))).reduce((p, q) => (Math.abs(q) < Math.abs(p) ? q : p));

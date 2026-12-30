@@ -67,9 +67,8 @@ export function createWorld() {
     const dir = e1.clone().applyAxisAngle(pole, (i / routes.length) * Math.PI * 2);
     return pole.clone().applyAxisAngle(new THREE.Vector3().crossVectors(pole, dir).normalize(), angle);
   });
-  const arc = (a: THREE.Vector3, b: THREE.Vector3) => a.angleTo(b) * crown.radius;
   for (const s of crown.structures) {
-    if (arc(s.u, pole) < 62) {
+    if (crown.arc(s.u, pole) < 62) {
       s.alive = false;
       crown.group.remove(s.mesh);
     }
