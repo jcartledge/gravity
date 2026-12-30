@@ -18,6 +18,10 @@ export interface Pos {
   src?: { x: number; y: number; z: number };
   /** Level scale for `src` (as passed to the game's placement). */
   k?: number;
+  /** How fast its source is moving, in world units a second, if it is. */
+  vel?: { x: number; y: number; z: number };
+  /** Doppler: playback rate, above 1 as you close on it, below as you leave it behind. Baked effects only. */
+  rate?: number;
 }
 
 /** One playing voice tied to a world point: its pan, level and air filter, re-aimed every frame. */
@@ -27,6 +31,9 @@ interface Placed {
   pan: StereoPannerNode;
   lvl: GainNode;
   air: BiquadFilterNode | null;
+  vel?: Pos['vel'];
+  /** Its source's playback rate, and what that is with no Doppler. */
+  rate?: { param: AudioParam; base: number };
   until: number;
 }
 
@@ -43,7 +50,7 @@ const SAME = 6;
 /** How long a voice keeps following its point: longer than any one-shot effect rings. */
 const PLACED_LIFE = 4;
 
-/** Sounds steered from the frame loop (the engine, the gate's pull, placed voices) move at most this often (s): every other frame at 60 fps. */
+/** Sounds steered from the frame loop (the gate's pull, placed voices) move at most this often (s): every other frame at 60 fps. */
 const STEER_GAP = 0.025;
 
 const airFreq = (far: number) => 600 + 16000 * (1 - far) ** 2.5;
@@ -53,8 +60,8 @@ const steering = new WeakMap<AudioParam, { from: number; to: number; t0: number;
 
 /**
  * Glide a long-lived param toward `to` (time constant `tc`), from code that runs every frame. Each call
- * is an automation event handed to the audio thread, and the engine, the gate's pull and every placed
- * voice add up to dozens a frame: real work on a phone's audio thread. So a change too small to hear is
+ * is an automation event handed to the audio thread, and the gate's pull and every placed voice
+ * add up to dozens a frame: real work on a phone's audio thread. So a change too small to hear is
  * skipped, and the list is cleared each time (older engines never trimmed it), picking up from where the
  * glide has got to, worked out here since a param's own value isn't reliable mid-automation everywhere.
  * Only for params nothing else automates.
@@ -448,7 +455,7 @@ export class Audio {
 
   /** Output chain for one voice: gain envelope → [crush] → pan → sfx (+ sends). */
   /** Where a world point sits for the listener now (set by the game); placed voices follow it. */
-  place: ((src: { x: number; y: number; z: number }, k: number) => Pos) | null = null;
+  place: ((src: { x: number; y: number; z: number }, k: number, vel?: Pos['vel']) => Pos) | null = null;
   private placed: Placed[] = [];
   private followed = 0;
 
@@ -462,11 +469,12 @@ export class Audio {
     let j = 0;
     for (const v of this.placed) {
       if (now > v.until) continue;
-      const p = this.place(v.src, v.k);
+      const p = this.place(v.src, v.k, v.vel);
       // Smoothed a touch, so a frame hitch doesn't click.
       steer(v.pan.pan, Math.max(-1, Math.min(1, p.pan ?? 0)), now, 0.04);
       steer(v.lvl.gain, p.gain ?? 1, now, 0.04);
       if (v.air) steer(v.air.frequency, airFreq(p.far ?? 0), now, 0.05);
+      if (v.rate) steer(v.rate.param, v.rate.base * (p.rate ?? 1), now, 0.03);
       this.placed[j++] = v;
     }
     this.placed.length = j;
@@ -492,7 +500,7 @@ export class Audio {
     const lvl = ctx.createGain();
     lvl.gain.value = p.gain ?? 1;
     pan.connect(lvl).connect(this.sfx);
-    if (p.src && this.place) this.placed.push({ src: p.src, k: p.k ?? 1, pan, lvl, air, until: ctx.currentTime + PLACED_LIFE });
+    if (p.src && this.place) this.placed.push({ src: p.src, k: p.k ?? 1, pan, lvl, air, vel: p.vel, until: ctx.currentTime + PLACED_LIFE });
     const r = ctx.createGain();
     r.gain.value = 0.3;
     lvl.connect(r).connect(this.room);
@@ -521,9 +529,10 @@ export class Audio {
   /**
    * An effect that plays often: its recipe is rendered ahead (see bake.ts) and played from a buffer, `takes` of
    * them so it varies. `key` names the sound, so anything the recipe depends on must be in it; what changes from
-   * hit to hit goes in `rate` (pitch and speed together) or `p`. Call after ok(). Recipes build only on `d.context`.
+   * hit to hit goes in `rate` (pitch and speed together) or `p`. Its pitch bends as you pass it (Doppler) unless `still`,
+   * for sounds whose pitch means something. Call after ok(). Recipes build only on `d.context`.
    */
-  private baked(key: string, p: Pos, o: { takes?: number; rate?: number; crush?: () => number; verb?: number; echo?: number }, recipe: Recipe) {
+  private baked(key: string, p: Pos, o: { takes?: number; rate?: number; crush?: () => number; verb?: number; echo?: number; still?: boolean }, recipe: Recipe) {
     const ctx = this.ctx!;
     const whole: Recipe = (d) => {
       if (!o.crush) return recipe(d);
@@ -536,7 +545,9 @@ export class Audio {
     if (!buf) return whole(out);
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.playbackRate.value = o.rate ?? 1;
+    const base = o.rate ?? 1;
+    src.playbackRate.value = base * (o.still ? 1 : p.rate ?? 1);
+    if (p.src && !o.still && this.placed.length) this.placed[this.placed.length - 1].rate = { param: src.playbackRate, base };
     src.connect(out);
     src.start();
     this.track(src);
@@ -630,91 +641,7 @@ export class Audio {
 
   // ---------------------------------------------------------------- effects
 
-  /** Your guns. The newest weapon type colours the sound. */
-  shot(mod: string | null, p: Pos = {}) {
-    // A small pitched pew: a falling square through a lowpass, short and quiet. The weapon sets the register.
-    if (!this.ok('shot', 0.075)) return;
-    const pew = (d: AudioNode, f0: number, f1: number, vol: number, wave: Wave = 'square', dur = 0.055) => {
-      const f = this.ctx!.createBiquadFilter();
-      f.type = 'lowpass';
-      f.frequency.value = 2400;
-      f.connect(d);
-      this.tone(f, { wave, f0, f1, sweep: dur * 0.8, dur, vol });
-    };
-    if (mod === 'spread') {
-      // A wide pair, one each side, a hair apart in pitch.
-      for (const side of [-0.5, 0.5]) pew(this.out({ pan: side, gain: p.gain }), side < 0 ? 620 : 660, 230, 0.022);
-      return;
-    }
-    const d = this.out(p);
-    if (mod === 'pierce') pew(d, 1050, 520, 0.022, 'triangle', 0.05); // thin and high
-    else if (mod === 'blast') pew(d, 330, 90, 0.045, 'square', 0.08); // low and fat
-    else pew(d, 700, 240, 0.028);
-  }
-
-  // ---------------------------------------------------------------- engine
-
-  private engAt = 0;
-  private eng: { gain: GainNode; oscs: OscillatorNode[]; filter: BiquadFilterNode; hiss: GainNode; hissF: BiquadFilterNode } | null = null;
-
-  private buildEngine() {
-    const ctx = this.ctx!;
-    const gain = ctx.createGain();
-    gain.gain.value = 0;
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = 300;
-    filter.Q.value = 0.7;
-    // A hum: two slightly detuned tones that beat against each other, and a soft triangle an octave up.
-    const oscs = [0, 1, 2].map((i) => {
-      const o = ctx.createOscillator();
-      o.type = i === 2 ? 'triangle' : 'sawtooth';
-      o.frequency.value = 110;
-      o.detune.value = [-9, 9, 0][i];
-      const g = ctx.createGain();
-      g.gain.value = [0.6, 0.6, 0.35][i];
-      o.connect(g).connect(filter);
-      o.start();
-      return o;
-    });
-    // Air rushing past: a band of noise that brightens with speed.
-    const src = ctx.createBufferSource();
-    src.buffer = this.noiseBuf;
-    src.loop = true;
-    const hissF = ctx.createBiquadFilter();
-    hissF.type = 'bandpass';
-    hissF.frequency.value = 800;
-    hissF.Q.value = 0.7;
-    const hiss = ctx.createGain();
-    hiss.gain.value = 0.25;
-    src.connect(hissF).connect(hiss).connect(gain);
-    src.start();
-    filter.connect(gain);
-    gain.connect(this.sfx);
-    this.eng = { gain, oscs, filter, hiss, hissF };
-  }
-
-  /**
-   * The ship's engine, set every frame: `level` 0 (silent) .. 1, `speed` 0..1+ (pitch and brightness),
-   * `push` -1..1 (climbing opens the filter, diving closes it).
-   */
-  engine(level: number, speed: number, push: number) {
-    if (!this.running) return;
-    speed = Math.min(speed, 1.1); // a fast rail shouldn't wind it up into a whine
-    if (!this.eng) this.buildEngine();
-    const e = this.eng!;
-    const t = this.ctx!.currentTime;
-    if (t - this.engAt < STEER_GAP) return;
-    this.engAt = t;
-    steer(e.gain.gain, level * 0.04, t, 0.12);
-    const f = 110 + speed * 45;
-    steer(e.oscs[0].frequency, f, t, 0.2);
-    steer(e.oscs[1].frequency, f, t, 0.2);
-    steer(e.oscs[2].frequency, f * 2, t, 0.2);
-    steer(e.filter.frequency, 500 + speed * 600 + Math.max(0, push) * 700, t, 0.1);
-    steer(e.hissF.frequency, 500 + speed * 1500, t, 0.2);
-    steer(e.hiss.gain, 0.1 + speed * 0.25, t, 0.2);
-  }
+  // Your guns and engine have no sound, on purpose: they never stop, and effects are for things that happen.
 
   /** Homing missile away: a rising chirp. */
   missile(p: Pos = {}) {
@@ -742,7 +669,7 @@ export class Audio {
     // Baked at eight steps of the climb; the rate covers what's between them.
     const step = Math.round(loss * 8);
     const rate = Math.pow(2, (loss - step / 8) * 1.3) * (0.96 + Math.random() * 0.08);
-    this.baked(`bosshit ${step} ${core}`, p, { crush: () => 7, verb: 0.12, rate, takes: 2 }, (d) => {
+    this.baked(`bosshit ${step} ${core}`, p, { crush: () => 7, verb: 0.12, rate, takes: 2, still: true }, (d) => {
       const f = 190 * Math.pow(2, (step / 8) * 1.3);
       this.noise(d, { type: 'bandpass', f0: 2600, f1: 900, q: 1, dur: 0.06, vol: 0.3 });
       this.tone(d, { wave: 'square', f0: f * 1.6, f1: f, sweep: 0.03, dur: 0.08, vol: 0.13 });
@@ -844,12 +771,14 @@ export class Audio {
   /** A key (or anything that big) going up: long boom, then a chord stab that hangs in the reverb. */
   bigBoom(p: Pos = {}, chord: number[] = [220, 261.6, 329.6]) {
     if (!this.ok('bigboom', 0.2, 2)) return;
-    const pv = 0.88 + Math.random() * 0.24;
-    const lv = 0.85 + Math.random() * 0.35;
-    const d = this.out(p, { crush: 9 + Math.round(Math.random() * 2), verb: 0.5 });
-    this.noise(d, { type: 'lowpass', f0: 3500 * pv, f1: 90, dur: 1.6 * lv, vol: 0.55 });
-    this.tone(d, { wave: 'sine', f0: 90 * pv, f1: 25, dur: 1.4 * lv, vol: 0.8 });
-    this.tone(d, { wave: 'square', f0: 180 * pv, f1: 30, dur: 0.6 * lv, vol: 0.12 });
+    // The boom bends as you fly past; the chord holds its pitch.
+    this.baked('bigboom', p, { crush: () => 9 + Math.round(Math.random() * 2), verb: 0.5 }, (d) => {
+      const pv = 0.88 + Math.random() * 0.24;
+      const lv = 0.85 + Math.random() * 0.35;
+      this.noise(d, { type: 'lowpass', f0: 3500 * pv, f1: 90, dur: 1.6 * lv, vol: 0.55 });
+      this.tone(d, { wave: 'sine', f0: 90 * pv, f1: 25, dur: 1.4 * lv, vol: 0.8 });
+      this.tone(d, { wave: 'square', f0: 180 * pv, f1: 30, dur: 0.6 * lv, vol: 0.12 });
+    });
     const s = this.out({ pan: p.pan, gain: p.gain }, { verb: 0.7, echo: 0.3 });
     const t = this.ctx!.currentTime + 0.12;
     for (const f of chord) {
@@ -873,7 +802,7 @@ export class Audio {
     // Shots: a soft bell, picked from a pentatonic set so a stream of hits plays a little shimmer.
     const notes = [880, 987.8, 1174.7, 1318.5, 1568];
     const f = notes[Math.floor(Math.random() * notes.length)];
-    this.baked(`shield ${f}`, p, { verb: 0.35, takes: 1 }, (d) => {
+    this.baked(`shield ${f}`, p, { verb: 0.35, takes: 1, still: true }, (d) => {
       this.fm(d, { f, ratio: 3.5, index: 1.1, dur: 0.35, vol: 0.022 });
       this.noise(d, { type: 'bandpass', f0: f * 3, q: 6, dur: 0.06, vol: 0.02 });
     });
@@ -1203,12 +1132,5 @@ export class Audio {
     const d = this.out({}, { verb: 0.5 });
     this.noise(d, { type: 'bandpass', f0: 200, f1: 6000, q: 4, dur, vol: 0.3, attack: dur * 0.9 });
     this.tone(d, { wave: 'sawtooth', f0: 55, f1: 440, dur, sweep: dur, vol: 0.12, attack: dur * 0.9, detune: 10 });
-  }
-
-  /** HUD blip for messages. */
-  blip() {
-    if (!this.ok('blip', 0.12)) return;
-    const d = this.out({});
-    this.tone(d, { wave: 'square', f0: 1760, dur: 0.03, vol: 0.025 });
   }
 }

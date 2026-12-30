@@ -56,6 +56,10 @@ An effect method starts with `ok(name, gap, prio)`, which rate-limits it and dro
 - `out()` and the building blocks (`tone`, `noise`, `fm`), synthesised live. For rare or one-off sounds, and any over 5 seconds.
 - `baked(key, ...)` with the same building blocks in a recipe. For anything that plays often. It is rendered once into a few buffers (`bake.ts`) and replayed, about a third of the cost for a kill. Everything the recipe depends on must be in `key`, from a small set of values, since each one takes memory. Pitch changes go in `rate`. In a recipe use `d.context`, not `this.ctx`.
 
+Baked effects with a world position have Doppler: `game.doppler()` sets the shift from how fast you're closing on the source, tuned in `CFG.doppler`. Pass a moving source's velocity to `at()`, or it will shift as if standing still. Use `still` for a sound whose pitch means something, like the boss hits.
+
+Your guns and engine are silent on purpose. Effects are for things that happen, not for anything constant.
+
 Unplug every one-shot sound when it ends. Finished Web Audio nodes left connected keep costing the audio thread until the garbage collector finds them, and on a phone the sound breaks up after a few minutes. Effects do this for you; push any other node you connect to a shared one onto `this.effect.nodes`. In `music.ts`, call `free()` for each note, and send to the song's own `verb` and `echo`, not the shared ones.
 
 `tools/sfx` plays every effect and collects a verdict on each (`npm run dev`, then `/tools/sfx/`). `#perf` shows how many effect sources are playing.

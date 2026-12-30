@@ -35,12 +35,12 @@ export interface EnemyEvents {
   hurt(): void;
   /** `carry`: the pickup it was showing (and so drops), if any. */
   killed(kind: KindName, at: THREE.Vector3, carry: PickupKind | null): void;
-  /** Something fired at you (for sound): where from, and whether it's a bursting orb. */
-  fired?(at: THREE.Vector3, orb: boolean): void;
+  /** Something fired at you (for sound): where from, whether it's a bursting orb, and the shooter's velocity if it moves. */
+  fired?(at: THREE.Vector3, orb: boolean, vel?: THREE.Vector3): void;
   /** An orb burst into its ring. */
   burst?(at: THREE.Vector3): void;
   /** A shot of yours landed without killing. */
-  struck?(at: THREE.Vector3): void;
+  struck?(at: THREE.Vector3, vel: THREE.Vector3): void;
   /** A wave is about to arrive (warn), has arrived (start) or has been wiped out (clear). */
   wave?(event: 'warn' | 'start' | 'clear', n: number, at: THREE.Vector3, color: number, fast: boolean): void;
 }
@@ -75,6 +75,8 @@ export interface Enemy {
   badge: THREE.Group | null;
   /** Free velocity (a tangent), for enemies that fly by steering forces rather than heading. */
   vel: THREE.Vector3;
+  /** Its velocity through the world, however it flies (measured, for sound). */
+  moving: THREE.Vector3;
   /** Formation slot in a wave. */
   slot: number;
 }
@@ -629,7 +631,9 @@ export class EnemyField {
       e.kind.update(e, this, dt);
       if (!e.kind.ownAlt) e.alt += (p.alt - e.alt) * damp(0.4, dt);
       e.alt = THREE.MathUtils.clamp(e.alt, body.altMin, body.altMax);
+      e.moving.copy(e.pos);
       body.worldPos(e.u, e.alt, e.pos);
+      if (dt > 0) e.moving.subVectors(e.pos, e.moving).divideScalar(dt);
 
       e.mesh.position.copy(e.pos);
       if (e.kind.tumble) {
@@ -745,7 +749,7 @@ export class EnemyField {
     if (e.hp <= 0) this.kill(i, true);
     else {
       this.particles.burst(at, e.base, 4, 6, 0.3);
-      this.events.struck?.(at);
+      this.events.struck?.(at, e.moving);
     }
   }
 
@@ -823,7 +827,7 @@ export class EnemyField {
     // Waves are the set-piece: they don't queue for a firing slot.
     if (o.speed > 0 && !o.free && !this.mayFire(e.id)) return;
     this.bullets.spawn(e.id, e.u, dir, e.alt, this.player.alt, this.harden(e.id, o));
-    this.events.fired?.(e.pos, !!o.burst);
+    this.events.fired?.(e.pos, !!o.burst, e.moving);
   }
 
   /** Fire on behalf of something that isn't an enemy (ground turrets). Owner ids < 0 by convention. */
@@ -984,7 +988,7 @@ export class EnemyField {
       age, hp: kind.hp, flash: 0, tele: false, phase: '', t: 0, cd: 0, n: 0, spin: Math.random() * TAU,
       mesh, edges: (mesh.children[1] as THREE.LineSegments).material as THREE.LineBasicMaterial,
       base: new THREE.Color(col),
-      carry, repair, shown, badge, vel: new THREE.Vector3(), slot: 0,
+      carry, repair, shown, badge, vel: new THREE.Vector3(), moving: new THREE.Vector3(), slot: 0,
     };
     kind.init(e);
     this.enemies.push(e);
