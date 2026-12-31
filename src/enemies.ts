@@ -26,6 +26,10 @@ export interface PlayerView {
   hurt: boolean;
   /** How much you still want a weapon (1 none of it .. 0 full): carriers of a full one carry nothing. */
   need(m: Mod): number;
+  /** Whether a weapon reaches this world from its home (see weaponsOn). */
+  reaches(m: Mod): boolean;
+  /** A weapon you want, of those that reach this world. */
+  pick(): Mod | null;
   /** No new weapons on offer for now (just after catching a spilt one). */
   dry: boolean;
 }
@@ -969,9 +973,11 @@ export class EnemyField {
     mesh.scale.setScalar(0.01);
     this.scene.add(mesh);
     // Carriers roll for their drop now, so the ones that will pay out can show it.
-    const m = CARRIES[kind.name];
+    let m = CARRIES[kind.name] ?? null;
     // A field with prizes (a hollow) keeps that many carriers about: any kind that can carry, while short.
     const short = this.prizes > this.enemies.filter((x) => x.carry).length;
+    // Its weapon doesn't reach this world: it carries nothing, or for a prize, one that does.
+    if (m && !this.player.reaches(m)) m = short ? this.player.pick() : null;
     const need = m ? this.player.need(m) : 0;
     // Deeper worlds' carriers carry less often (a hollow's prize stock aside).
     const depth = CFG.power.dropByTier[Math.min(body.tier, CFG.power.dropByTier.length - 1)];

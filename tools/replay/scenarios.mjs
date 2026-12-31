@@ -46,4 +46,9 @@ export const scenarios = [
   // The boss coming apart after your last ship's gone doesn't turn a lost game into a won one.
   { name: 'lost-stays-lost', seed: 22, frames: 7600, steps: [jump(5, 9), { at: 600, skipStage: true }, { at: 1000, skipStage: true }, { at: 1400, skipStage: true },
     { at: 1420, lose: 60 }, { at: 1500, expect: { phase: 'dying', state: 'gameOver', lives: 0 } }, { at: 7550, expect: { beats: 0, state: 'gameOver', lives: 0 } }] },
+  // Weapons spread from their home worlds along open routes, the way they're open: into a world, not back out of it.
+  { name: 'weapons-spread', seed: 23, frames: 4200, steps: [{ at: 10, expect: { reaches: 'spread' } }, { at: 11, open: 'Kettle>Mire' }, { at: 20, expect: { reaches: 'spread' } },
+    { at: 21, startTransit: 'Mire' }, { at: 1500, expect: { world: 'Mire', reaches: 'spread,blast' } }, { at: 1501, open: 'Mire>Halo' }, { at: 1502, startTransit: 'Halo' },
+    { at: 3000, expect: { world: 'Halo', reaches: 'spread,blast,pierce' } }, { at: 3001, open: 'Mire>Vane' }, { at: 3010, expect: { reaches: 'spread,blast,pierce' } },
+    { at: 3011, open: 'Vane>Mire' }, { at: 3020, expect: { reaches: 'spread,seek,blast,pierce' } }] },
 ];

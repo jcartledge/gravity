@@ -84,6 +84,7 @@ Unplug every one-shot sound when it ends. Finished Web Audio nodes left connecte
 | Things on the ground | `structures.ts`, `bombs.ts` |
 | Enemies and boss | `enemies.ts`, `waves.ts`, `lattice.ts` (the boss), `strikes.ts` |
 | Pickups and weapon levels | `powerups.ts` |
+| What spreads along open routes (waves, weapons) | `reach.ts` |
 | Travel between worlds | `rail.ts`, `warptunnel.ts`, `slide.ts`, `tubehazards.ts`, `transferfx.ts` |
 | Route markers in the sky | `routes.ts`, `satellites.ts` |
 | Looks | `meshes.ts` (`wire()` makes the line style), `fx.ts`, `blasts.ts`, `jolt.ts` |
@@ -95,7 +96,7 @@ Unplug every one-shot sound when it ends. Finished Web Audio nodes left connecte
 
 Only `main.ts` and `perf.ts` import `game.ts`. Other systems report back through callbacks that `Game` passes in (`EnemyEvents`, `StructEvents`, `LatticeHost`). Keep it that way.
 
-Some code looks worlds up by name, such as the music choice in `game.ts` and each wing's `home` in `waves.ts`. Search for the name before renaming a world.
+Some code looks worlds up by name, such as the music choice in `game.ts` and each wing's `home` in `waves.ts` and each weapon's in `powerups.ts`. Search for the name before renaming a world.
 
 ## Glossary: the game
 
@@ -118,6 +119,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | final gate, slide | Opened by the master key; the long tube from Crown into Kettle |
 | depot, cache | Shoot or bomb for bombs, or for a weapon |
 | mod, loadout, pod | A weapon type, the levels you hold, and the small craft beside you that fire them. On the slide, a pod is a pickup to fly through |
+| native, home | The world a wing or a weapon comes from. Both spread from there along open routes, rarer with each hop. Weapons: Kettle spread, Mire blast, Vane seek, Halo pierce; Crown has none of its own |
 | carrier | An enemy that will drop the pickup shown over it |
 | spill, rescue | A level of a weapon thrown out ahead when a hit (or a lost ship) takes it, and catching it again |
 | dry | The few seconds after a rescue with no new weapons on offer |

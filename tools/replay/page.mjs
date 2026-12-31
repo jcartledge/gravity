@@ -63,6 +63,7 @@ export function run({ frames, steps }) {
       transit: tr && [tr.kind, tr.target.name, tr.dist, tr.speed, tr.ox, tr.oy, tr.wall, tr.rocks.length, tr.rings.length],
       u: v(g.u), f: v(g.f), alt: g.alt, vAlt: g.vAlt, speed: g.speed, pos: v(g.pos), up: v(g.up), roll: g.roll,
       hull: g.hull, lives: g.lives, score: g.score, bombs: g.bombs, mods: g.loadout.stack.join(),
+      reaches: g.playerView.reaches ? ['spread', 'seek', 'blast', 'pierce'].filter((m) => g.playerView.reaches(m)).join() : '',
       state: g.state.kind, stateLeft: g.state.left ?? 0, invuln: g.invuln, slowmo: g.slowmo,
       charge: g.charge, stranded: g.stranded, beats: g.beats.length, masterWave: g.masterWave, strikeCd: g.strikeCd,
       hudHidden: document.getElementById('hud').classList.contains('paused'),
@@ -95,6 +96,13 @@ export function run({ frames, steps }) {
     // Lose what's left of the hull, `lose` hits' worth.
     lose: (s) => { for (let i = 0; i < s.lose; i++) g.hurt(); },
     arm: () => { for (const b of g.bodies) for (const l of b.links) if (l.key?.alive) for (const x of [...(l.key.guards ?? []), l.key]) if (x.alive) g.structs.kill(b, x); },
+    // Open one route, by breaking its key: 'Kettle>Mire'.
+    open: (s) => {
+      const [from, to] = s.open.split('>');
+      const b = g.bodies.find((x) => x.name === from);
+      const { key } = b.links.find((l) => l.to.name === to);
+      for (const x of [...(key.guards ?? []), key]) if (x.alive) g.structs.kill(b, x);
+    },
     startTransit: (s) => g.startTransit(g.bodies.find((b) => b.name === s.startTransit)),
     skipStage: () => g.lattice?.skipStage(),
   };

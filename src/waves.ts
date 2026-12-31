@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { Body } from './body';
 import type { Enemy, EnemyField, KindName } from './enemies';
+import { reaching } from './reach';
 import { damp, moveAlong, tangentToward } from './sphere';
 
 // Waves: the shoot-'em-up moment inside the open world. Every so often a squadron flies in from
@@ -116,39 +117,11 @@ export const WINGS: Record<WingName, Wing> = {
   },
 };
 
-/** Each hop from its home multiplies a wing's weight in the deck by this. */
-const FALLOFF = 0.5;
-
 export interface DeckEntry { wing: Wing; hops: number; weight: number }
 
-/** The wings that can turn up on `body`: each one whose home reaches it through open routes, by hops. */
+/** The wings that can turn up on `body`: each one whose home reaches it through open routes, by hops (see reach.ts). */
 export function deckFor(body: Body, bodies: Body[]): DeckEntry[] {
-  const out: DeckEntry[] = [];
-  for (const wing of Object.values(WINGS)) {
-    const home = bodies.find((b) => b.name === wing.home);
-    if (!home) continue;
-    const hops = hopsAlongOpen(home, body);
-    if (hops < 0) continue;
-    out.push({ wing, hops, weight: FALLOFF ** hops });
-  }
-  return out;
-}
-
-/** Fewest open routes from `a` to `b` (0 for itself), or -1 if they don't connect yet. */
-function hopsAlongOpen(a: Body, b: Body) {
-  const seen = new Map<Body, number>([[a, 0]]);
-  const queue = [a];
-  while (queue.length) {
-    const c = queue.shift()!;
-    const d = seen.get(c)!;
-    if (c === b) return d;
-    for (const l of c.links) {
-      if (!l.open || seen.has(l.to)) continue;
-      seen.set(l.to, d + 1);
-      queue.push(l.to);
-    }
-  }
-  return -1;
+  return reaching(Object.values(WINGS), body, bodies).map(({ thing, hops, weight }) => ({ wing: thing, hops, weight }));
 }
 
 function drawWing(deck: DeckEntry[]): Wing | null {

@@ -25,7 +25,7 @@ import { toggleFullscreen } from './fullscreen';
 import type { Marker, ProgressRow } from './hud';
 import { EnemyField } from './enemies';
 import { bulletMesh, disposeWire, missileMesh, ringMesh, rockMesh, shipMesh, wire } from './meshes';
-import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken } from './powerups';
+import { Loadout, type Mod, PICKUP_INFO, type PickupKind, type PickupMesh, Pickups, pickupMesh, pickupToken, posePickup, poseToken, weaponsOn } from './powerups';
 import { Radar } from './radar';
 import { WarpTunnel } from './warptunnel';
 import { Announcer } from './vectortext';
@@ -516,7 +516,8 @@ export class Game {
     return {
       get u() { return g.u; }, get f() { return g.f; }, get speed() { return g.speed; },
       get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; },
-      need: (m: Mod) => g.loadout.need(m), get dry() { return g.loadout.dry > 0; },
+      need: (m: Mod) => g.loadout.need(m), reaches: (m: Mod) => m in weaponsOn(g.current, g.bodies), pick: () => g.pickWeapon(),
+      get dry() { return g.loadout.dry > 0; },
     };
   })();
 
@@ -2323,7 +2324,7 @@ export class Game {
       this.scene.add(mesh);
       tr.pods!.push({ pos, kind, mesh, pm, age: Math.random() * 5, taken: false, at: { d, th, h } });
     };
-    const mod = () => this.loadout.pick();
+    const mod = () => this.loadout.pick(weaponsOn(crown, this.bodies));
     // One run along the coil, thickening steadily the further you go: score gates, a scatter of rocks,
     // turrets on the wall and turning barrier rings, with powerups spaced along it.
     const haz = new TubeHazards(this.scene, this.particles, sl, (at) => this.audio.enemyShot(false, this.at(at)));
@@ -2971,6 +2972,11 @@ export class Game {
 
   // ---------------------------------------------------------------- powerups
 
+  /** A new weapon to offer on this world: one that reaches it through open routes, and that you've room for. */
+  private pickWeapon() {
+    return this.loadout.pick(weaponsOn(this.current, this.bodies));
+  }
+
   /**
    * A kill's drop: the weapon an enemy carried (rolled at its spawn), or a repair in its place if you're
    * hurt; turrets and flak sometimes a repair.
@@ -3001,7 +3007,7 @@ export class Game {
     }
     if (!fast) return;
     const hurt = this.hull < CFG.ship.hull;
-    const mod = this.loadout.pick();
+    const mod = this.pickWeapon();
     let kind: PickupKind | null = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : dry ? null : mod;
     if (kind !== 'hull' && this.bombs < B.max && (this.bombsShort() > 0 ? !kind || Math.random() < B.waveChance : !mod && this.bodies.some((o) => this.needsBombs(o)))) kind = 'bomb';
     if (!kind) return;
@@ -3025,8 +3031,8 @@ export class Game {
     const P = CFG.power;
     const hurt = this.hull < CFG.ship.hull;
     if (kind === 'cache') {
-      // Caches hold any weapon; a patch-up now and then if you're hurt.
-      const mod = this.loadout.pick();
+      // Caches hold any weapon that reaches here; a patch-up now and then if you're hurt.
+      const mod = this.pickWeapon();
       const kind = hurt && (Math.random() < 0.25 || !mod) ? 'hull' : mod;
       if (kind) this.pickups.spawn(b, at, kind);
       return;

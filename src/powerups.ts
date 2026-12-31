@@ -3,6 +3,7 @@ import type { Body } from './body';
 import { CFG } from './config';
 import type { Particles } from './fx';
 import { disposeWire, sharedGeo, wire } from './meshes';
+import { reaching } from './reach';
 import { damp, moveAlong, tangentToward } from './sphere';
 
 // R-Type-ish additive powerups. Each pickup pushes one level of a mod onto a stack (capped);
@@ -14,9 +15,30 @@ export type PickupKind = Mod | 'hull' | 'bomb';
 export const MODS: Mod[] = ['spread', 'seek', 'blast', 'pierce'];
 
 /**
+ * The world each weapon is native to, laddering up through the system. New ones turn up only where their home
+ * reaches through open routes, as waves do (reach.ts); a level you've lost can be won back anywhere. Crown,
+ * the last world, has none of its own: whatever its open routes bring.
+ */
+const NATIVE: { mod: Mod; home: string }[] = [
+  { mod: 'spread', home: 'Kettle' },
+  { mod: 'blast', home: 'Mire' },
+  { mod: 'seek', home: 'Vane' },
+  { mod: 'pierce', home: 'Halo' },
+];
+
+/** How likely each weapon is here: 1 at home, less with each hop. Those that can't reach here aren't in it. */
+export type Offer = Partial<Record<Mod, number>>;
+
+/** The weapons to be had on `body`. */
+export function weaponsOn(body: Body, bodies: Body[]): Offer {
+  return Object.fromEntries(reaching(NATIVE, body, bodies).map((r) => [r.thing.mod, r.weight]));
+}
+
+/**
  * Carriers: each weapon drops from one family of enemy, so what you hunt is what you get. Whether one
  * drops is rolled at spawn (chances in CFG.power.drop), and those that will carry the pickup
- * overhead. Lancers and leeches carry nothing.
+ * overhead. One whose weapon doesn't reach this world yet carries nothing (but see a hollow's prizes, in
+ * enemies.ts). Lancers and leeches never do.
  */
 export const CARRIES: Partial<Record<string, Mod>> = {
   drone: 'spread',
@@ -160,13 +182,17 @@ export class Loadout {
     return Math.max(0, 1 - this.level(m) / CFG.power.branchMax);
   }
 
-  /** A weapon to drop, weighted toward the ones you have least of; null once every one is full. */
-  pick(): Mod | null {
-    const total = MODS.reduce((s, m) => s + this.need(m), 0);
+  /**
+   * A weapon to drop, of those on offer here (or of all of them), weighted toward the nearest to home and the
+   * ones you have least of; null once every one is full.
+   */
+  pick(offer?: Offer): Mod | null {
+    const w = (m: Mod) => this.need(m) * (offer ? offer[m] ?? 0 : 1);
+    const total = MODS.reduce((s, m) => s + w(m), 0);
     if (total <= 0) return null;
     let r = Math.random() * total;
-    for (const m of MODS) if ((r -= this.need(m)) <= 0 && this.need(m) > 0) return m;
-    return MODS.find((m) => this.need(m) > 0) ?? null;
+    for (const m of MODS) if ((r -= w(m)) <= 0 && w(m) > 0) return m;
+    return MODS.find((m) => w(m) > 0) ?? null;
   }
 
   /** Add a level: none past a full weapon, or once the build is at the cap (it only changes when you're hit). */

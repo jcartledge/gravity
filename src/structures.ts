@@ -17,7 +17,7 @@ import { orient, tangentToward } from './sphere';
 //  flak    squat emplacement round key forts. Lobs orbs that burst into rings near you.
 //  hatch   sealed lid over a hole through the shell, tucked beside a pylon cluster. Shots bounce
 //          off; bomb it open, then fly low over the hole to drop through into the hollow inside.
-//  cache   crystal in a hollow. Shoot it open for a weapon of any kind.
+//  cache   crystal in a hollow. Shoot it open for any weapon that reaches the world.
 //  beacon  one of the ring round Crown's master key, one per route in the system. Can't be hurt;
 //          it lights in its route's colour when that route opens.
 //  master  Crown's master key, on the pole. Sealed under a dome until every beacon is lit; then a
