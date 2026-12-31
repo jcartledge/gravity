@@ -90,6 +90,7 @@ export const CFG = {
     // Levels per weapon. Drops of a weapon thin out as you level it (chance × (1 - level / branchMax)),
     // and stop once it's full.
     branchMax: 3,
+    undiscovered: 0.25, // a hollow has every weapon, but one whose home world you haven't been to is this likely, next to 1
     life: 8,
     // A weapon knocked off by a hit throws one level out ahead, off to one side, to be chased down. So does a
     // ship lost: the last `shipSpill` weapon types it had. A rescued level lost again before you add to it is gone.

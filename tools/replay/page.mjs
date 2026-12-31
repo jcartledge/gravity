@@ -63,7 +63,7 @@ export function run({ frames, steps }) {
       transit: tr && [tr.kind, tr.target.name, tr.dist, tr.speed, tr.ox, tr.oy, tr.wall, tr.rocks.length, tr.rings.length],
       u: v(g.u), f: v(g.f), alt: g.alt, vAlt: g.vAlt, speed: g.speed, pos: v(g.pos), up: v(g.up), roll: g.roll,
       hull: g.hull, lives: g.lives, score: g.score, bombs: g.bombs, mods: g.loadout.stack.join(),
-      reaches: g.playerView.reaches ? ['spread', 'seek', 'blast', 'pierce'].filter((m) => g.playerView.reaches(m)).join() : '',
+      offer: g.weaponsHere?.() ?? null,
       state: g.state.kind, stateLeft: g.state.left ?? 0, invuln: g.invuln, slowmo: g.slowmo,
       charge: g.charge, stranded: g.stranded, beats: g.beats.length, masterWave: g.masterWave, strikeCd: g.strikeCd,
       hudHidden: document.getElementById('hud').classList.contains('paused'),

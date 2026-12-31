@@ -516,7 +516,7 @@ export class Game {
     return {
       get u() { return g.u; }, get f() { return g.f; }, get speed() { return g.speed; },
       get alt() { return g.alt; }, get pos() { return g.pos; }, get hurt() { return g.hull < CFG.ship.hull; },
-      need: (m: Mod) => g.loadout.need(m), reaches: (m: Mod) => m in weaponsOn(g.current, g.bodies), pick: () => g.pickWeapon(),
+      need: (m: Mod) => g.loadout.need(m), carries: (m: Mod) => g.current.features.prizes ? g.weaponsHere()[m] ?? 0 : m in g.weaponsHere() ? 1 : 0, pick: () => g.pickWeapon(),
       get dry() { return g.loadout.dry > 0; },
     };
   })();
@@ -2972,9 +2972,12 @@ export class Game {
 
   // ---------------------------------------------------------------- powerups
 
-  /** A new weapon to offer on this world: one that reaches it through open routes, and that you've room for. */
+  /** The weapons to be had on this world, and how likely each is. */
+  private weaponsHere() { return weaponsOn(this.current, this.bodies); }
+
+  /** A new weapon to offer on this world: one that's to be had here, and that you've room for. */
   private pickWeapon() {
-    return this.loadout.pick(weaponsOn(this.current, this.bodies));
+    return this.loadout.pick(this.weaponsHere());
   }
 
   /**

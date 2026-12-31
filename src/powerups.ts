@@ -29,15 +29,21 @@ const NATIVE: { mod: Mod; home: string }[] = [
 /** How likely each weapon is here: 1 at home, less with each hop. Those that can't reach here aren't in it. */
 export type Offer = Partial<Record<Mod, number>>;
 
-/** The weapons to be had on `body`. */
+/**
+ * The weapons to be had on `body`. A hollow with a stock of prizes has every one, wherever the routes go: likeliest
+ * those you've discovered (been to their home world), with the odd early find.
+ */
 export function weaponsOn(body: Body, bodies: Body[]): Offer {
+  if (body.features.prizes) {
+    return Object.fromEntries(NATIVE.map(({ mod, home }) => [mod, bodies.find((b) => b.name === home)?.visited ? 1 : CFG.power.undiscovered]));
+  }
   return Object.fromEntries(reaching(NATIVE, body, bodies).map((r) => [r.thing.mod, r.weight]));
 }
 
 /**
  * Carriers: each weapon drops from one family of enemy, so what you hunt is what you get. Whether one
  * drops is rolled at spawn (chances in CFG.power.drop), and those that will carry the pickup
- * overhead. One whose weapon doesn't reach this world yet carries nothing (but see a hollow's prizes, in
+ * overhead. One whose weapon doesn't reach this world yet carries nothing (a hollow's differ: see spawnAt in
  * enemies.ts). Lancers and leeches never do.
  */
 export const CARRIES: Partial<Record<string, Mod>> = {

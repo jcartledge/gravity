@@ -9,7 +9,7 @@ const FALLOFF = 0.5;
 
 /** Of these things, the ones whose home reaches `body` through open routes, by hops. */
 export function reaching<T extends { home: string }>(things: T[], body: Body, bodies: Body[]) {
-  // Inside a shell (the hollow, the chamber, the core) you get what reaches the world outside.
+  // Inside a shell (the chamber, the core) you get what reaches the world outside.
   while (body.shell) body = body.shell;
   const out: { thing: T; hops: number; weight: number }[] = [];
   for (const thing of things) {
