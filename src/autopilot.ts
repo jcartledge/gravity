@@ -89,6 +89,7 @@ const TIRED = 240;
 /** Warp gates it doesn't want: how far ahead to look out for one, and how wide of it to fly. */
 const GATE_LOOK = 50;
 const GATE_CLEAR = 3;
+const GATE_SNAP = 16;
 /** How far off the autopilot will turn aside to hunt an enemy carrying a powerup. */
 const CARRIER_RANGE = 70;
 /** It only goes hunting with fewer powerups than this. */
@@ -480,7 +481,12 @@ export class Autopilot implements Controls {
       if (d > wide && (dir.dot(v.f) < 0 || Math.abs(side) > wide)) continue;
       const under = g.alt - g.r - 0.6;
       this.altTarget = Math.min(this.altTarget, Math.max(b.altMin, under - 0.4));
-      if (v.alt > under && d < GATE_LOOK * 0.5) return side > 0 ? -1 : 1;
+      if (v.alt > under && d < GATE_LOOK * 0.5) {
+        const way = side > 0 ? -1 : 1;
+        // Arriving, or with a key just gone, one can be right in front: stick already hard over, no easing into it.
+        if (d < GATE_SNAP) this.out = way;
+        return way;
+      }
     }
     return steer;
   }

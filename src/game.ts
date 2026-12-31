@@ -311,8 +311,7 @@ export class Game {
   /** Chameleon: the ship takes on the colour of the world it's on, or the one it's warping to. */
   private shipHue = new THREE.Color(0x66ffff);
   /** Warp gates over open windows: world centre, the window axis, and the parts to animate. */
-  /** `wake`: seconds until it's fully open, and can take you. */
-  private gates: { link: Link; axis: THREE.Vector3; center: THREE.Vector3; alt: number; r: number; wake: number; hoop: THREE.Group; glow: THREE.Sprite }[] = [];
+  private gates: { link: Link; axis: THREE.Vector3; center: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite }[] = [];
   private routeGlows: { mats: (THREE.Material & { opacity: number })[]; base: number[]; flare: THREE.Sprite }[] = [];
   private glowTex = (() => {
     const c = document.createElement('canvas');
@@ -885,7 +884,7 @@ export class Game {
 
     if (inp.fire) this.fireSurface(b);
 
-    this.updateGates(dt);
+    this.updateGates();
     const glow = 0.6 + 0.4 * Math.sin(performance.now() * 0.005);
     for (const g of this.routeGlows) {
       g.mats.forEach((m, i) => (m.opacity = g.base[i] * glow));
@@ -1011,11 +1010,8 @@ export class Game {
   private buildBeacon() {
     this.beacon.clear();
     this.routeGlows = [];
-    const before = this.gates;
     this.gates = [];
     for (const link of this.current.links) this.buildWindow(link);
-    // Rebuilt because another one's opened: those already here stay as open as they were.
-    for (const g of this.gates) g.wake = before.find((o) => o.link === g.link)?.wake ?? g.wake;
     for (const h of this.current.holes) if (h.open) this.buildHole(this.current, h);
     this.finalGate = null;
     if (this.current.ring?.cleared) this.buildFinalGate(this.current.ring);
@@ -1084,7 +1080,7 @@ export class Game {
     glow.position.copy(hoop.position);
     glow.scale.setScalar(R * 2);
     this.beacon.add(hoop, glow);
-    this.gates.push({ link, axis: axis.clone(), center, alt, r: R, wake: T.gateWake, hoop, glow });
+    this.gates.push({ link, axis: axis.clone(), center, alt, r: R, hoop, glow });
   }
 
   /**
@@ -1771,19 +1767,16 @@ export class Game {
     let best: (typeof this.gates)[number] | null = null;
     let bestDot = -2;
     for (const g of this.gates) {
-      if (g.wake > 0) continue;
       const d = this.u.dot(g.axis);
       if (d > bestDot) { bestDot = d; best = g; }
     }
     return best && bestDot > Math.cos(THREE.MathUtils.degToRad(CFG.transfer.windowAngleDeg) * 1.6) ? best : null;
   }
 
-  /** Gates turn to face you and throb; new ones open up from nothing. */
-  private updateGates(dt: number) {
+  /** Gates turn to face you and throb. */
+  private updateGates() {
     const t = performance.now() / 1000;
     for (const g of this.gates) {
-      g.wake = Math.max(0, g.wake - dt);
-      const open = 1 - THREE.MathUtils.smoothstep(g.wake, 0, CFG.transfer.gateWake);
       // Face the ship across the surface: normal is the horizontal direction from gate to ship.
       const n = tmp.copy(this.pos).sub(g.center);
       n.addScaledVector(g.axis, -n.dot(g.axis));
@@ -1792,8 +1785,8 @@ export class Game {
       const right = tmp2.crossVectors(g.axis, n).normalize();
       g.hoop.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, g.axis, n));
       g.hoop.rotateZ(t * 0.8);
-      g.hoop.scale.setScalar(Math.max(0.01, open) * (1 + Math.sin(t * 4) * 0.05));
-      g.glow.material.opacity = open * (0.18 + 0.1 * Math.sin(t * 3));
+      g.hoop.scale.setScalar(1 + Math.sin(t * 4) * 0.05);
+      g.glow.material.opacity = 0.18 + 0.1 * Math.sin(t * 3);
     }
   }
 

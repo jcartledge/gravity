@@ -26,7 +26,6 @@ export const CFG = {
     // a radius below the ceiling, so you have to be up high to go through it on any world.
     gateMin: 2.2,
     gateMax: 4.5,
-    gateWake: 2, // seconds it takes to open, once you arrive or break its key: you come in facing the way back, right by it
     gateReach: 1.5, // extra horizontal capture beyond the hoop's radius
     windowAngleDeg: 35, // launch window: angular radius around the point facing each linked body
     railSpeed: 90,

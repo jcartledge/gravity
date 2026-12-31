@@ -112,7 +112,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | Lattice | The boss on the core. Also the name of Vane's wing, which is unrelated |
 | link, route | A one-way connection between worlds. Opened by bombing its key |
 | key, guards | What locks a route, and the turrets holding up its shield |
-| window, gate | The area facing a linked world, and the hoop over it that you fly through. A gate takes a moment to open when you arrive or break its key, so it can't take you straight back |
+| window, gate | The area facing a linked world, and the hoop over it that you fly through |
 | hatch, hole | The lid over a way through a shell, and the way through |
 | beacon, master | On Crown: one marker per route, and the master key they unlock |
 | final gate, slide | Opened by the master key; the long tube from Crown into Kettle |
