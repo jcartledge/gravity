@@ -6,11 +6,14 @@ import { tangentToward } from './sphere';
 // The v0 system: five bodies and directed routes between them. Each route has its own warp key
 // on the departure body, so every jump (including the way back) has to be earned once.
 
+/** Seconds in a bar of Kettle's track (Bleep in music.ts, 122 bpm). */
+const KETTLE_BAR = (4 * 60) / 122;
+
 export function createWorld() {
   const bodies = [
     new Body({ name: 'Kettle', center: new THREE.Vector3(0, 0, 0), radius: 120, gravity: 1.0, color: 0x2affc0, detail: 18,
       tier: 0,
-      roster: { count: 6, weights: { drone: 4, lancer: 2 }, waves: { first: 0, every: 9 } },
+      roster: { count: 6, weights: { drone: 4, lancer: 2 }, waves: { first: 2 * KETTLE_BAR, every: 9 } },
       features: { pylonClusters: 4, turrets: 6, depots: 6 } }),
     new Body({ name: 'Halo', center: new THREE.Vector3(950, 160, -770), radius: 80, gravity: 2.2, color: 0xffa040, detail: 7,
       tier: 2,

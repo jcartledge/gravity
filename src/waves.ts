@@ -24,7 +24,8 @@ import { damp, moveAlong, tangentToward } from './sphere';
 // Wings: every world has a wing of its own (its squadron's look and moves), and wings spread along
 // open routes. A world's deck is every wing whose home can reach it through open routes, weighted down
 // by the number of hops, so opening a route sends the source's wings on to the destination, and a route
-// back to an earlier world brings the harder wings home with you.
+// back to an earlier world brings the harder wings home with you. The first wave each time you arrive is
+// always the world's own wing.
 
 export interface WaveDef {
   /** Seconds on the body before the first wave. */
@@ -263,7 +264,9 @@ export class Waves {
       this.timer -= dt;
       if (this.timer <= 0) {
         // Drawn from the deck as it stands now, so a route opened mid-visit counts straight away.
-        const wing = drawWing(deckFor(this.F.world!, this.F.system));
+        const deck = deckFor(this.F.world!, this.F.system);
+        // The first after you arrive is always the world's own.
+        const wing = (this.n === 0 && deck.find((d) => d.hops === 0)?.wing) || drawWing(deck);
         if (wing) {
           this.wing = wing;
           this.launch();

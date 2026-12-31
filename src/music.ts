@@ -1169,7 +1169,7 @@ class Electro extends Base {
  */
 class Bleep extends Base {
   protected kit: Kit = { kick: { f0: 140, f1: 44, drop: 0.07, dec: 0.5, drive: 1.4, click: 0.12, clickF: 2000 }, snare: { f0: 220, f1: 170, body: 0.5, band: 1700, q: 1.5, dec: 0.08, top: 0.2 }, hat: { f: 9500, dec: 0.7 } };
-  bpm = 122;
+  bpm = 122; // (Kettle's first wave waits two bars of this: see world.ts)
   private r = rng(Math.floor(Math.random() * 1e9));
   private bleepBus: GainNode;
   private figs: number[][] = [];

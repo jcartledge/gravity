@@ -72,7 +72,7 @@ export function run({ frames, steps }) {
       shots: [g.field.bullets.list.length, sum(g.field.bullets.list, (b) => b.pos.x + b.pos.y * 2 + b.pos.z * 3)],
       mine: [g.bullets.length, g.bombSys.list.length, g.strikes.list.length],
       pickups: g.pickups.list.map((p) => p.kind).join(),
-      wave: [g.field.waves.state, g.field.waves.rank],
+      wave: [g.field.waves.state, g.field.waves.rank], wing: g.field.waves.n ? g.field.waves.wing.name : null, waves: g.field.waves.n,
       lattice: g.lattice && [g.lattice.stage, v(g.lattice.u)],
       standing: [sum(all, (s) => (s.alive ? 1 : 0)), sum(all, (s) => (s.alive && Number.isFinite(s.hp) ? s.hp : 0)), sum(all, (s) => (s.mesh.visible ? 1 : 0))],
       open: sum(g.bodies, (b) => b.links.filter((l) => l.open).length), visited: g.bodies.filter((b) => b.visited).map((b) => b.name).join(),

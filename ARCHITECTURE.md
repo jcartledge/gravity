@@ -124,7 +124,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | spill, rescue | A level of a weapon thrown out ahead when a hit (or a lost ship) takes it, and catching it again |
 | dry | The few seconds after a rescue with no new weapons on offer |
 | pay | How fast a wave has to be cleared to leave a pickup. Set per wave from its size and toughness. Short of bombs with no depot left, any clear pays bombs |
-| wave, wing | A squadron that flies with you, and the type of squadron (each world has one) |
+| wave, wing | A squadron that flies with you, and the type of squadron (each world has one, and it always flies the first wave when you arrive) |
 | rank | How hard a world's waves are now, from 0 to 1. Rises as you clear them quickly |
 | roster | A world's ordinary enemies: how many, and the mix |
 

@@ -54,4 +54,8 @@ export const scenarios = [
   // The Hollow has every weapon, those whose home you've been to likeliest.
   { name: 'hollow-weapons', seed: 24, frames: 400, steps: [jump(5, 4), { at: 20, expect: { world: 'Hollow', offer: { blast: 1, spread: 0.25, seek: 0.25, pierce: 0.25 } } },
     jump(21, 5), jump(200, 4), { at: 220, expect: { world: 'Hollow', offer: { blast: 1, spread: 0.25, seek: 1, pierce: 0.25 } } }] },
+  // The first wave on arrival is the world's own, even with every route open. Kettle's holds off for two bars.
+  { name: 'first-waves', seed: 25, frames: 2700, steps: [{ at: 230, expect: { waves: 0 } }, { at: 300, expect: { waves: 1, wing: 'raider' } },
+    ...[[2, 'strafer'], [3, 'sower'], [5, 'lattice'], [6, 'warden'], [1, 'raider'], [3, 'sower'], [2, 'strafer'], [6, 'warden']].flatMap(([n, wing], i) => [
+      jump(301 + i * 290, n), { at: 301 + i * 290 + 285, expect: { waves: 1, wing } }])] },
 ];
