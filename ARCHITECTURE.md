@@ -112,7 +112,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | Lattice | The boss on the core. Also the name of Vane's wing, which is unrelated |
 | link, route | A one-way connection between worlds. Opened by bombing its key |
 | key, guards | What locks a route, and the turrets holding up its shield |
-| window, gate | The area facing a linked world, and the hoop over it that you fly through |
+| window, gate | The area facing a linked world, and the hoop over it that you fly through. A gate takes a moment to open when you arrive or break its key, so it can't take you straight back |
 | hatch, hole | The lid over a way through a shell, and the way through |
 | beacon, master | On Crown: one marker per route, and the master key they unlock |
 | final gate, slide | Opened by the master key; the long tube from Crown into Kettle |
@@ -121,7 +121,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | carrier | An enemy that will drop the pickup shown over it |
 | spill, rescue | A level of a weapon thrown out ahead when a hit (or a lost ship) takes it, and catching it again |
 | dry | The few seconds after a rescue with no new weapons on offer |
-| pay | How fast a wave has to be cleared to leave a pickup. Set per wave from its size and toughness |
+| pay | How fast a wave has to be cleared to leave a pickup. Set per wave from its size and toughness. Short of bombs with no depot left, any clear pays bombs |
 | wave, wing | A squadron that flies with you, and the type of squadron (each world has one) |
 | rank | How hard a world's waves are now, from 0 to 1. Rises as you clear them quickly |
 | roster | A world's ordinary enemies: how many, and the mix |

@@ -311,7 +311,8 @@ export class Game {
   /** Chameleon: the ship takes on the colour of the world it's on, or the one it's warping to. */
   private shipHue = new THREE.Color(0x66ffff);
   /** Warp gates over open windows: world centre, the window axis, and the parts to animate. */
-  private gates: { link: Link; axis: THREE.Vector3; center: THREE.Vector3; alt: number; r: number; hoop: THREE.Group; glow: THREE.Sprite }[] = [];
+  /** `wake`: seconds until it's fully open, and can take you. */
+  private gates: { link: Link; axis: THREE.Vector3; center: THREE.Vector3; alt: number; r: number; wake: number; hoop: THREE.Group; glow: THREE.Sprite }[] = [];
   private routeGlows: { mats: (THREE.Material & { opacity: number })[]; base: number[]; flare: THREE.Sprite }[] = [];
   private glowTex = (() => {
     const c = document.createElement('canvas');
@@ -535,6 +536,8 @@ export class Game {
       get enemies() { return g.field.enemies; },
       get enemyBullets() { return g.field.bullets.list; },
       get pickups() { return g.pickups.list; },
+      get waveBombs() { return g.bombStarved(); },
+      get gates() { return g.gates; },
       get wavePay() { return g.loadout.dry > 0 ? 0 : g.field.waves.pay; },
       wants: (k) => k === 'hull' ? g.hull < CFG.ship.hull : k === 'bomb' ? g.bombs < CFG.bomb.max : g.loadout.need(k) > 0,
       get bombs() { return g.bombs; },
@@ -650,6 +653,7 @@ export class Game {
 
   private setDemo(on: boolean) {
     if (on === this.demo) return;
+    if (on && !this.demo) this.autopilot.takeOver();
     this.demo = on;
     this.input.autopilot = on;
     // A stick left deflected when you walked away shouldn't yank the ship when you come back.
@@ -881,7 +885,7 @@ export class Game {
 
     if (inp.fire) this.fireSurface(b);
 
-    this.updateGates();
+    this.updateGates(dt);
     const glow = 0.6 + 0.4 * Math.sin(performance.now() * 0.005);
     for (const g of this.routeGlows) {
       g.mats.forEach((m, i) => (m.opacity = g.base[i] * glow));
@@ -1007,8 +1011,11 @@ export class Game {
   private buildBeacon() {
     this.beacon.clear();
     this.routeGlows = [];
+    const before = this.gates;
     this.gates = [];
     for (const link of this.current.links) this.buildWindow(link);
+    // Rebuilt because another one's opened: those already here stay as open as they were.
+    for (const g of this.gates) g.wake = before.find((o) => o.link === g.link)?.wake ?? g.wake;
     for (const h of this.current.holes) if (h.open) this.buildHole(this.current, h);
     this.finalGate = null;
     if (this.current.ring?.cleared) this.buildFinalGate(this.current.ring);
@@ -1077,7 +1084,7 @@ export class Game {
     glow.position.copy(hoop.position);
     glow.scale.setScalar(R * 2);
     this.beacon.add(hoop, glow);
-    this.gates.push({ link, axis: axis.clone(), center, alt, r: R, hoop, glow });
+    this.gates.push({ link, axis: axis.clone(), center, alt, r: R, wake: T.gateWake, hoop, glow });
   }
 
   /**
@@ -1764,16 +1771,19 @@ export class Game {
     let best: (typeof this.gates)[number] | null = null;
     let bestDot = -2;
     for (const g of this.gates) {
+      if (g.wake > 0) continue;
       const d = this.u.dot(g.axis);
       if (d > bestDot) { bestDot = d; best = g; }
     }
     return best && bestDot > Math.cos(THREE.MathUtils.degToRad(CFG.transfer.windowAngleDeg) * 1.6) ? best : null;
   }
 
-  /** Gates turn to face you and throb. */
-  private updateGates() {
+  /** Gates turn to face you and throb; new ones open up from nothing. */
+  private updateGates(dt: number) {
     const t = performance.now() / 1000;
     for (const g of this.gates) {
+      g.wake = Math.max(0, g.wake - dt);
+      const open = 1 - THREE.MathUtils.smoothstep(g.wake, 0, CFG.transfer.gateWake);
       // Face the ship across the surface: normal is the horizontal direction from gate to ship.
       const n = tmp.copy(this.pos).sub(g.center);
       n.addScaledVector(g.axis, -n.dot(g.axis));
@@ -1782,8 +1792,8 @@ export class Game {
       const right = tmp2.crossVectors(g.axis, n).normalize();
       g.hoop.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(right, g.axis, n));
       g.hoop.rotateZ(t * 0.8);
-      g.hoop.scale.setScalar(1 + Math.sin(t * 4) * 0.05);
-      g.glow.material.opacity = 0.18 + 0.1 * Math.sin(t * 3);
+      g.hoop.scale.setScalar(Math.max(0.01, open) * (1 + Math.sin(t * 4) * 0.05));
+      g.glow.material.opacity = open * (0.18 + 0.1 * Math.sin(t * 3));
     }
   }
 
@@ -2990,13 +3000,19 @@ export class Game {
     b.locate(at, tmp);
     this.blasts.ring(b.worldPos(tmp, 0.2, new THREE.Vector3()), tmp, color, 30, 0.9);
     // A clear pays out: a weapon you're short of, or a patch-up if you're hurt (or have them all full).
-    // Only a quick clear does.
+    // Only a quick clear does, unless you're out of bombs with nowhere else to get them: then every one pays those.
+    const B = CFG.bomb;
+    if (this.bombStarved()) {
+      this.pickups.spawn(b, at, 'bomb', true, fast ? B.perWave : B.waveSlow);
+      return;
+    }
     if (!fast) return;
     const hurt = this.hull < CFG.ship.hull;
     const mod = this.loadout.pick();
-    const kind = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : dry ? null : mod;
+    let kind: PickupKind | null = hurt && (Math.random() < 0.35 || !mod) ? 'hull' : dry ? null : mod;
+    if (kind !== 'hull' && this.bombs < B.max && (this.bombsShort() > 0 ? !kind || Math.random() < B.waveChance : !mod && this.bodies.some((o) => this.needsBombs(o)))) kind = 'bomb';
     if (!kind) return;
-    this.pickups.spawn(b, at, kind);
+    this.pickups.spawn(b, at, kind, false, kind === 'bomb' ? B.perWave : undefined);
   }
 
   /** Throw a level of each of these weapons out ahead, to alternate sides (surface only: a warp has nowhere for them to go). */
@@ -3650,9 +3666,23 @@ export class Game {
     }));
   }
 
-  /** Something on this world still needs bombing. */
-  private needsBombs(): boolean {
+  /** How many more bombs it takes to crack the next key here (or finish the master key). */
+  private bombsShort(): number {
     const b = this.current;
+    if (!this.needsBombs()) return 0;
+    const m = b.ring?.armed && b.ring.master.alive ? b.ring.master.hp : Infinity;
+    return Math.min(m, ...b.links.map((l) => (!l.open && l.key?.alive ? l.key.hp : Infinity))) - this.bombs;
+  }
+
+  /** Short of bombs, with no depot left here and none lying about or on their way down: only a wave can pay them. */
+  private bombStarved(): boolean {
+    return this.bombsShort() > 0 && !this.bombSys.active
+      && !this.current.structures.some((s) => s.kind === 'depot' && s.alive)
+      && !this.pickups.list.some((p) => p.kind === 'bomb');
+  }
+
+  /** Something on this world still needs bombing. */
+  private needsBombs(b = this.current): boolean {
     if (b.inverted) return false;
     if (b.ring?.armed && b.ring.master.alive) return true;
     return b.links.some((l) => !l.open && l.key?.alive);

@@ -26,6 +26,7 @@ export const CFG = {
     // a radius below the ceiling, so you have to be up high to go through it on any world.
     gateMin: 2.2,
     gateMax: 4.5,
+    gateWake: 2, // seconds it takes to open, once you arrive or break its key: you come in facing the way back, right by it
     gateReach: 1.5, // extra horizontal capture beyond the hoop's radius
     windowAngleDeg: 35, // launch window: angular radius around the point facing each linked body
     railSpeed: 90,
@@ -75,6 +76,12 @@ export const CFG = {
     start: 0,
     max: 9,
     perDepot: 2,
+    // Waves pay them too. With too few for this world's next key and no depot left, any clear does (`waveSlow` for a
+    // slow one). Otherwise a quick clear might, in place of a weapon: at this chance while you're short, and always
+    // once your weapons are full.
+    perWave: 2,
+    waveSlow: 1,
+    waveChance: 0.35,
     supplyDelay: 2.5, // seconds trapped (no route out, too few bombs for any key, no depots) before a supply drops
     supplyDist: 45, // how far ahead of you it lands
     minOnArrival: 0, // topped up to this on capture (0: bombs are earned; see supplyDelay)

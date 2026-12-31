@@ -29,6 +29,10 @@ export interface DemoView {
   pickups: readonly { pos: V3; alt: number; age: number; life: number; keep: boolean; kind: PickupKind }[];
   /** How quickly the wave has to be cleared to pay out. */
   wavePay: number;
+  /** Out of bombs, and a wave is the only way to more: any clear pays them. */
+  waveBombs: boolean;
+  /** Open warp gates here. Flying through one launches you, wanted or not. */
+  gates: readonly { axis: V3; alt: number; r: number; link: Link }[];
   /** Would picking one of these up do any good right now? */
   wants(k: PickupKind): boolean;
   bombs: number;
@@ -78,8 +82,13 @@ function segDist(p: THREE.Vector2, a: THREE.Vector2, b: THREE.Vector2) {
   return Math.hypot(a.x + abx * t - p.x, a.y + aby * t - p.y);
 }
 
-/** Backstop: leave a world after this long even with work left (it may be beyond the autopilot). */
+/** Backstop: leave a world after this long getting nowhere, even with work left (it may be beyond the autopilot)... */
 const STALL = 120;
+/** ...and don't count it as somewhere to go back to for this long, or two such worlds would trade it back and forth. */
+const TIRED = 240;
+/** Warp gates it doesn't want: how far ahead to look out for one, and how wide of it to fly. */
+const GATE_LOOK = 50;
+const GATE_CLEAR = 3;
 /** How far off the autopilot will turn aside to hunt an enemy carrying a powerup. */
 const CARRIER_RANGE = 70;
 /** It only goes hunting with fewer powerups than this. */
@@ -122,12 +131,19 @@ function hasWork(o: Body) {
   return o.links.some((l) => !l.open && !!l.key?.alive) || (!!o.ring && (o.ring.armed || o.ring.cleared));
 }
 
-/** Warps along open routes from `start` to the nearest world with work (not counting `skip`). */
-function hops(start: Body, skip: Body): number {
+/** What's left to do for the keys here: it going down is progress. */
+function workLeft(b: Body) {
+  let n = b.ring?.master.alive ? b.ring.master.hp + (b.ring.master.guards ?? []).filter((g) => g.alive).length : 0;
+  for (const l of b.links) if (!l.open && l.key?.alive) n += l.key.hp + (l.key.guards ?? []).filter((g) => g.alive).length;
+  return n;
+}
+
+/** Warps along open routes from `start` to the nearest world that `counts` as having work. */
+function hops(start: Body, counts: (o: Body) => boolean): number {
   const seen = new Set<Body>([start]);
   let frontier = [start];
   for (let d = 0; frontier.length; d++) {
-    if (frontier.some((o) => o !== skip && hasWork(o))) return d;
+    if (frontier.some(counts)) return d;
     const next: Body[] = [];
     for (const o of frontier) for (const l of o.links) if (l.open && !seen.has(l.to)) { seen.add(l.to); next.push(l.to); }
     frontier = next;
@@ -135,9 +151,11 @@ function hops(start: Body, skip: Body): number {
   return Infinity;
 }
 
-/** The open route to take out of `b`: fewest warps to work, then new worlds and deeper ones. */
-function pickRoute(b: Body, open: Link[]): Link {
-  const cost = (l: Link) => hops(l.to, b) * 100 - progress(l);
+/** The open route to take out of `b`: fewest warps to work (somewhere it hasn't just given up on, if there is), then new worlds and deeper ones. */
+function pickRoute(b: Body, open: Link[], tired: (o: Body) => boolean): Link {
+  let counts = (o: Body) => o !== b && hasWork(o) && !tired(o);
+  if (open.every((l) => hops(l.to, counts) === Infinity)) counts = (o) => o !== b && hasWork(o);
+  const cost = (l: Link) => Math.min(99, hops(l.to, counts)) * 100 - progress(l);
   const best = Math.min(...open.map(cost));
   const top = open.filter((l) => cost(l) === best);
   return top[Math.floor(Math.random() * top.length)];
@@ -180,6 +198,12 @@ export class Autopilot implements Controls {
   private body: Body | null = null;
   private time = 0;
   private route: Link | null = null;
+  /** Time since it last got anywhere here, and what it goes by. */
+  private idle = 0;
+  private work = Infinity;
+  private hadBombs = 0;
+  /** Worlds given up on, and until when. */
+  private tired = new Map<Body, number>();
   private altTarget = 0;
   /** What it's doing, for the HUD. */
   intent = '';
@@ -189,6 +213,12 @@ export class Autopilot implements Controls {
   /** Side chosen to pass the structure in the way (+1 right, -1 left), held a moment once clear. */
   private avoidDir = 0;
   private avoidHold = 0;
+
+  /** Handed the controls: look at what's here afresh, whatever it had made up its mind to do before. */
+  takeOver() {
+    this.body = this.guardLock = null;
+    this.tired.clear();
+  }
 
   update(dt: number, v: DemoView) {
     this.bomb = this.burning = false;
@@ -201,10 +231,12 @@ export class Autopilot implements Controls {
     } else {
       if (v.body !== this.body) {
         this.body = v.body;
-        this.time = 0;
+        this.time = this.idle = 0;
+        this.work = Infinity;
         this.route = null;
       }
       this.time += dt;
+      this.idle += dt;
       this.flySurface(v);
     }
     // Like a thumb on a stick: steering can't jump from full left to full right in one frame. (Unlimited,
@@ -227,10 +259,19 @@ export class Autopilot implements Controls {
     const key = this.nearestKey(v);
     const open = b.links.filter((l) => l.open);
     // The stage goal is every route open, so it stays while this world has a key it can crack. It
-    // leaves when there's none left, when it has no way to get bombs for the one that's left, or
-    // (a backstop) when it's been here a long time.
-    const stuck = key !== null && !keyShielded(key) && v.bombs === 0 && !this.nearestDepot(v);
-    const leaving = open.length > 0 && (key === null || stuck || this.time > STALL);
+    // leaves when there's none left or (a backstop) when it's got nowhere for a long time. Out of bombs
+    // and depots, it stays and earns some from the waves: anywhere else could be just as bare.
+    const work = workLeft(b);
+    if (work < this.work || v.bombs > this.hadBombs) this.idle = 0;
+    this.work = work;
+    this.hadBombs = v.bombs;
+    const tired = (o: Body) => (this.tired.get(o) ?? 0) > this.clock;
+    // (Given up on this one, but only for another that has work.)
+    if (key && this.idle > STALL && !tired(b)) {
+      if (open.some((l) => hops(l.to, (o) => o !== b && hasWork(o) && !tired(o)) < Infinity)) this.tired.set(b, this.clock + TIRED);
+      else this.idle = 0;
+    }
+    const leaving = open.length > 0 && (key === null || tired(b));
 
     let steer = 0;
     let target: V3 | null = null; // ground target being attacked (not avoided)
@@ -324,7 +365,7 @@ export class Autopilot implements Controls {
     } else if (leaving) {
       // Pick a route once: the one leading soonest to work (a world with a key still to crack, then
       // Crown once it's armed), new worlds and deeper ones first among equals.
-      if (!this.route || !this.route.open) this.route = pickRoute(b, open);
+      if (!this.route || !this.route.open) this.route = pickRoute(b, open, tired);
       const axis = windowAxis(b, this.route.to, n);
       steer = this.steerToward(v, tangentToward(v.u, axis, want));
       const here = v.launch.link === this.route;
@@ -418,11 +459,30 @@ export class Autopilot implements Controls {
     this.panicBomb(v, (key ?? ring)?.hp ?? 0);
     steer = this.avoidStrikes(v, steer);
     steer = this.avoidStructures(v, steer, target);
+    steer = this.avoidGates(v, steer);
     this.weave = false;
 
     this.steer = THREE.MathUtils.clamp(steer, -1, 1);
     // Snappier while hopping off a layer: the last half-unit matters as much as the first.
     this.climb = THREE.MathUtils.clamp((this.altTarget - v.alt) * (this.hopHold > 0 || pressed || fight.length > 0 || this.going ? 1.6 : 0.6), -1, 1);
+  }
+
+  /** Under (or, too late for that, round) any open gate but the one it's leaving by. */
+  private avoidGates(v: DemoView, steer: number) {
+    const b = v.body;
+    for (const g of v.gates) {
+      if (this.burning && g.link === this.route) continue;
+      const d = b.arc(v.u, g.axis);
+      if (d > GATE_LOOK) continue;
+      const wide = g.r + CFG.transfer.gateReach + GATE_CLEAR;
+      const dir = this.dirTo(v, g.axis);
+      const side = dir.dot(right) * d;
+      if (d > wide && (dir.dot(v.f) < 0 || Math.abs(side) > wide)) continue;
+      const under = g.alt - g.r - 0.6;
+      this.altTarget = Math.min(this.altTarget, Math.max(b.altMin, under - 0.4));
+      if (v.alt > under && d < GATE_LOOK * 0.5) return side > 0 ? -1 : 1;
+    }
+    return steer;
   }
 
   /** Stuck in a bank? Break it (see BANK_MAX). Goes by the stick as flown, so a dodge that's holding it over counts. */
@@ -701,8 +761,8 @@ export class Autopilot implements Controls {
     if (this.onWave) {
       this.waveT += this.dt;
       if (this.waveT > WAVE_GIVEUP) { this.onWave = false; this.waveCool = WAVE_REST; }
-    } else if (!v.boss && !this.runIn && !this.burning && !this.intent.startsWith('bombing') && v.mods < WAVE_BELOW
-      && (this.waveCool <= 0 || (wave.length <= WAVE_FINISH && this.waveT < WAVE_GIVEUP))
+    } else if (!v.boss && !this.runIn && !this.burning && !this.intent.startsWith('bombing') && (v.mods < WAVE_BELOW || v.waveBombs)
+      && (this.waveCool <= 0 || v.waveBombs || (wave.length <= WAVE_FINISH && this.waveT < WAVE_GIVEUP))
       && wave.some((e) => e.pos.distanceTo(v.pos) < WAVE_NEAR)) {
       this.onWave = true;
       this.waveT = 0;
