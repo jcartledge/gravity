@@ -47,11 +47,11 @@ export const scenarios = [
   { name: 'lost-stays-lost', seed: 22, frames: 7600, steps: [jump(5, 9), { at: 600, skipStage: true }, { at: 1000, skipStage: true }, { at: 1400, skipStage: true },
     { at: 1420, lose: 60 }, { at: 1500, expect: { phase: 'dying', state: 'gameOver', lives: 0 } }, { at: 7550, expect: { beats: 0, state: 'gameOver', lives: 0 } }] },
   // Weapons spread from their home worlds along open routes, the way they're open: into a world, not back out of it.
-  { name: 'weapons-spread', seed: 23, frames: 4200, steps: [{ at: 10, expect: { offer: { spread: 1 } } }, { at: 11, open: 'Kettle>Mire' }, { at: 20, expect: { offer: { spread: 1 } } },
-    { at: 21, startTransit: 'Mire' }, { at: 1500, expect: { world: 'Mire', offer: { spread: 0.5, blast: 1 } } }, { at: 1501, open: 'Mire>Halo' }, { at: 1502, startTransit: 'Halo' },
-    { at: 3000, expect: { world: 'Halo', offer: { spread: 0.25, blast: 0.5, pierce: 1 } } }, { at: 3001, open: 'Mire>Vane' }, { at: 3010, expect: { offer: { spread: 0.25, blast: 0.5, pierce: 1 } } },
-    { at: 3011, open: 'Vane>Mire' }, { at: 3020, expect: { offer: { spread: 0.25, blast: 0.5, seek: 0.25, pierce: 1 } } }] },
+  { name: 'weapons-spread', seed: 23, frames: 4200, steps: [{ at: 10, expect: { offer: { blast: 1 } } }, { at: 11, open: 'Kettle>Mire' }, { at: 20, expect: { offer: { blast: 1 } } },
+    { at: 21, startTransit: 'Mire' }, { at: 1500, expect: { world: 'Mire', offer: { blast: 0.5, spread: 1 } } }, { at: 1501, open: 'Mire>Halo' }, { at: 1502, startTransit: 'Halo' },
+    { at: 3000, expect: { world: 'Halo', offer: { blast: 0.25, spread: 0.5, pierce: 1 } } }, { at: 3001, open: 'Mire>Vane' }, { at: 3010, expect: { offer: { blast: 0.25, spread: 0.5, pierce: 1 } } },
+    { at: 3011, open: 'Vane>Mire' }, { at: 3020, expect: { offer: { blast: 0.25, spread: 0.5, seek: 0.25, pierce: 1 } } }] },
   // The Hollow has every weapon, those whose home you've been to likeliest.
-  { name: 'hollow-weapons', seed: 24, frames: 400, steps: [jump(5, 4), { at: 20, expect: { world: 'Hollow', offer: { spread: 1, blast: 0.25, seek: 0.25, pierce: 0.25 } } },
-    jump(21, 5), jump(200, 4), { at: 220, expect: { world: 'Hollow', offer: { spread: 1, blast: 0.25, seek: 1, pierce: 0.25 } } }] },
+  { name: 'hollow-weapons', seed: 24, frames: 400, steps: [jump(5, 4), { at: 20, expect: { world: 'Hollow', offer: { blast: 1, spread: 0.25, seek: 0.25, pierce: 0.25 } } },
+    jump(21, 5), jump(200, 4), { at: 220, expect: { world: 'Hollow', offer: { blast: 1, spread: 0.25, seek: 1, pierce: 0.25 } } }] },
 ];

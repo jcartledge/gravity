@@ -119,7 +119,7 @@ Some code looks worlds up by name, such as the music choice in `game.ts` and eac
 | final gate, slide | Opened by the master key; the long tube from Crown into Kettle |
 | depot, cache | Shoot or bomb for bombs, or for a weapon |
 | mod, loadout, pod | A weapon type, the levels you hold, and the small craft beside you that fire them. On the slide, a pod is a pickup to fly through |
-| native, home | The world a wing or a weapon comes from. Both spread from there along open routes, rarer with each hop. Weapons: Kettle spread, Mire blast, Vane seek, Halo pierce; Crown has none of its own. The Hollow has all four, those whose home you haven't visited being rarer |
+| native, home | The world a wing or a weapon comes from. Both spread from there along open routes, rarer with each hop. Weapons: Kettle blast, Mire spread, Vane seek, Halo pierce; Crown has none of its own. The Hollow has all four, those whose home you haven't visited being rarer |
 | carrier | An enemy that will drop the pickup shown over it |
 | spill, rescue | A level of a weapon thrown out ahead when a hit (or a lost ship) takes it, and catching it again |
 | dry | The few seconds after a rescue with no new weapons on offer |

@@ -20,8 +20,8 @@ export const MODS: Mod[] = ['spread', 'seek', 'blast', 'pierce'];
  * the last world, has none of its own: whatever its open routes bring.
  */
 const NATIVE: { mod: Mod; home: string }[] = [
-  { mod: 'spread', home: 'Kettle' },
-  { mod: 'blast', home: 'Mire' },
+  { mod: 'blast', home: 'Kettle' },
+  { mod: 'spread', home: 'Mire' },
   { mod: 'seek', home: 'Vane' },
   { mod: 'pierce', home: 'Halo' },
 ];
@@ -47,8 +47,8 @@ export function weaponsOn(body: Body, bodies: Body[]): Offer {
  * enemies.ts). Lancers and leeches never do.
  */
 export const CARRIES: Partial<Record<string, Mod>> = {
-  drone: 'spread',
-  minelayer: 'blast', splitter: 'blast', splitter2: 'blast', splitter3: 'blast',
+  drone: 'blast',
+  minelayer: 'spread', splitter: 'spread', splitter2: 'spread', splitter3: 'spread',
   spinner: 'seek',
   dasher: 'pierce',
 };
